@@ -22,10 +22,11 @@ export function useClientDashTabs() {
   const { props } = usePage() as any
   const access: string[] = props.auth?.user?.client_access ?? []
   const financeOnly = props.auth?.user?.role === "client_finance"
-  const [tab, setTab] = useState<ClientDashTab>(financeOnly ? "financial" : "overview")
+  // My IP Assets is the hero: first tab and the landing page for any login that may see cases.
+  const [tab, setTab] = useState<ClientDashTab>(financeOnly ? "financial" : access.includes("cases") ? "assets" : "overview")
   const options = financeOnly ? [{ value: "financial" as const, label: "Financial" }] : [
-    { value: "overview" as const, label: "Overview" },
     ...(access.includes("cases") ? [{ value: "assets" as const, label: "My IP Assets" }] : []),
+    { value: "overview" as const, label: "Overview" },
     ...(access.includes("cases") ? [{ value: "portfolio" as const, label: "IP Portfolio" }] : []),
     ...(access.includes("billing") ? [{ value: "financial" as const, label: "Financial" }] : []),
   ]

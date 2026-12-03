@@ -137,7 +137,7 @@ export function MatterWorkspace({ data, projectId, tab, onTabChange, onReload }:
         </div>
 
         <div className="no-scrollbar overflow-x-auto px-4 pb-2 sm:px-6 lg:px-8">
-          <nav className="flex min-w-max gap-1 rounded-full border border-border/70 bg-muted/40 p-0.5 w-fit" aria-label="Matter workspace sections">
+          <nav className="flex w-fit max-w-full flex-wrap gap-1 rounded-2xl border border-border/70 bg-muted/40 p-0.5" aria-label="Matter workspace sections">
             {visibleTabs.map(({ id, label, icon: Icon }) => (
               <button key={id} onClick={() => { if (id === "discussion") setChatSeen(true); onTabChange(id) }} className={`flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-all ${tab === id ? "bg-background text-foreground shadow-3d ring-1 ring-gold/40" : "text-muted-foreground hover:text-foreground"}`}>
                 <Icon className="h-3.5 w-3.5" />{label}
