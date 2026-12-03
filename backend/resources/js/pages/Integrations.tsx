@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api-client";
 import { fmtTime } from "@/lib/date-utils";
+import { EpoPanel } from "@/components/integrations/epo-panel";
 
 interface Integration {
   id: string;
@@ -508,6 +509,10 @@ export default function Integrations() {
                         </div>
                         {keySaved.zoho && <span className="text-xs text-green-600">Credentials saved securely.</span>}
                       </div>
+                    ) : intg.id === "epo_ops" ? (
+                      <EpoPanel hasKey={!!intg.hasKey}
+                        onSaved={() => { setList((prev) => prev.map((item) => item.id === "epo_ops" ? { ...item, hasKey: true } : item)); setBanner({ kind: "ok", text: "EPO credentials saved." }); }}
+                        onError={(text) => setBanner({ kind: "err", text })} />
                     ) : intg.id === "api_setu" || intg.id === "entitylocker" ? (
                       <div className="space-y-2">
                         <label className="text-xs font-medium text-muted-foreground">

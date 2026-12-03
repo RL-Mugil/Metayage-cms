@@ -1751,6 +1751,15 @@ export const api = {
   async saveRestVerifierConfig(slug: 'api_setu' | 'entitylocker', data: { client_id: string; client_secret: string; base_url: string; verify_path: string }): Promise<{ ok: boolean; message: string }> {
     return this.request(`/integrations/${slug}/config`, { method: 'POST', body: JSON.stringify(data) })
   },
+  async saveEpoConfig(data: { consumer_key: string; consumer_secret: string }): Promise<{ ok: boolean; message: string }> {
+    return this.request('/integrations/epo_ops/config', { method: 'POST', body: JSON.stringify(data) })
+  },
+  async getEpoProposals(): Promise<EpoProposal[]> {
+    return this.request('/integrations/epo/proposals')
+  },
+  async decideEpoProposal(id: number, action: 'approve' | 'reject'): Promise<{ ok: boolean }> {
+    return this.request(`/integrations/epo/proposals/${id}/${action}`, { method: 'POST', body: JSON.stringify({}) })
+  },
   async saveDigiLockerConfig(data: { client_id: string; client_secret: string; authorize_url: string; token_url: string; document_pull_url: string; redirect_uri: string }): Promise<{ ok: boolean; message: string }> {
     return this.request('/integrations/digilocker/config', { method: 'POST', body: JSON.stringify(data) })
   },
@@ -2548,4 +2557,9 @@ export function downloadCSV(filename: string, rows: Record<string, unknown>[]): 
   link.download = filename
   link.click()
   URL.revokeObjectURL(url)
+}
+
+export interface EpoProposal {
+  id: number; docket: string | null; kind: 'event' | 'needs_match'; event: string | null; reference: string
+  current_date: string | null; proposed_date: string | null; status: 'pending' | 'approved' | 'rejected'; note: string | null
 }

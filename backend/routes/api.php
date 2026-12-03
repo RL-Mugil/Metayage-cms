@@ -584,6 +584,9 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::post('/integrations/{slug}/toggle', [\App\Http\Controllers\IntegrationController::class, 'toggle']);
     Route::post('/integrations/{slug}/config', [\App\Http\Controllers\IntegrationController::class, 'saveConfig']);
     Route::post('/integrations/{slug}/test', [\App\Http\Controllers\IntegrationController::class, 'test'])->middleware('throttle:integration-test');
+    Route::get('/integrations/epo/proposals', [AppHttpControllersEpoSyncController::class, 'index']);
+    Route::post('/integrations/epo/proposals/{id}/approve', [AppHttpControllersEpoSyncController::class, 'approve']);
+    Route::post('/integrations/epo/proposals/{id}/reject', [AppHttpControllersEpoSyncController::class, 'reject']);
     Route::get('/integrations/{slug}/logs', [\App\Http\Controllers\WebhookController::class, 'logs']);
     Route::get('/integrations/zoho/all', [\App\Http\Controllers\ZohoBooksController::class, 'index']);
     Route::get('/integrations/zoho/opening-balances', [\App\Http\Controllers\ZohoBooksController::class, 'openingBalances']);

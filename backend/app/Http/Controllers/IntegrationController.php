@@ -127,6 +127,18 @@ class IntegrationController extends Controller
             $config['region']          = $validated['region'] ?? 'in';
             // Kept only so the generic `hasKey` flag on the integrations list still works.
             $config['api_key'] = $config['refresh_token'];
+        } elseif ($slug === 'epo_ops') {
+            // EPO Open Patent Services: consumer key + secret from developers.epo.org. The secret is encrypted at rest and never returned.
+            $validated = $request->validate(['consumer_key' => 'required|string|max:255', 'consumer_secret' => 'required|string|max:255']);
+            $config['consumer_key']    = trim($validated['consumer_key']);
+            $config['consumer_secret'] = encrypt(trim($validated['consumer_secret']));
+            $config['api_key']         = $config['consumer_secret']; // so the generic "key saved" flag works
+            unset($config['blocked_until']);
+            IlluminateSupportFacadesCache::forget('epo_ops_token');
+            AppModelsAuditLog::create([
+                'user_id' => $request->user()->id, 'action' => 'epo_keys_saved', 'subject_type' => 'Integration',
+                'metadata' => ['slug' => $slug], 'ip_address' => $request->ip(), 'user_agent' => $request->userAgent(),
+            ]);
         } elseif ($slug === 'api_setu' || $slug === 'entitylocker') {
             // PAN Verification and EntityLocker share the same shape: a simple
             // REST endpoint. base_url/verify_path are kept configurable rather
@@ -221,6 +233,8 @@ class IntegrationController extends Controller
         } elseif ($slug === 'claude_mcp') {
             $ok = (bool) $integration->connected;
             $message = $ok ? 'The Claude connector is on. Staff can add '.rtrim((string) config('app.url'), '/').'/mcp in claude.ai or Claude Desktop.' : 'The Claude connector is off.';
+        } elseif ($slug === 'epo_ops') {
+            [$ok, $message] = (new AppServicesEpoEpoOpsClient($integration))->testConnection();
         } elseif ($slug === 'zoho') {
             try {
                 $ok = app(ZohoBooksService::class)->pingOrganization();

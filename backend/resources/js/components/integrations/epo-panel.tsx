@@ -1,0 +1,69 @@
+import { useCallback, useEffect, useState } from "react"
+import { CheckCircle, Loader2, X } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { api, type EpoProposal } from "@/lib/api-client"
+
+const fmt = (d: string | null) => (d ? new Date(d + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "none")
+const input = "w-full h-8 rounded border border-border bg-background px-3 text-xs focus:outline-none focus:ring-1 focus:ring-gold"
+
+/** EPO Open Patent Services card body: the consumer key and secret, and the changes the EPO found that wait for a staff decision. */
+export function EpoPanel({ hasKey, onSaved, onError }: { hasKey: boolean; onSaved: () => void; onError: (m: string) => void }) {
+  const [key, setKey] = useState("")
+  const [secret, setSecret] = useState("")
+  const [saving, setSaving] = useState(false)
+  const [rows, setRows] = useState<EpoProposal[]>([])
+  const [busy, setBusy] = useState<number | null>(null)
+
+  const load = useCallback(() => {
+    api.getEpoProposals().then(setRows).catch(() => setRows([]))
+  }, [])
+  useEffect(load, [load])
+
+  const save = () => {
+    setSaving(true)
+    api.saveEpoConfig({ consumer_key: key.trim(), consumer_secret: secret.trim() })
+      .then(() => { setKey(""); setSecret(""); onSaved() })
+      .catch((e) => onError(e instanceof Error ? e.message : "Could not save the EPO credentials."))
+      .finally(() => setSaving(false))
+  }
+  const decide = (id: number, action: "approve" | "reject") => {
+    setBusy(id)
+    api.decideEpoProposal(id, action).then(load).catch((e) => onError(e instanceof Error ? e.message : "Could not record the decision.")).finally(() => setBusy(null))
+  }
+  const pending = rows.filter((r) => r.status === "pending")
+
+  return (
+    <div className="space-y-3">
+      <div className="space-y-2">
+        <label className="text-xs font-medium text-muted-foreground">EPO consumer key and secret {hasKey && <span className="text-green-600">(saved)</span>}</label>
+        <p className="text-[11px] text-muted-foreground">From developers.epo.org. The secret is stored encrypted. Save, press Test, then switch the card on; the sync runs daily at 05:00 IST and only proposes changes.</p>
+        <input className={input} placeholder="Consumer key" value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off" />
+        <div className="flex items-center gap-2">
+          <input className={"flex-1 " + input} type="password" placeholder="Consumer secret" value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="new-password" />
+          <Button size="sm" variant="outline" className="h-8 text-xs" disabled={saving || !key.trim() || !secret.trim()} onClick={save}>
+            {saving ? <Loader2 className="h-3 w-3 animate-spin" /> : "Save"}
+          </Button>
+        </div>
+      </div>
+
+      <div className="space-y-1.5">
+        <p className="text-xs font-medium text-muted-foreground">Changes found at the EPO ({pending.length} waiting)</p>
+        {pending.length === 0 && <p className="text-[11px] text-muted-foreground">Nothing waiting.</p>}
+        {pending.map((r) => (
+          <div key={r.id} className="flex items-center justify-between gap-2 rounded border border-border px-2 py-1.5 text-[11px]">
+            <div className="min-w-0">
+              <div className="truncate font-medium">{r.docket ?? "Case"} · {r.kind === "needs_match" ? "needs a manual match" : `${r.event} ${r.reference}`}</div>
+              <div className="text-muted-foreground">{r.kind === "needs_match" ? r.note : `${fmt(r.current_date)} → ${fmt(r.proposed_date)}`}</div>
+            </div>
+            {r.kind === "event" && (
+              <div className="flex shrink-0 gap-1">
+                <Button size="icon" variant="ghost" className="h-7 w-7" disabled={busy === r.id} onClick={() => decide(r.id, "approve")} aria-label="Approve"><CheckCircle className="h-4 w-4 text-green-600" /></Button>
+                <Button size="icon" variant="ghost" className="h-7 w-7" disabled={busy === r.id} onClick={() => decide(r.id, "reject")} aria-label="Reject"><X className="h-4 w-4 text-destructive" /></Button>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}

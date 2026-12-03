@@ -1,0 +1,257 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Client;
+use App\Models\ExternalSyncProposal;
+use App\Models\Integration;
+use App\Models\PatentApplication;
+use App\Models\Project;
+use App\Models\User;
+use App\Services\Epo\EpoEventMapper;
+use App\Services\Epo\EpoOpsClient;
+use App\Services\Epo\EpoSyncService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
+use Laravel\Sanctum\Sanctum;
+use Tests\TestCase;
+
+/** EPO OPS: credentials via Integrations, fair-use behaviour of the client, and the review queue (nothing changes without approval). */
+class EpoIntegrationTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const XML = '<ops:world-patent-data xmlns:ops="http://ops.epo.org" xmlns:ex="http://www.epo.org/exchange"><ex:exchange-documents>'
+        .'<ex:exchange-document country="EP" doc-number="4263358" kind="A1"><ex:bibliographic-data><ex:publication-reference><ex:document-id document-id-type="epodoc"><ex:doc-number>EP4263358</ex:doc-number><ex:date>20231025</ex:date></ex:document-id></ex:publication-reference></ex:bibliographic-data></ex:exchange-document>'
+        .'<ex:exchange-document country="EP" doc-number="4263358" kind="B1"><ex:bibliographic-data><ex:publication-reference><ex:document-id document-id-type="epodoc"><ex:doc-number>EP4263358</ex:doc-number><ex:date>20250723</ex:date></ex:document-id></ex:publication-reference></ex:bibliographic-data></ex:exchange-document>'
+        .'</ex:exchange-documents></ops:world-patent-data>';
+
+    private array $waits = [];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Cache::flush();
+        $this->waits = [];
+        EpoOpsClient::$sleeper = function (float $s) { $this->waits[] = $s; };
+    }
+
+    protected function tearDown(): void
+    {
+        EpoOpsClient::$sleeper = null;
+        parent::tearDown();
+    }
+
+    private function user(string $role): User
+    {
+        return User::create(['name' => $role, 'email' => $role.'@epo.test', 'password' => bcrypt('x'), 'role' => $role, 'status' => 'Active']);
+    }
+
+    private function card(bool $on = true, array $extra = []): Integration
+    {
+        $i = Integration::where('slug', 'epo_ops')->firstOrFail();
+        $i->config = array_merge(['consumer_key' => 'ck', 'consumer_secret' => encrypt('cs'), 'api_key' => 'x'], $extra);
+        $i->connected = $on;
+        $i->save();
+
+        return $i;
+    }
+
+    private function epCase(string $number = 'EP21847781.8'): PatentApplication
+    {
+        $client = Client::create(['client_code' => '940M', 'client_type' => 'organization', 'legal_name' => 'Agni', 'company_name' => 'Agni', 'nationality' => 'India', 'status' => 'Active']);
+        $app = PatentApplication::create(['client_id' => $client->id, 'application_number' => $number, 'jurisdiction' => 'EP', 'legal_status' => 'Pending', 'title' => 'Engine', 'grant_date' => '2026-11-05']);
+        Project::create(['client_id' => $client->id, 'project_name' => 'Engine', 'project_code' => 'PRJ-2026-96001', 'docket_number' => '940M003EPCPT', 'invention_number' => '003',
+            'project_type' => 'Patent', 'service_code' => 'CPT', 'patent_office_code' => 'EP', 'status' => 'Filed', 'patent_application_id' => $app->id]);
+
+        return $app;
+    }
+
+    private function fakeOps(int $status = 200, array $headers = []): void
+    {
+        Http::fake([
+            '*/auth/accesstoken' => Http::response(['access_token' => 'tok', 'expires_in' => 1200]),
+            '*/rest-services/*' => Http::response($status === 200 ? self::XML : '', $status, $headers),
+        ]);
+    }
+
+    public function test_the_secret_is_stored_encrypted_and_never_returned_and_only_staff_can_save(): void
+    {
+        Sanctum::actingAs($this->user('super_admin'));
+        $this->postJson('/api/integrations/epo_ops/config', ['consumer_key' => 'KEY123', 'consumer_secret' => 'SECRET456'])->assertOk();
+        $cfg = Integration::where('slug', 'epo_ops')->first()->makeVisible('config')->config;
+        $this->assertSame('KEY123', $cfg['consumer_key']);
+        $this->assertNotSame('SECRET456', $cfg['consumer_secret']);
+        $this->assertSame('SECRET456', decrypt($cfg['consumer_secret']));
+        $this->assertStringNotContainsString('SECRET456', $this->getJson('/api/integrations')->assertOk()->getContent());
+
+        Sanctum::actingAs($this->user('associate'));
+        $this->postJson('/api/integrations/epo_ops/config', ['consumer_key' => 'a', 'consumer_secret' => 'b'])->assertForbidden();
+    }
+
+    public function test_the_test_button_asks_the_epo_for_a_token(): void
+    {
+        $this->card();
+        $this->fakeOps();
+        Sanctum::actingAs($this->user('super_admin'));
+        $this->postJson('/api/integrations/epo_ops/test')->assertOk()->assertJson(['ok' => true]);
+        Http::assertSent(fn ($r) => str_contains($r->url(), '/auth/accesstoken') && $r->hasHeader('Authorization'));
+    }
+
+    public function test_sync_does_nothing_while_the_card_is_off_or_unconfigured(): void
+    {
+        $this->epCase();
+        $this->card(false);
+        Http::fake();
+        $this->artisan('epo:sync')->assertSuccessful();
+        Http::assertNothingSent();
+        $this->assertSame(0, ExternalSyncProposal::count());
+    }
+
+    public function test_it_proposes_the_real_grant_date_and_does_not_repeat_it(): void
+    {
+        $app = $this->epCase();
+        $this->card();
+        $this->fakeOps();
+        $this->artisan('epo:sync')->assertSuccessful();
+
+        $this->assertSame(1, ExternalSyncProposal::count());
+        $grant = ExternalSyncProposal::where('event_type', 'granted')->first();
+        $this->assertSame('2025-07-23', $grant->proposed_date->toDateString());
+        $this->assertSame('2026-11-05', $grant->current_date->toDateString());
+        $this->assertSame('2026-11-05', $app->fresh()->grant_date->toDateString(), 'nothing changes before approval');
+
+        Cache::flush();
+        $this->artisan('epo:sync')->assertSuccessful();
+        $this->assertSame(1, ExternalSyncProposal::count());
+    }
+
+    public function test_dry_run_writes_nothing(): void
+    {
+        $this->epCase();
+        $this->card();
+        $this->fakeOps();
+        $this->artisan('epo:sync', ['--dry-run' => true])->assertSuccessful();
+        $this->assertSame(0, ExternalSyncProposal::count());
+    }
+
+    public function test_approving_applies_the_date_with_an_audit_entry_and_rejecting_does_not(): void
+    {
+        $app = $this->epCase();
+        $this->card();
+        $this->fakeOps();
+        $this->artisan('epo:sync')->assertSuccessful();
+        $grant = ExternalSyncProposal::where('event_type', 'granted')->first();
+
+        Sanctum::actingAs($this->user('super_admin'));
+        $this->postJson("/api/integrations/epo/proposals/{$grant->id}/approve")->assertOk();
+        $this->assertSame('2025-07-23', $app->fresh()->grant_date->toDateString());
+        $this->assertSame('EP4263358', $app->fresh()->grant_number);
+        $this->assertSame('approved', $grant->fresh()->status);
+        $this->assertDatabaseHas('audit_logs', ['subject_type' => 'PatentApplication', 'subject_id' => $app->id]);
+        $this->postJson("/api/integrations/epo/proposals/{$grant->id}/approve")->assertStatus(422);
+    }
+
+    public function test_a_rejected_proposal_changes_nothing_and_is_not_proposed_again(): void
+    {
+        $app = $this->epCase();
+        $this->card();
+        $this->fakeOps();
+        $this->artisan('epo:sync')->assertSuccessful();
+        $p = ExternalSyncProposal::first();
+        Sanctum::actingAs($this->user('super_admin'));
+        $this->postJson("/api/integrations/epo/proposals/{$p->id}/reject", ['note' => 'wrong'])->assertOk();
+        $this->assertSame('rejected', $p->fresh()->status);
+        $this->assertSame('2026-11-05', $app->fresh()->grant_date->toDateString());
+        Cache::flush();
+        $this->artisan('epo:sync')->assertSuccessful();
+        $this->assertSame(1, ExternalSyncProposal::count());
+    }
+
+    public function test_only_staff_can_see_or_decide_proposals(): void
+    {
+        $this->epCase();
+        $this->card();
+        $this->fakeOps();
+        $this->artisan('epo:sync')->assertSuccessful();
+        $id = ExternalSyncProposal::first()->id;
+        foreach (['client', 'associate'] as $role) {
+            Sanctum::actingAs($this->user($role));
+            $this->getJson('/api/integrations/epo/proposals')->assertForbidden();
+            $this->postJson("/api/integrations/epo/proposals/{$id}/approve")->assertForbidden();
+        }
+    }
+
+    public function test_a_number_that_is_not_in_ep_form_is_queued_for_a_manual_match_never_linked(): void
+    {
+        $this->epCase('not-a-number');
+        $this->card();
+        Http::fake();
+        $this->artisan('epo:sync')->assertSuccessful();
+        Http::assertNothingSent();
+        $this->assertSame(1, ExternalSyncProposal::where('kind', 'needs_match')->count());
+    }
+
+    public function test_calls_are_paced_and_a_403_with_retry_after_blocks_later_calls(): void
+    {
+        $this->card();
+        $this->fakeOps();
+        $client = new EpoOpsClient();
+        $client->get('published-data/application/epodoc/EP1/biblio');
+        $client->get('published-data/application/epodoc/EP2/biblio');
+        $this->assertNotEmpty($this->waits);
+        $this->assertGreaterThanOrEqual(EpoOpsClient::MIN_GAP - 0.2, max($this->waits));
+
+        Cache::flush();
+        $this->fakeOps(403, ['Retry-After' => '7200', 'X-Rejection-Reason' => 'ThrottlingControlQuota']);
+        $client = new EpoOpsClient();
+        $this->assertNull($client->get('published-data/application/epodoc/EP3/biblio'));
+        $this->assertTrue($client->stopped());
+        $this->assertNotNull(Integration::where('slug', 'epo_ops')->first()->makeVisible('config')->config['blocked_until']);
+
+        Http::fake();
+        $this->assertStringContainsString('wait', (string) (new EpoOpsClient())->notReadyReason());
+        $this->artisan('epo:sync')->assertSuccessful();
+        Http::assertNothingSent();
+    }
+
+    public function test_a_red_throttling_state_stops_the_run_and_yellow_slows_it(): void
+    {
+        $this->card();
+        $this->fakeOps(200, ['X-Throttling-Control' => 'busy (images=green:100, inpadoc=red:0, other=green:1000)']);
+        $client = new EpoOpsClient();
+        $client->get('published-data/application/epodoc/EP4/biblio');
+        $this->assertTrue($client->stopped());
+        $this->assertNull($client->get('published-data/application/epodoc/EP5/biblio'));
+
+        Cache::flush();
+        $this->waits = [];
+        $this->fakeOps(200, ['X-Throttling-Control' => 'busy (inpadoc=yellow:20)']);
+        $client = new EpoOpsClient();
+        $client->get('published-data/application/epodoc/EP6/biblio');
+        $client->get('published-data/application/epodoc/EP7/biblio');
+        $this->assertFalse($client->stopped());
+        $this->assertGreaterThan(EpoOpsClient::MIN_GAP * 1.5, max($this->waits));
+    }
+
+    public function test_weekly_usage_past_the_self_imposed_cap_stops_the_run(): void
+    {
+        $this->card();
+        $this->fakeOps(200, ['X-RegisteredQuotaPerWeek-Used' => (string) (3 * 1024 ** 3)]);
+        $client = new EpoOpsClient();
+        $client->get('published-data/application/epodoc/EP8/biblio');
+        $this->assertTrue($client->stopped());
+    }
+
+    public function test_number_and_kind_code_mapping(): void
+    {
+        $this->assertSame('EP21847781', EpoSyncService::epNumber('EP21847781.8'));
+        $this->assertSame('EP21847781', EpoSyncService::epNumber('21847781.8'));
+        $this->assertNull(EpoSyncService::epNumber('18/033,428'));
+        $pubs = EpoEventMapper::parsePublications(self::XML);
+        $this->assertSame(['A1', 'B1'], array_column($pubs, 'kind'));
+        $this->assertSame('granted', EpoEventMapper::toEvent($pubs[1])['event']);
+        $this->assertNull(EpoEventMapper::toEvent(['kind' => 'B9', 'number' => '1', 'date' => '2025-01-01']));
+    }
+}
