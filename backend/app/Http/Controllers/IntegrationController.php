@@ -134,8 +134,8 @@ class IntegrationController extends Controller
             $config['consumer_secret'] = encrypt(trim($validated['consumer_secret']));
             $config['api_key']         = $config['consumer_secret']; // so the generic "key saved" flag works
             unset($config['blocked_until']);
-            IlluminateSupportFacadesCache::forget('epo_ops_token');
-            AppModelsAuditLog::create([
+            \Illuminate\Support\Facades\Cache::forget('epo_ops_token');
+            \App\Models\AuditLog::create([
                 'user_id' => $request->user()->id, 'action' => 'epo_keys_saved', 'subject_type' => 'Integration',
                 'metadata' => ['slug' => $slug], 'ip_address' => $request->ip(), 'user_agent' => $request->userAgent(),
             ]);
@@ -234,7 +234,7 @@ class IntegrationController extends Controller
             $ok = (bool) $integration->connected;
             $message = $ok ? 'The Claude connector is on. Staff can add '.rtrim((string) config('app.url'), '/').'/mcp in claude.ai or Claude Desktop.' : 'The Claude connector is off.';
         } elseif ($slug === 'epo_ops') {
-            [$ok, $message] = (new AppServicesEpoEpoOpsClient($integration))->testConnection();
+            [$ok, $message] = (new \App\Services\Epo\EpoOpsClient($integration))->testConnection();
         } elseif ($slug === 'zoho') {
             try {
                 $ok = app(ZohoBooksService::class)->pingOrganization();

@@ -68,12 +68,19 @@ class EpoIntegrationTest extends TestCase
         return $app;
     }
 
+    private array $ops = [200, []];
+
+    /** Sets what the fake EPO answers from now on (a later call replaces an earlier one). */
     private function fakeOps(int $status = 200, array $headers = []): void
     {
-        Http::fake([
-            '*/auth/accesstoken' => Http::response(['access_token' => 'tok', 'expires_in' => 1200]),
-            '*/rest-services/*' => Http::response($status === 200 ? self::XML : '', $status, $headers),
-        ]);
+        $this->ops = [$status, $headers];
+        Http::fake(function ($request) {
+            if (str_contains($request->url(), '/auth/accesstoken')) {
+                return Http::response(['access_token' => 'tok', 'expires_in' => 1200]);
+            }
+
+            return Http::response($this->ops[0] === 200 ? self::XML : '', $this->ops[0], $this->ops[1]);
+        });
     }
 
     public function test_the_secret_is_stored_encrypted_and_never_returned_and_only_staff_can_save(): void
@@ -116,7 +123,7 @@ class EpoIntegrationTest extends TestCase
         $this->fakeOps();
         $this->artisan('epo:sync')->assertSuccessful();
 
-        $this->assertSame(1, ExternalSyncProposal::count());
+        $this->assertSame(1, ExternalSyncProposal::count(), \Illuminate\Support\Facades\Artisan::output());
         $grant = ExternalSyncProposal::where('event_type', 'granted')->first();
         $this->assertSame('2025-07-23', $grant->proposed_date->toDateString());
         $this->assertSame('2026-11-05', $grant->current_date->toDateString());
