@@ -15,13 +15,13 @@ use Inertia\Inertia;
 // Auth routes
 Route::middleware('guest')->group(function () {
     Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
-    Route::post('/login', [AuthController::class, 'login'])->middleware(['throttle:10,1', 'throttle:login-email'])->name('login.post');
+    Route::post('/login', [AuthController::class, 'login'])->middleware(['throttle:10,1,post-login', 'throttle:login-email'])->name('login.post');
 
     // Password reset
     Route::get('/forgot-password', [\App\Http\Controllers\Auth\PasswordResetController::class, 'showLinkRequest'])->name('password.request');
-    Route::post('/forgot-password', [\App\Http\Controllers\Auth\PasswordResetController::class, 'sendLink'])->middleware('throttle:5,1')->name('password.email');
+    Route::post('/forgot-password', [\App\Http\Controllers\Auth\PasswordResetController::class, 'sendLink'])->middleware('throttle:5,1,post-forgot-password')->name('password.email');
     Route::get('/reset-password/{token}', [\App\Http\Controllers\Auth\PasswordResetController::class, 'showReset'])->name('password.reset');
-    Route::post('/reset-password', [\App\Http\Controllers\Auth\PasswordResetController::class, 'reset'])->middleware('throttle:5,1')->name('password.update');
+    Route::post('/reset-password', [\App\Http\Controllers\Auth\PasswordResetController::class, 'reset'])->middleware('throttle:5,1,post-reset-password')->name('password.update');
 });
 
 Route::post('/logout', [AuthController::class, 'logout'])->middleware('auth')->name('logout');
@@ -58,7 +58,7 @@ Route::middleware(['auth', 'firm.context'])->group(function () {
     Route::get('/ai', fn () => Inertia::render('AI'))->name('ai');
     // Claude connector sign-in (OAuth consent).
     Route::get('/oauth/authorize', [\App\Http\Controllers\OAuthController::class, 'consent'])->name('oauth.authorize');
-    Route::post('/oauth/authorize', [\App\Http\Controllers\OAuthController::class, 'decide'])->middleware('throttle:20,1')->name('oauth.decide');
+    Route::post('/oauth/authorize', [\App\Http\Controllers\OAuthController::class, 'decide'])->middleware('throttle:20,1,post-oauth-authorize')->name('oauth.decide');
     Route::get('/analytics', fn () => Inertia::render('Analytics'))->name('analytics');
     Route::get('/reports', fn () => Inertia::render('Reports'))->name('reports');
     Route::get('/team', fn () => Inertia::render('Team'))->name('team');
