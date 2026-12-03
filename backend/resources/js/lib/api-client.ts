@@ -1642,7 +1642,7 @@ export const api = {
   },
 
   // ── Compliance ──
-  async getComplianceStats(): Promise<{ critical: number; at_risk: number; on_track: number; compliant: number }> {
+  async getComplianceStats(): Promise<{ critical: number; at_risk: number; on_track: number; compliant: number; unverified: number }> {
     return this.request('/compliance/stats')
   },
   async getCompliance(): Promise<Record<string, unknown>[]> {
@@ -1658,6 +1658,9 @@ export const api = {
   },
   async updateCompliance(id: number | string, data: { assignee_id?: number | null; note?: string; resolved?: boolean }): Promise<Record<string, unknown>> {
     return this.request(`/compliance/${id}`, { method: 'PUT', body: JSON.stringify(data) })
+  },
+  async verifyCompliance(id: number | string, action: 'paid' | 'not_due', paidOn?: string): Promise<{ ok: boolean }> {
+    return this.request(`/compliance/${id}/verify`, { method: 'POST', body: JSON.stringify({ action, paid_on: paidOn }) })
   },
   async remindCompliance(id: number | string): Promise<{ message: string }> {
     return this.request(`/compliance/${id}/remind`, { method: 'POST' })

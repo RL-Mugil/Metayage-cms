@@ -6,6 +6,7 @@ use App\Models\ComplianceItem;
 use App\Models\DocketDeadline;
 use App\Models\Project;
 use App\Models\RenewalSchedule;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 
 class ComplianceSyncService
@@ -35,6 +36,7 @@ class ComplianceSyncService
                         'jurisdiction' => $project->patent_office_code ?: 'Unspecified',
                         'deadline' => $project->hard_deadline,
                         'action_required' => 'Complete the matter hard-deadline action',
+                        ...$this->verification('project_hard_deadline', $project->patent_office_code, false, $project->hard_deadline),
                     ], $counts);
                 }
             });
@@ -60,6 +62,7 @@ class ComplianceSyncService
                         'jurisdiction' => $project->patent_office_code ?: ($deadline->application?->jurisdiction ?: 'Unspecified'),
                         'deadline' => $deadline->extended_due_date ?: $deadline->due_date,
                         'action_required' => $deadline->title,
+                        ...$this->verification('docket_deadline', $project->patent_office_code, false, $deadline->extended_due_date ?: $deadline->due_date, $deadline->rule_code),
                     ], $counts);
                 }
             });
@@ -86,6 +89,7 @@ class ComplianceSyncService
                         'jurisdiction' => $application->jurisdiction ?: 'Unspecified',
                         'deadline' => $renewal->due_date,
                         'action_required' => ($renewal->isUsMaintenance() ? "Pay US {$renewal->label}" : "Pay patent renewal fee for year {$renewal->renewal_year}"),
+                        ...$this->verification('renewal_schedule', $project?->patent_office_code ?: $application->jurisdiction, $renewal->isUsMaintenance(), $renewal->due_date),
                     ], $counts);
                 }
             });
@@ -99,6 +103,14 @@ class ComplianceSyncService
         $counts['total'] = $activeKeys->count();
 
         return $counts;
+    }
+
+    /** @return array{verification:string,verified_basis:?string,verified_at:Carbon} */
+    private function verification(string $source, ?string $office, bool $usMaintenance, $deadline, ?string $ruleCode = null): array
+    {
+        [$level, $basis] = ComplianceVerifier::classify($source, $office, $usMaintenance, Carbon::parse($deadline), $ruleCode);
+
+        return ['verification' => $level, 'verified_basis' => $basis, 'verified_at' => now()];
     }
 
     private function upsert(string $key, array $attributes, array &$counts): void

@@ -56,7 +56,7 @@ export function EpoPanel({ hasKey, onSaved, onError }: { hasKey: boolean; onSave
     <div className="space-y-3">
       <div className="space-y-2">
         <label className="text-xs font-medium text-muted-foreground">EPO consumer key and secret {hasKey && <span className="text-green-600">(saved)</span>}</label>
-        <p className="text-[11px] text-muted-foreground">From developers.epo.org. The secret is stored encrypted. Save, press Test, then switch the card on; the sync runs daily at 05:00 IST and only proposes changes.</p>
+        <p className="text-[11px] text-muted-foreground">From developers.epo.org. The secret is stored encrypted. Save, press Test, then switch the card on; the sync runs every day at 08:00 and 16:00 IST and only proposes changes; they also appear in Approvals for System Admins, Partners and the case's client manager.</p>
         <input className={input} placeholder="Consumer key" value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off" />
         <div className="flex items-center gap-2">
           <input className={"flex-1 " + input} type="password" placeholder="Consumer secret" value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="new-password" />
@@ -83,7 +83,7 @@ export function EpoPanel({ hasKey, onSaved, onError }: { hasKey: boolean; onSave
       </div>
 
       <div className="space-y-1.5">
-        <p className="text-xs font-medium text-muted-foreground">Changes found at the EPO ({pending.length} waiting)</p>
+        <div className="flex items-center justify-between"><p className="text-xs font-medium text-muted-foreground">Changes found at the EPO ({pending.length} waiting)</p><a href="/approvals" className="text-[11px] font-medium text-primary underline">Open in Approvals</a></div>
         {pending.length === 0 && <p className="text-[11px] text-muted-foreground">Nothing waiting.</p>}
         {pending.map((r) => (
           <div key={r.id} className="flex items-center justify-between gap-2 rounded border border-border px-2 py-1.5 text-[11px]">

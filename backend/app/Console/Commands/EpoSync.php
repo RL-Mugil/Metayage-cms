@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Services\Epo\EpoNotifier;
 use App\Services\Epo\EpoOpsClient;
 use App\Services\Epo\EpoSyncService;
 use Illuminate\Console\Command;
@@ -31,6 +32,7 @@ class EpoSync extends Command
         }
         $this->info($summary);
         if (! $dry) {
+            EpoNotifier::duesSummary();
             DB::table('integration_logs')->insert(['slug' => 'epo_ops', 'event_type' => 'sync', 'status' => $stats['stopped'] ? 'fail' : 'ok',
                 'summary' => mb_substr($summary, 0, 250), 'payload' => null, 'created_at' => now(), 'updated_at' => now()]);
         }

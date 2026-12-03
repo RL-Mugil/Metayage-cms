@@ -538,6 +538,7 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::post('/compliance', [\App\Http\Controllers\ComplianceController::class, 'store']);
     Route::put('/compliance/{id}', [\App\Http\Controllers\ComplianceController::class, 'update']);
     Route::post('/compliance/{id}/remind', [\App\Http\Controllers\ComplianceController::class, 'remind']);
+    Route::post('/compliance/{id}/verify', [\App\Http\Controllers\ComplianceController::class, 'verify']);
 
     // Reminders
     Route::get('/reminders', [\App\Http\Controllers\ReminderController::class, 'index']);

@@ -7,11 +7,14 @@ use App\Models\AuditLog;
 use App\Models\Client;
 use App\Models\Employee;
 use App\Models\ExpenseClaim;
+use App\Models\ExternalSyncProposal;
 use App\Models\InvestmentDeclaration;
 use App\Models\LeaveRequest;
 use App\Models\Project;
 use App\Models\SalaryRevision;
 use App\Models\User;
+use App\Services\Epo\EpoApprovals;
+use App\Services\Epo\EpoSyncService;
 use App\Services\LeaveApprovalService;
 use App\Support\Notifier;
 use Illuminate\Http\Request;
@@ -213,7 +216,8 @@ class ApprovalController extends Controller
         $leavesCount   = (clone $leavesQuery)->count();
         $expensesCount = (clone $expensesQuery)->count();
         $approvalCount = Approval::where($applyApprovalScope)->count();
-        $total         = $leavesCount + $expensesCount + $approvalCount;
+        $epoCount      = EpoApprovals::query($user)->count();
+        $total         = $leavesCount + $expensesCount + $approvalCount + $epoCount;
 
         // DB-level UNION pagination — only fetches the current page rows
         $leaveBase    = DB::table('leave_requests')->select('id', DB::raw("'Leave' as type"), 'created_at');
@@ -232,9 +236,11 @@ class ApprovalController extends Controller
                   ->orWhere('approver_id', $user->id);
             });
         }
+        $epoBase = EpoApprovals::query($user)->toBase()->select('external_sync_proposals.id', DB::raw("'EpoSync' as type"), 'external_sync_proposals.created_at');
         $unionPage = $leaveBase
             ->unionAll($expenseBase)
             ->unionAll($approvalBase)
+            ->unionAll($epoBase)
             ->orderBy('created_at', 'desc')
             ->offset($offset)
             ->limit($perPage)
@@ -254,7 +260,16 @@ class ApprovalController extends Controller
             ? Approval::with('requester:id,name', 'approver:id,name', 'client:id,company_name', 'project:id,docket_number,project_name', 'documents:id,file_name,storage_path')->whereIn('id', $idsByType['Approval'])->get()->keyBy('id')
             : collect();
 
-        $data = $unionPage->map(function ($item) use ($leaves, $expenses, $approvals, $user) {
+        $epoRows = isset($idsByType['EpoSync'])
+            ? ExternalSyncProposal::with('project:id,docket_number,assigned_manager_id,client_id')->whereIn('id', $idsByType['EpoSync'])->get()->keyBy('id')
+            : collect();
+
+        $data = $unionPage->map(function ($item) use ($leaves, $expenses, $approvals, $epoRows, $user) {
+            if ($item->type === 'EpoSync') {
+                $p = $epoRows->get($item->id);
+
+                return $p ? EpoApprovals::row($p, $user) : null;
+            }
             if ($item->type === 'Approval') {
                 $a = $approvals->get($item->id);
                 if (! $a) return null;
@@ -593,7 +608,7 @@ class ApprovalController extends Controller
         $user = $request->user();
 
         $validated = $request->validate([
-            'type'    => 'required|in:Leave,Expense,Client,Colleague,Investment,SalaryRevision',
+            'type'    => 'required|in:Leave,Expense,Client,Colleague,Investment,SalaryRevision,EpoSync',
             'id'      => 'required|integer',
             'action'  => 'required|in:Approved,Rejected',
             'comment' => 'nullable|string|max:2000',
@@ -701,6 +716,24 @@ class ApprovalController extends Controller
                 'ip_address'   => $request->ip(),
                 'user_agent'   => $request->userAgent(),
             ]);
+
+            return response()->json(['ok' => true]);
+        }
+
+        // ── EPO register changes: System Admin, Partner, or the case's client manager ──
+        if ($validated['type'] === 'EpoSync') {
+            $proposal = ExternalSyncProposal::findOrFail($validated['id']);
+            if (! EpoApprovals::canAct($user, $proposal)) {
+                return response()->json(['message' => 'Only a System Admin, Partner or the case client manager can decide this.'], 403);
+            }
+            if ($proposal->status !== 'pending') {
+                return response()->json(['message' => "Already {$proposal->status}."], 422);
+            }
+            try {
+                EpoSyncService::decide($proposal, $validated['action'] === 'Approved', $user->id, $validated['comment'] ?? null, $request->ip(), $request->userAgent());
+            } catch (\RuntimeException $e) {
+                return response()->json(['message' => $e->getMessage()], 422);
+            }
 
             return response()->json(['ok' => true]);
         }

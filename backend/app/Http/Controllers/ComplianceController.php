@@ -10,6 +10,8 @@ use App\Models\Client;
 use App\Models\ComplianceItem;
 use App\Models\Project;
 use App\Models\Reminder;
+use App\Models\RenewalSchedule;
+use App\Services\ComplianceVerifier;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
@@ -24,6 +26,8 @@ class ComplianceController extends Controller
         $this->authorize('viewAny', ComplianceItem::class);
         $query = $this->visibleQuery($request)->where('status', '!=', 'Resolved');
         $this->applyFilters($query, $request, false);
+        $unverified = (clone $query)->where('verification', 'unverified')->count();
+        $this->trusted($query, $request);
         $today = Carbon::today();
         $row = $query->selectRaw(
             'SUM(CASE WHEN deadline <= ? THEN 1 ELSE 0 END) AS critical,
@@ -34,7 +38,7 @@ class ComplianceController extends Controller
              $today->copy()->addDays(76), $today->copy()->addDays(150), $today->copy()->addDays(150)]
         )->first();
         return response()->json(['critical' => (int) ($row?->critical ?? 0), 'at_risk' => (int) ($row?->at_risk ?? 0),
-            'on_track' => (int) ($row?->on_track ?? 0), 'compliant' => (int) ($row?->compliant ?? 0)]);
+            'on_track' => (int) ($row?->on_track ?? 0), 'compliant' => (int) ($row?->compliant ?? 0), 'unverified' => $unverified]);
     }
 
     public function index(Request $request)
@@ -44,6 +48,7 @@ class ComplianceController extends Controller
             ->with(['client:id,client_code,legal_name,company_name', 'project:id,project_code,docket_number,application_number,circle'])
             ->where('status', '!=', 'Resolved')->orderBy('deadline');
         $this->applyFilters($query, $request);
+        $this->trusted($query, $request);
         $result = PaginationHelper::paginate($query, $request, 50);
         $result['data'] = $result['data']->map(fn (ComplianceItem $item) => $this->transform($item));
         return response()->json($result);
@@ -119,6 +124,49 @@ class ComplianceController extends Controller
         return response()->json(['ok' => true, 'created' => $created, 'reminder_id' => $reminder->id]);
     }
 
+    /**
+     * The default list only shows what can be trusted: verified, rule-based or manual items within 180 days (overdue included).
+     * tab=needs_verification shows past-due rows nobody has confirmed; show_all=1 lifts the 180-day cap. Invalid rows are never listed.
+     */
+    private function trusted(Builder $query, Request $request): void
+    {
+        if ($request->string('tab')->toString() === 'needs_verification') {
+            $query->where('verification', 'unverified');
+
+            return;
+        }
+        $query->whereIn('verification', ComplianceVerifier::TRUSTED);
+        if (! $request->boolean('show_all')) {
+            $query->where('deadline', '<=', Carbon::today()->addDays(180));
+        }
+    }
+
+    /** Staff confirm an unverified renewal: paid (records the date) or not due / not applicable (waived). Both are audited. */
+    public function verify(Request $request, $id)
+    {
+        $user = $request->user();
+        if (! in_array($user->role, ['super_admin', 'partner', 'finance', 'manager'], true)) {
+            return response()->json(['message' => 'Forbidden'], 403);
+        }
+        $data = $request->validate(['action' => 'required|in:paid,not_due', 'paid_on' => 'nullable|date', 'note' => 'nullable|string|max:500']);
+        $item = $this->visibleQuery($request)->findOrFail($id);
+        if ($item->source_type !== 'renewal_schedule') {
+            return response()->json(['message' => 'Only renewal fees can be confirmed here.'], 422);
+        }
+        DB::transaction(function () use ($request, $item, $data): void {
+            $row = RenewalSchedule::lockForUpdate()->findOrFail((int) str_replace('renewal_schedule:', '', $item->source_key));
+            if ($data['action'] === 'paid') {
+                $row->update(['status' => 'Paid', 'paid_at' => $data['paid_on'] ?? now()->toDateString()]);
+            } else {
+                $row->update(['status' => 'Waived']);
+            }
+            $item->update(['status' => 'Resolved', 'resolved_at' => now(), 'verification' => 'manual', 'verified_basis' => 'Confirmed by '.$request->user()->name, 'verified_at' => now()]);
+            $this->audit($request, 'verify_'.$data['action'], $item, ['renewal_schedule_id' => $row->id, 'note' => $data['note'] ?? null]);
+        });
+
+        return response()->json(['ok' => true]);
+    }
+
     private function visibleQuery(Request $request): Builder
     {
         return app(\App\Services\ComplianceScope::class)->query($request->user());
@@ -156,7 +204,7 @@ class ComplianceController extends Controller
         return ['id' => $item->id, 'matter' => $item->matter, 'type' => $item->type, 'jurisdiction' => $item->jurisdiction,
             'deadline' => $item->deadline->format('Y-m-d'), 'daysLeft' => $daysLeft, 'status' => $this->alertLevel($daysLeft),
             'action' => $item->action_required, 'assignee' => $item->assignee, 'assignee_id' => $item->assignee_id,
-            'notes' => $item->notes ?? [], 'source_type' => $item->source_type, 'client' => $item->client, 'project' => $item->project];
+            'notes' => $item->notes ?? [], 'source_type' => $item->source_type, 'verification' => $item->verification, 'verified_basis' => $item->verified_basis, 'client' => $item->client, 'project' => $item->project];
     }
 
     private function alertLevel(int $daysLeft): string

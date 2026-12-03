@@ -3,17 +3,30 @@
 namespace App\Http\Controllers;
 
 use App\Models\ExternalSyncProposal;
+use App\Models\Project;
+use App\Services\ActionRecipients;
+use App\Services\Epo\EpoApprovals;
+use App\Services\Epo\EpoOpsClient;
 use App\Services\Epo\EpoSyncService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 
 class EpoSyncController extends Controller
 {
-    private const ROLES = ['super_admin', 'manager', 'galvanizer'];
+    private function managedProjectIds(Request $request)
+    {
+        $user = $request->user();
 
+        return Project::query()->where('assigned_manager_id', $user->id)
+            ->orWhereHas('client', fn ($c) => $c->where('account_manager_id', $user->id))->select('id');
+    }
+
+    /** System Admins and Partners (directors), plus anyone who is the client manager of at least one case. */
     private function gate(Request $request)
     {
-        return in_array($request->user()->role, self::ROLES, true) ? null : response()->json(['message' => 'Forbidden'], 403);
+        $allowed = in_array($request->user()->role, ActionRecipients::FIRM_WIDE_ROLES, true) || $this->managedProjectIds($request)->exists();
+
+        return $allowed ? null : response()->json(['message' => 'Forbidden'], 403);
     }
 
     public function index(Request $request)
@@ -21,8 +34,11 @@ class EpoSyncController extends Controller
         if ($deny = $this->gate($request)) {
             return $deny;
         }
+        $query = in_array($request->user()->role, ActionRecipients::FIRM_WIDE_ROLES, true)
+            ? ExternalSyncProposal::query()
+            : ExternalSyncProposal::query()->whereIn('project_id', $this->managedProjectIds($request));
 
-        return response()->json(ExternalSyncProposal::with('project:id,docket_number')->where('source', 'epo_ops')->orderByRaw("status = 'pending' desc")
+        return response()->json($query->with('project:id,docket_number')->where('source', 'epo_ops')->orderByRaw("status = 'pending' desc")
             ->orderByDesc('id')->limit(100)->get()->map(fn ($p) => [
                 'id' => $p->id, 'docket' => $p->project?->docket_number, 'kind' => $p->kind, 'event' => $p->event_type, 'reference' => $p->reference,
                 'current_date' => $p->current_date?->toDateString(), 'proposed_date' => $p->proposed_date?->toDateString(), 'status' => $p->status,
@@ -37,7 +53,7 @@ class EpoSyncController extends Controller
             return $deny;
         }
         $data = $request->validate(['application' => 'nullable|string|max:40']);
-        $client = new \App\Services\Epo\EpoOpsClient();
+        $client = new EpoOpsClient();
         if ($reason = $client->notReadyReason()) {
             return response()->json(['message' => $reason], 422);
         }
@@ -47,7 +63,7 @@ class EpoSyncController extends Controller
         $only = trim((string) ($data['application'] ?? '')) ?: null;
         dispatch(function () use ($only) {
             try {
-                $stats = (new EpoSyncService(new \App\Services\Epo\EpoOpsClient()))->run(false, $only);
+                $stats = (new EpoSyncService(new EpoOpsClient()))->run(false, $only);
                 Cache::put('epo_sync_last', ['at' => now()->toIso8601String(), 'checked' => $stats['checked'], 'proposed' => $stats['proposed'], 'unmatched' => $stats['unmatched'], 'stopped' => $stats['stopped'], 'only' => $only], 86400 * 7);
             } catch (\Throwable $e) {
                 Cache::put('epo_sync_last', ['at' => now()->toIso8601String(), 'error' => mb_substr($e->getMessage(), 0, 160)], 86400 * 7);
@@ -74,6 +90,9 @@ class EpoSyncController extends Controller
             return $deny;
         }
         $p = ExternalSyncProposal::findOrFail($id);
+        if (! EpoApprovals::canAct($request->user(), $p)) {
+            return response()->json(['message' => 'Forbidden'], 403);
+        }
         try {
             EpoSyncService::apply($p, $request->user()->id, $request->ip(), $request->userAgent());
         } catch (\RuntimeException $e) {
@@ -90,7 +109,10 @@ class EpoSyncController extends Controller
         }
         $data = $request->validate(['note' => 'nullable|string|max:500']);
         $p = ExternalSyncProposal::where('status', 'pending')->findOrFail($id);
-        $p->update(['status' => 'rejected', 'decided_by_id' => $request->user()->id, 'decided_at' => now(), 'decision_note' => $data['note'] ?? null]);
+        if (! EpoApprovals::canAct($request->user(), $p)) {
+            return response()->json(['message' => 'Forbidden'], 403);
+        }
+        EpoSyncService::decide($p, false, $request->user()->id, $data['note'] ?? null, $request->ip(), $request->userAgent());
 
         return response()->json(['ok' => true]);
     }

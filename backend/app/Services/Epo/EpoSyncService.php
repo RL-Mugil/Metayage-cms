@@ -3,6 +3,7 @@
 namespace App\Services\Epo;
 
 use App\Models\AuditLog;
+use App\Models\ComplianceItem;
 use App\Models\DocketEvent;
 use App\Models\ExternalSyncProposal;
 use App\Models\PatentApplication;
@@ -74,6 +75,10 @@ class EpoSyncService
                 $stats['proposed'] += $this->legalStatusProposals($dry, $app, $group, $register);
                 $stats['proposed'] += $this->renewalProposals($dry, $app, $group, $register, $publications);
             }
+        }
+
+        if (! $dry) {
+            EpoNotifier::proposalsWaiting();
         }
 
         return $stats;
@@ -156,6 +161,25 @@ class EpoSyncService
         return true;
     }
 
+    /** Approve (apply) or reject a pending proposal; rejections are audited too. */
+    public static function decide(ExternalSyncProposal $p, bool $approve, int $userId, ?string $note = null, ?string $ip = null, ?string $agent = null): void
+    {
+        if ($approve) {
+            self::apply($p, $userId, $ip, $agent);
+
+            return;
+        }
+        DB::transaction(function () use ($p, $userId, $note, $ip, $agent) {
+            $p->refresh();
+            if ($p->status !== 'pending') {
+                throw new \RuntimeException('This proposal is not waiting for a decision.');
+            }
+            $p->update(['status' => 'rejected', 'decided_by_id' => $userId, 'decided_at' => now(), 'decision_note' => $note]);
+            AuditLog::create(['user_id' => $userId, 'action' => 'update', 'subject_type' => 'PatentApplication', 'subject_id' => $p->patent_application_id,
+                'metadata' => ['source' => 'epo_ops', 'kind' => $p->kind, 'decision' => 'rejected', 'reference' => $p->reference], 'ip_address' => $ip, 'user_agent' => $agent]);
+        });
+    }
+
     /** Apply an approved proposal through the normal docket rules, inside one transaction with its audit entry. */
     public static function apply(ExternalSyncProposal $p, int $userId, ?string $ip = null, ?string $agent = null): void
     {
@@ -184,6 +208,9 @@ class EpoSyncService
                 } else {
                     $app->update(['legal_status' => 'Abandoned']);
                 }
+                // The EPO ended this application, so its open deadlines and fees no longer apply.
+                ComplianceItem::withoutGlobalScopes()->where('patent_application_id', $app->id)->where('source_type', '!=', 'manual')
+                    ->where('status', '!=', 'Resolved')->update(['status' => 'Resolved', 'resolved_at' => now()]);
             } elseif ($p->kind === 'renewal_paid') {
                 $row = RenewalSchedule::lockForUpdate()->findOrFail($p->payload['renewal_schedule_id'] ?? 0);
                 if ($row->status === 'Unpaid') {
@@ -195,5 +222,6 @@ class EpoSyncService
                 'metadata' => ['source' => 'epo_ops', 'kind' => $p->kind, 'event' => $p->event_type, 'date' => [$p->current_date?->toDateString(), $date->toDateString()], 'reference' => $p->reference],
                 'ip_address' => $ip, 'user_agent' => $agent]);
         });
+        EpoNotifier::grantConfirmed($p->refresh());
     }
 }
