@@ -44,6 +44,7 @@ class FilingFormsController extends Controller
             'entity_default'     => $this->entityDefault($input),
             'foreign_applicant'  => $this->foreignApplicant($form),
             'agents'             => array_map(fn (array $a) => Form1DataBuilder::signatory($a), $form['agents']),
+            'summary'            => $this->summary($form),
             'missing'            => collect(FilingFormsRenderer::FORMS)->mapWithKeys(fn (string $name) => [$name => $this->missing($name, $form, $number, $date)])->all(),
         ]);
     }
@@ -155,6 +156,25 @@ class FilingFormsController extends Controller
         $raw = $project->patentApplication?->filing_date ?: $project->filing_date;
 
         return $raw ? \Illuminate\Support\Carbon::parse($raw)->toDateString() : null;
+    }
+
+    /**
+     * What the forms print from the portal, for the dialog's "Details used" list. Changed in Form 1, on the
+     * client, or in Settings → IPO Forms, not here.
+     *
+     * @return array<string, mixed>
+     */
+    private function summary(array $form): array
+    {
+        $party = fn (array $p) => ['name' => (string) ($p['name'] ?? ''), 'nationality' => (string) ($p['nationality'] ?? ''), 'address' => Form1DataBuilder::addressLine($p)];
+        $service = $form['service'] ?? [];
+
+        return [
+            'applicants' => array_map($party, $form['applicants']),
+            'inventors'  => array_map($party, $form['inventors']),
+            'office'     => $form['office'],
+            'service'    => array_values(array_filter([$service['name'] ?? null, $service['address'] ?? null, $service['email'] ?? null, $service['mobile'] ?? null], fn ($v) => filled($v))),
+        ];
     }
 
     /**

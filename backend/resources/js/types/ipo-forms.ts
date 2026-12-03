@@ -151,6 +151,15 @@ export interface ForeignApplication {
   disposal_date: string | null
 }
 
+export interface FilingParty { name: string; nationality: string; address: string }
+
+export interface FilingSummary {
+  applicants: FilingParty[]
+  inventors: FilingParty[]
+  office: string | null
+  service: string[]
+}
+
 export interface FilingPrefill {
   application_number: string | null
   /** ISO date (yyyy-mm-dd) for the date input. */
@@ -165,6 +174,8 @@ export interface FilingPrefill {
   foreign_applicant: boolean
   /** Names of the agents picked in Form 1 (Form 26 authorises them). */
   agents: string[]
+  /** What the forms print from the portal, listed in the dialog. */
+  summary: FilingSummary
   missing: Record<FilingFormName, string[]>
 }
 

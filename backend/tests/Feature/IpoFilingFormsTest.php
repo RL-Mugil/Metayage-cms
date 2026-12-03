@@ -116,6 +116,12 @@ class IpoFilingFormsTest extends TestCase
         $this->assertSame(['Arjun Mehta (IN/PA-1234)'], $data['agents']);
         $this->assertSame('small_entity', $data['entity_default']);
         $this->assertFalse($data['foreign_applicant']);
+        // The dialog lists what the forms print from the portal.
+        $this->assertSame('Acme Robotics Private Limited', $data['summary']['applicants'][0]['name']);
+        $this->assertSame('12, MG Road, Bengaluru, Karnataka - 560001, India', $data['summary']['applicants'][0]['address']);
+        $this->assertSame('KUMAR Ravi', $data['summary']['inventors'][0]['name']);
+        $this->assertSame('Chennai', $data['summary']['office']);
+        $this->assertContains('207 EGPI Arcadia, Bangalore', $data['summary']['service']);
         $this->assertSame(['form3', 'form5', 'form9', 'form18', 'form18a', 'form26', 'form28'], array_keys($data['missing']));
 
         $this->project->update(['application_number' => null, 'filing_date' => null]);
