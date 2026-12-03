@@ -1757,6 +1757,12 @@ export const api = {
   async getEpoProposals(): Promise<EpoProposal[]> {
     return this.request('/integrations/epo/proposals')
   },
+  async startEpoSync(application?: string): Promise<{ ok: boolean; running: boolean }> {
+    return this.request('/integrations/epo/sync', { method: 'POST', body: JSON.stringify({ application: application || null }) })
+  },
+  async getEpoSyncStatus(): Promise<EpoSyncStatus> {
+    return this.request('/integrations/epo/sync-status')
+  },
   async decideEpoProposal(id: number, action: 'approve' | 'reject'): Promise<{ ok: boolean }> {
     return this.request(`/integrations/epo/proposals/${id}/${action}`, { method: 'POST', body: JSON.stringify({}) })
   },
@@ -2557,6 +2563,11 @@ export function downloadCSV(filename: string, rows: Record<string, unknown>[]): 
   link.download = filename
   link.click()
   URL.revokeObjectURL(url)
+}
+
+export interface EpoSyncStatus {
+  running: boolean
+  last: { at: string; checked?: number; proposed?: number; unmatched?: number; stopped?: string | null; only?: string | null; error?: string } | null
 }
 
 export interface EpoProposal {

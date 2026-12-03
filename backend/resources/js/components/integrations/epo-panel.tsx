@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react"
 import { CheckCircle, Loader2, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { api, type EpoProposal } from "@/lib/api-client"
+import { api, type EpoProposal, type EpoSyncStatus } from "@/lib/api-client"
 
 const fmt = (d: string | null) => (d ? new Date(d + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "none")
 const LABELS: Record<EpoProposal["kind"], (r: EpoProposal) => string> = {
@@ -19,11 +19,25 @@ export function EpoPanel({ hasKey, onSaved, onError }: { hasKey: boolean; onSave
   const [saving, setSaving] = useState(false)
   const [rows, setRows] = useState<EpoProposal[]>([])
   const [busy, setBusy] = useState<number | null>(null)
+  const [appNo, setAppNo] = useState("")
+  const [sync, setSync] = useState<EpoSyncStatus>({ running: false, last: null })
 
   const load = useCallback(() => {
     api.getEpoProposals().then(setRows).catch(() => setRows([]))
   }, [])
   useEffect(load, [load])
+  const poll = useCallback(() => api.getEpoSyncStatus().then(setSync).catch(() => undefined), [])
+  useEffect(() => { poll() }, [poll])
+  // While a sync runs, check every 3 s; when it ends, refresh the list.
+  useEffect(() => {
+    if (!sync.running) return
+    const t = setInterval(() => { api.getEpoSyncStatus().then((s) => { setSync(s); if (!s.running) load() }).catch(() => undefined) }, 3000)
+    return () => clearInterval(t)
+  }, [sync.running, load])
+  const startSync = () => {
+    setSync((p) => ({ ...p, running: true }))
+    api.startEpoSync(appNo.trim() || undefined).catch((e) => { setSync((p) => ({ ...p, running: false })); onError(e instanceof Error ? e.message : "Could not start the sync.") })
+  }
 
   const save = () => {
     setSaving(true)
@@ -50,6 +64,22 @@ export function EpoPanel({ hasKey, onSaved, onError }: { hasKey: boolean; onSave
             {saving ? <Loader2 className="h-3 w-3 animate-spin" /> : "Save"}
           </Button>
         </div>
+      </div>
+
+      <div className="space-y-1.5">
+        <p className="text-xs font-medium text-muted-foreground">Check the EPO now</p>
+        <div className="flex items-center gap-2">
+          <input className={"flex-1 " + input} placeholder="EP application no. (blank = all EP cases)" value={appNo} onChange={(e) => setAppNo(e.target.value)} />
+          <Button size="sm" variant="outline" className="h-8 text-xs" disabled={sync.running} onClick={startSync}>
+            {sync.running ? <Loader2 className="h-3 w-3 animate-spin" /> : "Sync now"}
+          </Button>
+        </div>
+        {sync.running && <p className="text-[11px] text-muted-foreground">Checking the EPO (about a minute for all cases)…</p>}
+        {!sync.running && sync.last && (
+          <p className="text-[11px] text-muted-foreground">
+            {sync.last.error ? "Last sync failed: " + sync.last.error : `Last sync: ${sync.last.checked} checked, ${sync.last.proposed} new proposal(s)${sync.last.stopped ? " — stopped: " + sync.last.stopped : ""}`}
+          </p>
+        )}
       </div>
 
       <div className="space-y-1.5">

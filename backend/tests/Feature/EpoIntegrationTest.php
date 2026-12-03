@@ -273,6 +273,37 @@ class EpoIntegrationTest extends TestCase
         $this->assertSame($due->copy()->subMonth()->toDateString(), $row->fresh()->paid_at->toDateString());
     }
 
+    public function test_sync_now_is_staff_only_needs_the_card_on_and_reports_status(): void
+    {
+        $this->epCase();
+        $this->card(false);
+        Sanctum::actingAs($this->user('associate'));
+        $this->postJson('/api/integrations/epo/sync')->assertForbidden();
+        $this->getJson('/api/integrations/epo/sync-status')->assertForbidden();
+
+        Sanctum::actingAs($this->user('super_admin'));
+        $this->postJson('/api/integrations/epo/sync')->assertStatus(422);
+        $this->card(true);
+        $this->fakeOps();
+        $this->postJson('/api/integrations/epo/sync', ['application' => 'EP21847781'])->assertStatus(202)->assertJson(['running' => true]);
+        $this->getJson('/api/integrations/epo/sync-status')->assertOk()->assertJsonStructure(['running', 'last']);
+    }
+
+    public function test_a_needs_match_note_closes_itself_once_the_number_is_corrected(): void
+    {
+        $app = $this->epCase('not-a-number');
+        $this->card();
+        $this->fakeOps();
+        $this->artisan('epo:sync')->assertSuccessful();
+        $note = ExternalSyncProposal::where('kind', 'needs_match')->firstOrFail();
+        $this->assertSame('pending', $note->status);
+
+        $app->update(['application_number' => 'EP21847781.8']);
+        Cache::flush();
+        $this->artisan('epo:sync')->assertSuccessful();
+        $this->assertSame('resolved', $note->fresh()->status);
+    }
+
     public function test_register_parsing_and_status_classification(): void
     {
         $this->register('The application has been refused', '12', ['20260602']);

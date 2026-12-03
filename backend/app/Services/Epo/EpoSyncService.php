@@ -57,6 +57,11 @@ class EpoSyncService
                 continue;
             }
             $stats['checked']++;
+            if (! $dry) {
+                // The application number is now usable: close any "needs a manual match" note for this application.
+                ExternalSyncProposal::withoutGlobalScopes()->where('patent_application_id', $app->id)->where('kind', 'needs_match')->where('status', 'pending')
+                    ->update(['status' => 'resolved', 'decided_at' => now(), 'decision_note' => 'Application number corrected']);
+            }
             $publications = $this->client->publications($ep);
             $register = $this->client->register($ep);
             if ($this->client->stopped()) {

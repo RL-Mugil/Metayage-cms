@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\ExternalSyncProposal;
 use App\Services\Epo\EpoSyncService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 
 class EpoSyncController extends Controller
 {
@@ -27,6 +28,44 @@ class EpoSyncController extends Controller
                 'current_date' => $p->current_date?->toDateString(), 'proposed_date' => $p->proposed_date?->toDateString(), 'status' => $p->status,
                 'note' => $p->payload['reason'] ?? ($p->payload['status_text'] ?? (isset($p->payload['renewal_year']) ? 'Renewal year '.$p->payload['renewal_year'] : null)),
             ]));
+    }
+
+    /** "Sync now": all EP applications, or the one given. Runs after the response (about a minute for all) and reports through sync-status. */
+    public function sync(Request $request)
+    {
+        if ($deny = $this->gate($request)) {
+            return $deny;
+        }
+        $data = $request->validate(['application' => 'nullable|string|max:40']);
+        $client = new \App\Services\Epo\EpoOpsClient();
+        if ($reason = $client->notReadyReason()) {
+            return response()->json(['message' => $reason], 422);
+        }
+        if (! Cache::add('epo_sync_running', now()->toIso8601String(), 600)) {
+            return response()->json(['message' => 'A sync is already running.'], 409);
+        }
+        $only = trim((string) ($data['application'] ?? '')) ?: null;
+        dispatch(function () use ($only) {
+            try {
+                $stats = (new EpoSyncService(new \App\Services\Epo\EpoOpsClient()))->run(false, $only);
+                Cache::put('epo_sync_last', ['at' => now()->toIso8601String(), 'checked' => $stats['checked'], 'proposed' => $stats['proposed'], 'unmatched' => $stats['unmatched'], 'stopped' => $stats['stopped'], 'only' => $only], 86400 * 7);
+            } catch (\Throwable $e) {
+                Cache::put('epo_sync_last', ['at' => now()->toIso8601String(), 'error' => mb_substr($e->getMessage(), 0, 160)], 86400 * 7);
+            } finally {
+                Cache::forget('epo_sync_running');
+            }
+        })->afterResponse();
+
+        return response()->json(['ok' => true, 'running' => true], 202);
+    }
+
+    public function syncStatus(Request $request)
+    {
+        if ($deny = $this->gate($request)) {
+            return $deny;
+        }
+
+        return response()->json(['running' => Cache::has('epo_sync_running'), 'last' => Cache::get('epo_sync_last')]);
     }
 
     public function approve(Request $request, int $id)

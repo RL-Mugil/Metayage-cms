@@ -585,6 +585,8 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::post('/integrations/{slug}/config', [\App\Http\Controllers\IntegrationController::class, 'saveConfig']);
     Route::post('/integrations/{slug}/test', [\App\Http\Controllers\IntegrationController::class, 'test'])->middleware('throttle:integration-test');
     Route::get('/integrations/epo/proposals', [\App\Http\Controllers\EpoSyncController::class, 'index']);
+    Route::post('/integrations/epo/sync', [\App\Http\Controllers\EpoSyncController::class, 'sync'])->middleware('throttle:integration-test');
+    Route::get('/integrations/epo/sync-status', [\App\Http\Controllers\EpoSyncController::class, 'syncStatus']);
     Route::post('/integrations/epo/proposals/{id}/approve', [\App\Http\Controllers\EpoSyncController::class, 'approve']);
     Route::post('/integrations/epo/proposals/{id}/reject', [\App\Http\Controllers\EpoSyncController::class, 'reject']);
     Route::get('/integrations/{slug}/logs', [\App\Http\Controllers\WebhookController::class, 'logs']);
