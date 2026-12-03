@@ -333,6 +333,28 @@ export interface PortfolioInsights {
   changes: Array<{ at: string; kind: "stage" | "deadline" | "invoice" | "payment"; text: string; project_id: number | null; docket_number: string | null }>
 }
 
+export interface IpAssetProgress {
+  percent: number; milestone: string; milestone_label: string; next_label: string | null
+  elapsed_days: number | null; typical_days: number | null; timeline_percent: number | null
+  milestones: { key: string; label: string; percent: number; reached: boolean }[]
+}
+export interface IpAssetEntry {
+  project_id: number; office: string; invention_number: string | null; title: string | null; docket_number: string | null
+  filing_date: string | null; figure_url: string | null; has_showcase: boolean
+  grant_number?: string | null; grant_date?: string | null
+  stage?: string | null; progress?: IpAssetProgress
+}
+export interface IpAssetsResponse { granted: IpAssetEntry[]; in_progress: IpAssetEntry[] }
+export interface IpAssetShowcase {
+  figure_url: string | null; abstract: string | null; applications: string | null; advantages: string | null; uniqueness: string | null
+  published: boolean; ai_drafted_at: string | null
+}
+export interface IpAssetDetail {
+  project_id: number; invention_number: string | null; title: string | null; office: string; technology_field: string | null
+  offices: { office: string; status: string; grant_number: string | null; grant_date: string | null; project_id: number }[]
+  showcase: IpAssetShowcase | null
+}
+
 export interface PaymentDetails {
   account_name: string | null; bank_name: string | null; account_number: string | null; ifsc: string | null
   swift: string | null; branch: string | null; upi_id: string | null; note: string | null
@@ -544,6 +566,20 @@ export const api = {
     const response = await fetch('/api/settings/payment-details/qr', { method: 'POST', headers: { 'X-XSRF-TOKEN': getCsrfToken(), Accept: 'application/json' }, credentials: 'same-origin', body: formData })
     if (!response.ok) { const body = await response.json().catch(() => ({})) as { message?: string }; throw new Error(body.message || 'QR upload failed') }
     return response.json() as Promise<PaymentDetails>
+  },
+  async getIpAssets(clientId?: number): Promise<IpAssetsResponse> { return this.request(`/ip-assets${clientId ? `?client_id=${clientId}` : ""}`) },
+  async getIpAsset(projectId: number): Promise<IpAssetDetail> { return this.request(`/ip-assets/${projectId}`) },
+  async updateIpAsset(projectId: number, data: Partial<Pick<IpAssetShowcase, "abstract" | "applications" | "advantages" | "uniqueness" | "published">>): Promise<IpAssetDetail> {
+    return this.request(`/ip-assets/${projectId}`, { method: "PUT", body: JSON.stringify(data) })
+  },
+  async draftIpAssetWithAi(projectId: number, sourceText: string): Promise<{ draft: Pick<IpAssetShowcase, "abstract" | "applications" | "advantages" | "uniqueness"> }> {
+    return this.request(`/ip-assets/${projectId}/ai-draft`, { method: "POST", body: JSON.stringify({ source_text: sourceText }) })
+  },
+  async uploadIpAssetFigure(projectId: number, file: File): Promise<IpAssetDetail> {
+    const formData = new FormData(); formData.append("figure", file)
+    const response = await fetch(`/api/ip-assets/${projectId}/figure`, { method: "POST", headers: { "X-XSRF-TOKEN": getCsrfToken(), Accept: "application/json" }, credentials: "same-origin", body: formData })
+    if (!response.ok) { const body = await response.json().catch(() => ({})) as { message?: string }; throw new Error(body.message || "Figure upload failed") }
+    return response.json() as Promise<IpAssetDetail>
   },
   async getRazorpayConfig(): Promise<PaymentDetails & { razorpay: { enabled: boolean; mode: 'test' | 'live'; key_id: string | null; fee_notice: string } }> {
     return this.request('/payments/razorpay/config')

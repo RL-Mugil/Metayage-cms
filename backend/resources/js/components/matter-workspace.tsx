@@ -4,7 +4,7 @@ import {
   Activity, ArrowLeft, BriefcaseBusiness, CalendarClock, CheckCircle2,
   CircleDollarSign, Clock3, Eye, FileText, GitBranch, History, ListChecks,
   MessageSquare, Plus, Trash2, Download, Upload, Loader2, Pencil, FileSignature,
-  Scale, ShieldCheck, Users, RefreshCw,
+  Scale, ShieldCheck, Users, RefreshCw, Sparkles,
 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -19,6 +19,7 @@ import { TrademarkMarkPanel } from "@/components/trademark-details-fields"
 import { isTrademarkCode } from "@/types/trademark"
 import { api } from "@/lib/api-client"
 import { CaseInsightsPanel } from "@/components/case/case-insights-panel"
+import { ShowcaseEditor } from "@/components/case/showcase-editor"
 import type {
   MatterWorkspace as WorkspaceData,
   WorkspaceDeadline,
@@ -26,7 +27,7 @@ import type {
   WorkspaceTimelineItem,
 } from "@/types/matter-workspace"
 
-type WorkspaceTab = "overview" | "lifecycle" | "deadlines" | "family" | "documents" | "forms" | "discussion" | "tasks" | "costs" | "audit"
+type WorkspaceTab = "overview" | "lifecycle" | "deadlines" | "family" | "documents" | "forms" | "discussion" | "tasks" | "showcase" | "costs" | "audit"
 
 interface MatterWorkspaceProps {
   data: WorkspaceData
@@ -46,6 +47,7 @@ const TAB_DEFS: Array<{ id: WorkspaceTab; label: string; icon: typeof Activity }
   { id: "forms", label: "Indian Patent Forms", icon: FileSignature },
   { id: "discussion", label: "Discussion", icon: MessageSquare },
   { id: "tasks", label: "Tasks", icon: ListChecks },
+  { id: "showcase", label: "Client showcase", icon: Sparkles },
   { id: "costs", label: "Costs", icon: CircleDollarSign },
   { id: "audit", label: "Audit", icon: ShieldCheck },
 ]
@@ -84,6 +86,7 @@ export function MatterWorkspace({ data, projectId, tab, onTabChange, onReload }:
     if (id === "costs") return data.capabilities.can_view_financials
     if (id === "audit") return data.capabilities.can_view_audit
     if (id === "forms") return canPrepareForms
+    if (id === "showcase") return !!data.capabilities.can_update && !isTrademarkOrCopyright
     return true
   })
   const completedStages = data.stages.filter((stage) => stage.status === "Completed").length
@@ -260,6 +263,8 @@ export function MatterWorkspace({ data, projectId, tab, onTabChange, onReload }:
         {tab === "tasks" && (
           <section><div className="mb-4"><h2 className="text-base font-semibold">Matter tasks</h2><p className="mt-1 text-sm text-muted-foreground">Operational work assigned within this matter.</p></div>{data.tasks.length === 0 ? <EmptyState icon={ListChecks} title="No matter tasks" body="Tasks created for this matter will appear here." /> : <div className="overflow-x-auto rounded-md border border-border"><table className="w-full min-w-[700px] text-sm"><thead className="bg-muted/40 text-left text-xs text-muted-foreground"><tr><th className="p-3">Task</th><th className="p-3">Assignee</th><th className="p-3">Priority</th><th className="p-3">Due</th><th className="p-3">Hours</th><th className="p-3">Status</th></tr></thead><tbody>{data.tasks.map((task) => <tr key={task.id} className="border-t border-border"><td className="p-3 font-medium">{task.title}</td><td className="p-3">{task.assignee?.name || "Unassigned"}</td><td className="p-3">{task.priority}</td><td className="p-3">{formatDate(task.due_date)}</td><td className="p-3 font-mono">{task.actual_hours || 0} / {task.estimated_hours || 0}</td><td className="p-3"><Badge variant="outline">{task.status}</Badge></td></tr>)}</tbody></table></div>}</section>
         )}
+
+        {tab === "showcase" && <ShowcaseEditor projectId={projectId} />}
 
         {tab === "costs" && data.financials && (
           <section className="space-y-6">

@@ -3,6 +3,8 @@ import { PieChart, Pie, Cell, Tooltip as ReTooltip } from "recharts";
 export const OFFICE_LABELS: Record<string, string> = {
   IN: "India", US: "USA", JP: "Japan", EP: "EP", KR: "Korea",
   WO: "PCT/WIPO", AU: "Australia", CN: "China", DE: "Germany",
+  GB: "United Kingdom", UK: "United Kingdom", UP: "Unitary Patent", EA: "Eurasia", CA: "Canada", SG: "Singapore",
+  ES: "Spain", ZA: "South Africa", FR: "France", IL: "Israel", BR: "Brazil", MX: "Mexico", AE: "UAE",
 };
 export const OFFICE_COLORS: Record<string, string> = {
   IN: "#1e3a5f", US: "#4a9fd4", JP: "#7ec8e3", EP: "#e05c3a", KR: "#6b7280",

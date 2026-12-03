@@ -21,6 +21,7 @@ class ClientApiAccess
         '#^api/clients/\d+/statement#' => 'billing',
         '#^api/dashboard/(finance|drill)(/|$)#' => 'billing',
         '#^api/patent-portfolio(/|$)#' => 'cases',
+        '#^api/ip-assets(/|$)#' => 'cases',
         '#^api/(discussions|dm|threads)(/|$)#' => 'discussions',
         '#^api/documents(/|$)#' => 'documents',
         '#^api/tasks(/|$)#' => 'tasks',

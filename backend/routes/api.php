@@ -382,6 +382,13 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::get('/patent-portfolio/stats', [PatentPortfolioController::class, 'stats']);
     Route::get('/patent-portfolio/insights', [PatentPortfolioController::class, 'insights']);
 
+    // My IP Assets: granted-patent showcase and pending-patent progress (clients read, staff write the showcase)
+    Route::get('/ip-assets', [\App\Http\Controllers\IpAssetController::class, 'index']);
+    Route::get('/ip-assets/{project}', [\App\Http\Controllers\IpAssetController::class, 'show'])->whereNumber('project');
+    Route::put('/ip-assets/{project}', [\App\Http\Controllers\IpAssetController::class, 'update'])->whereNumber('project');
+    Route::post('/ip-assets/{project}/ai-draft', [\App\Http\Controllers\IpAssetController::class, 'aiDraft'])->whereNumber('project')->middleware('throttle:6,1,post-ip-asset-ai-draft');
+    Route::post('/ip-assets/{project}/figure', [\App\Http\Controllers\IpAssetController::class, 'uploadFigure'])->whereNumber('project')->middleware('throttle:20,1,post-ip-asset-figure');
+
     // My Portal (client_admin self-service user management)
     Route::get('/my-portal/users', [\App\Http\Controllers\MyPortalController::class, 'users']);
     Route::post('/my-portal/users', [\App\Http\Controllers\MyPortalController::class, 'store']);
