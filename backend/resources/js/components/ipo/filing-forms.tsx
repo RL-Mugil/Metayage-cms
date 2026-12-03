@@ -6,10 +6,10 @@ import { Button } from "@/components/ui/button"
 import { api } from "@/lib/api-client"
 import { FormCard } from "@/components/ipo/form-card"
 import { selectClass, TextField } from "@/components/ipo/party-fields"
-import type { FilingFormName, FilingOptions, FilingPrefill } from "@/types/ipo-forms"
+import type { FilingEntity, FilingFormName, FilingOptions, FilingPrefill, ForeignApplication } from "@/types/ipo-forms"
 
 /**
- * Forms 5, 9, 18 and 18A for a case. The applicants, inventors, agent, office and PCT particulars come from the
+ * Forms 3, 5, 9, 18, 18A, 26 and 28 for a case. The applicants, inventors, agent, office and PCT particulars come from the
  * Form 1 details; the application number and filing date come from the case and can be corrected here.
  */
 export function FilingForms({ projectId }: { projectId: number }) {
@@ -26,13 +26,16 @@ export function FilingForms({ projectId }: { projectId: number }) {
   return (
     <div className="space-y-3">
       <div className="grid gap-2 rounded-md border border-border p-3 sm:grid-cols-2">
-        <TextField label="Application number (for Forms 5, 9, 18 and 18A)" value={number ?? data.application_number} onChange={setNumber} />
+        <TextField label="Application number (used on every form below)" value={number ?? data.application_number} onChange={setNumber} />
         <TextField label="Date of filing" type="date" value={date ?? data.filing_date} onChange={setDate} />
       </div>
+      <Form3Card projectId={projectId} data={data} base={base} />
       <Form5Card projectId={projectId} data={data} base={base} />
       <Form9Card projectId={projectId} data={data} base={base} />
       <Form18Card projectId={projectId} data={data} base={base} />
       <Form18ACard projectId={projectId} data={data} base={base} />
+      <Form26Card projectId={projectId} data={data} base={base} />
+      <Form28Card projectId={projectId} data={data} base={base} />
     </div>
   )
 }
@@ -143,6 +146,84 @@ function Form18ACard({ projectId, data, base }: CardProps) {
         <Check checked={isa} onChange={setIsa} label="Ground: India is the searching / examining authority" />
       </div>
       <GenerateButton pending={generate.isPending} onClick={() => generate.mutate({ ...base, variant: chosen, pct_country: country || null, request_number: requestNumber || null, startup, india_isa: isa })} />
+    </FormCard>
+  )
+}
+
+const EMPTY_ROW: ForeignApplication = { country: null, application_date: null, application_number: null, status: null, publication_date: null, disposal_date: null }
+
+function Form3Card({ projectId, data, base }: CardProps) {
+  const [rows, setRows] = useState<ForeignApplication[] | null>(null)
+  const [assignee, setAssignee] = useState("")
+  const current = rows ?? data.foreign_default
+  const generate = useGenerate(projectId, "form3", "Form 3")
+  const set = (index: number, patch: Partial<ForeignApplication>) => setRows(current.map((row, i) => (i === index ? { ...row, ...patch } : row)))
+  return (
+    <FormCard name="Form 3: statement and undertaking (section 8)" description="Lists the corresponding applications filed outside India. With no rows, the form states that none was made. Rows start from the convention applications saved in Form 1."
+      status={<Status missing={data.missing.form3} />}>
+      <div className="w-full space-y-2 sm:w-[28rem]">
+        {current.map((row, index) => (
+          <div key={index} className="grid grid-cols-2 gap-1 rounded border border-border p-2">
+            <TextField label="Country" value={row.country} onChange={(country) => set(index, { country })} />
+            <TextField label="Application no." value={row.application_number} onChange={(application_number) => set(index, { application_number })} />
+            <TextField label="Date of application" type="date" value={row.application_date} onChange={(application_date) => set(index, { application_date })} />
+            <TextField label="Status" value={row.status} onChange={(status) => set(index, { status })} />
+            <TextField label="Date of publication" type="date" value={row.publication_date} onChange={(publication_date) => set(index, { publication_date })} />
+            <TextField label="Date of disposal" type="date" value={row.disposal_date} onChange={(disposal_date) => set(index, { disposal_date })} />
+            <button type="button" className="col-span-2 text-left text-xs text-destructive hover:underline" onClick={() => setRows(current.filter((_, i) => i !== index))}>Remove this application</button>
+          </div>
+        ))}
+        <button type="button" className="text-xs font-medium text-gold hover:underline" onClick={() => setRows([...current, { ...EMPTY_ROW }])}>+ Add a foreign application</button>
+        <TextField label="Rights assigned to (leave blank to strike out 3(i))" value={assignee} onChange={setAssignee} />
+      </div>
+      <GenerateButton pending={generate.isPending} onClick={() => generate.mutate({ ...base, foreign: current, assignee: assignee || null })} />
+    </FormCard>
+  )
+}
+
+function Form26Card({ projectId, data, base }: CardProps) {
+  const [matter, setMatter] = useState("")
+  const [strikeRevocation, setStrikeRevocation] = useState(false)
+  const [strikeAssent, setStrikeAssent] = useState(false)
+  const generate = useGenerate(projectId, "form26", "Form 26")
+  return (
+    <FormCard name="Form 26: authorisation of a patent agent" description="The applicant authorises the agent(s) picked in Form 1 to act in this matter. The applicant signs and dates it, so those boxes are left blank. It must be stamped under the Indian Stamp Act."
+      status={<Status missing={data.missing.form26} />}>
+      <div className="w-full space-y-1 sm:w-80">
+        <p className="text-xs text-muted-foreground">Authorised: {data.agents.length > 0 ? data.agents.join("; ") : "none selected"}</p>
+        <TextField label="Matter or proceeding (blank = this application)" value={matter} onChange={setMatter} />
+        <Check checked={strikeRevocation} onChange={setStrikeRevocation} label="Strike out: revoke all previous authorisation" />
+        <Check checked={strikeAssent} onChange={setStrikeAssent} label="Strike out: assent to the action already taken" />
+      </div>
+      <GenerateButton pending={generate.isPending} onClick={() => generate.mutate({ ...base, matter: matter || null, strike_revocation: strikeRevocation, strike_assent: strikeAssent })} />
+    </FormCard>
+  )
+}
+
+const ENTITY_LABELS: Record<FilingEntity, string> = { small_entity: "Small entity (rule 2(fa))", startup: "Startup (rule 2(fb))", educational_institution: "Educational institution (rule 2(ca))" }
+
+function Form28Card({ projectId, data, base }: CardProps) {
+  const [entity, setEntity] = useState<FilingEntity | null>(null)
+  const [patentee, setPatentee] = useState(false)
+  const [patentNumber, setPatentNumber] = useState("")
+  const [foreign, setForeign] = useState<boolean | null>(null)
+  const [proof, setProof] = useState("")
+  const chosen = entity ?? data.entity_default
+  const isForeign = foreign ?? data.foreign_applicant
+  const generate = useGenerate(projectId, "form28", "Form 28")
+  return (
+    <FormCard name="Form 28: small entity / startup / educational institution" description="Declaration of the entity status for reduced fees, with the proof listed. Only the chosen entity and the Indian or foreign proof line are left unstruck."
+      status={<Status missing={data.missing.form28} />}>
+      <div className="w-full space-y-1 sm:w-80">
+        <select className={selectClass} value={chosen} onChange={(event) => setEntity(event.target.value as FilingEntity)} aria-label="Entity">
+          {(Object.keys(ENTITY_LABELS) as FilingEntity[]).map((key) => <option key={key} value={key}>{ENTITY_LABELS[key]}</option>)}
+        </select>
+        <Check checked={isForeign} onChange={setForeign} label="Foreign entity (uses the 'any other document' line)" />
+        <Check checked={patentee} onChange={setPatentee} label="Patentee (a granted patent) instead of applicant" />
+        {patentee && <TextField label="Patent number" value={patentNumber} onChange={setPatentNumber} />}
+        <TextField label="Proof submitted (e.g. Udyam no., DPIIT no.)" value={proof} onChange={setProof} />
+      </div>
+      <GenerateButton pending={generate.isPending} onClick={() => generate.mutate({ ...base, entity: chosen, foreign_entity: isForeign, patentee, patent_number: patentNumber || null, proof: proof || null })} />
     </FormCard>
   )
 }

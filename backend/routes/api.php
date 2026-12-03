@@ -305,7 +305,7 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::post('/projects/{id}/ipo-forms/form1/generate', [\App\Http\Controllers\Ipo\Form1Controller::class, 'generate'])->middleware('throttle:30,1,post-projects-id-ipo-forms-form1-generate');
     Route::post('/projects/{id}/ipo-forms/form2/generate', [\App\Http\Controllers\Ipo\Form2Controller::class, 'generate'])->middleware('throttle:30,1,post-projects-id-ipo-forms-form2-generate');
     Route::get('/projects/{id}/ipo-forms/filing', [\App\Http\Controllers\Ipo\FilingFormsController::class, 'show']);
-    Route::post('/projects/{id}/ipo-forms/{name}/generate', [\App\Http\Controllers\Ipo\FilingFormsController::class, 'generate'])->whereIn('name', ['form5', 'form9', 'form18', 'form18a'])->middleware('throttle:30,1,post-projects-id-ipo-forms-filing-generate');
+    Route::post('/projects/{id}/ipo-forms/{name}/generate', [\App\Http\Controllers\Ipo\FilingFormsController::class, 'generate'])->whereIn('name', ['form3', 'form5', 'form9', 'form18', 'form18a', 'form26', 'form28'])->middleware('throttle:30,1,post-projects-id-ipo-forms-filing-generate');
     Route::put('/projects/{id}/ipo-forms/applicant', [\App\Http\Controllers\Ipo\FormPartyController::class, 'updateApplicant']);
 
     // Tasks & Time tracking

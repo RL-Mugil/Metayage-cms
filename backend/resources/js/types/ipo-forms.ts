@@ -137,7 +137,19 @@ export interface IpoSettings {
 }
 
 /** The shorter filing forms generated from the case's saved Form 1 details. */
-export type FilingFormName = "form5" | "form9" | "form18" | "form18a"
+export type FilingFormName = "form3" | "form5" | "form9" | "form18" | "form18a" | "form26" | "form28"
+
+export type FilingEntity = "small_entity" | "startup" | "educational_institution"
+
+/** One row of Form 3's table: a corresponding application filed outside India. */
+export interface ForeignApplication {
+  country: string | null
+  application_date: string | null
+  application_number: string | null
+  status: string | null
+  publication_date: string | null
+  disposal_date: string | null
+}
 
 export interface FilingPrefill {
   application_number: string | null
@@ -146,6 +158,13 @@ export interface FilingPrefill {
   title: string | null
   is_pct: boolean
   pct: { application_number: string | null; filing_date: string | null }
+  /** Form 3: the convention (priority) applications saved in Form 1. */
+  foreign_default: ForeignApplication[]
+  /** Form 28: the entity kind matching the applicant category. */
+  entity_default: FilingEntity
+  foreign_applicant: boolean
+  /** Names of the agents picked in Form 1 (Form 26 authorises them). */
+  agents: string[]
   missing: Record<FilingFormName, string[]>
 }
 
@@ -163,4 +182,17 @@ export interface FilingOptions {
   request_number?: string | null
   startup?: boolean
   india_isa?: boolean
+  /** Form 3 */
+  foreign?: ForeignApplication[]
+  assignee?: string | null
+  /** Form 26 */
+  matter?: string | null
+  strike_revocation?: boolean
+  strike_assent?: boolean
+  /** Form 28 */
+  entity?: FilingEntity
+  patentee?: boolean
+  patent_number?: string | null
+  foreign_entity?: boolean
+  proof?: string | null
 }

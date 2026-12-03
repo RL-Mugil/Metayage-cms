@@ -84,6 +84,26 @@ class IpoFilingFormsTest extends TestCase
         }
     }
 
+    /** The text is printed and struck out (a form's "strike out what is not applicable"). */
+    private function assertStruck(string $xml, string $text): void
+    {
+        $this->assertStringContainsString('<w:rPr><w:strike/></w:rPr><w:t xml:space="preserve">'.htmlspecialchars($text, ENT_XML1 | ENT_QUOTES).'</w:t>', $xml, "Not struck out: {$text}");
+    }
+
+    /** The text is not struck out anywhere (it may share a run with other plain text). */
+    private function assertNotStruck(string $xml, string $text): void
+    {
+        $this->assertStringNotContainsString('<w:rPr><w:strike/></w:rPr><w:t xml:space="preserve">'.htmlspecialchars($text, ENT_XML1 | ENT_QUOTES).'</w:t>', $xml, "Wrongly struck out: {$text}");
+    }
+
+    /** The text is printed and not struck out. */
+    private function assertKept(string $xml, string $text): void
+    {
+        $escaped = htmlspecialchars($text, ENT_XML1 | ENT_QUOTES);
+        $this->assertStringContainsString('<w:t xml:space="preserve">'.$escaped.'</w:t>', $xml, "Missing: {$text}");
+        $this->assertStringNotContainsString('<w:rPr><w:strike/></w:rPr><w:t xml:space="preserve">'.$escaped.'</w:t>', $xml, "Wrongly struck out: {$text}");
+    }
+
     public function test_the_forms_tab_gets_the_case_particulars_and_what_is_missing(): void
     {
         $data = $this->getJson("/api/projects/{$this->project->id}/ipo-forms/filing")->assertOk()->json();
@@ -93,6 +113,10 @@ class IpoFilingFormsTest extends TestCase
         $this->assertSame('Adaptive Robotic Gripper', $data['title']);
         $this->assertFalse($data['is_pct']);
         $this->assertSame([], $data['missing']['form9']);
+        $this->assertSame(['Arjun Mehta (IN/PA-1234)'], $data['agents']);
+        $this->assertSame('small_entity', $data['entity_default']);
+        $this->assertFalse($data['foreign_applicant']);
+        $this->assertSame(['form3', 'form5', 'form9', 'form18', 'form18a', 'form26', 'form28'], array_keys($data['missing']));
 
         $this->project->update(['application_number' => null, 'filing_date' => null]);
         $missing = $this->getJson("/api/projects/{$this->project->id}/ipo-forms/filing")->assertOk()->json('missing.form18');
@@ -180,6 +204,138 @@ class IpoFilingFormsTest extends TestCase
             'may be converted to a request for expedited examination of patent application under rule 24C',
             '☒ that India has been indicated as the competent International Searching Authority',
         ]);
+    }
+
+    public function test_form18_strikes_the_express_request_and_the_interested_person_statement(): void
+    {
+        $xml = $this->generate('form18', ['express' => false]);
+
+        $this->assertKept($xml, 'I/We hereby request that my/our application for patent no. 202641012345 filed on 14/03/2026 for the invention titled Adaptive Robotic Gripper shall be examined under sections 12 and 13 of the Act.');
+        $this->assertStruck($xml, 'I/We the interested person request the examination of the application no. ________ dated ________ filed by the applicant ________ titled ________ under sections 12 and 13 of the Act.');
+        $express = $this->generate('form18', ['express' => true, 'pct_country' => 'India']);
+        $this->assertStruck($express, 'I/We hereby request that my/our application for patent no. 202641012345 filed on 14/03/2026 for the invention titled Adaptive Robotic Gripper shall be examined under sections 12 and 13 of the Act.');
+    }
+
+    public function test_form3_says_no_foreign_application_was_made_when_there_are_none(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-11-23 05:00:00', 'UTC'));
+        $xml = $this->generate('form3');
+        Carbon::setTestNow();
+
+        $this->assertHas($xml, [
+            'FORM 3', 'STATEMENT AND UNDERTAKING UNDER SECTION 8', '(See sub-rule (2) and (3) of Rule 12)', 'I/We Acme Robotics Private Limited', 'hereby declare:',
+            '(i) that I/We who have made the application for patent number 202641012345 in India, dated 14/03/2026, alone',
+            'I/We would keep him informed in writing regarding the details of corresponding applications for patents filed outside India in accordance with the provisions contained in section 8 and rule 12.',
+            'Dated this 23rd day of November 2026', 'Arjun Mehta (IN/PA-1234)', 'Note. - Strike out whichever is not applicable.',
+        ]);
+        $this->assertKept($xml, '(ii) that I/We have not made any application for the same/substantially the same invention outside India');
+        $this->assertStruck($xml, '(iii) that I/We have made for the same/ substantially same invention, application(s) for patent in the other countries, the particulars of which are given below:');
+        $this->assertStruck($xml, '(i) that the rights in the application(s) filed in India has/have been assigned to ........');
+    }
+
+    public function test_form3_lists_the_foreign_applications_and_the_assignee(): void
+    {
+        $xml = $this->generate('form3', [
+            'foreign' => [['country' => 'United States', 'application_date' => '2025-02-01', 'application_number' => '17/123,456', 'status' => 'Pending', 'publication_date' => '2026-08-01', 'disposal_date' => null]],
+            'assignee' => 'Acme Robotics Inc., 1 Market Street, San Francisco',
+        ]);
+
+        $this->assertHas($xml, ['United States', '01/02/2025', '17/123,456', 'Pending', '01/08/2026']);
+        $this->assertKept($xml, '(iii) that I/We have made for the same/ substantially same invention, application(s) for patent in the other countries, the particulars of which are given below:');
+        $this->assertStruck($xml, '(ii) that I/We have not made any application for the same/substantially the same invention outside India');
+        $this->assertKept($xml, '(i) that the rights in the application(s) filed in India has/have been assigned to Acme Robotics Inc., 1 Market Street, San Francisco');
+    }
+
+    public function test_form3_starts_from_the_convention_applications_saved_in_form1(): void
+    {
+        $this->putJson("/api/projects/{$this->project->id}/ipo-forms/form1", [
+            'application_type' => 'convention', 'sub_type' => 'none', 'applicant_category' => 'other_than_natural', 'agent_user_ids' => [$this->agent->id],
+            'convention' => [['country' => 'Japan', 'application_number' => 'JP2025-000111', 'filing_date' => '2025-01-10']],
+        ])->assertOk();
+
+        $prefill = $this->getJson("/api/projects/{$this->project->id}/ipo-forms/filing")->assertOk()->json('foreign_default');
+        $this->assertSame('Japan', $prefill[0]['country']);
+
+        $xml = $this->generate('form3');
+        $this->assertHas($xml, ['Japan', 'JP2025-000111', '10/01/2025']);
+    }
+
+    public function test_form3_names_the_joint_applicants(): void
+    {
+        $this->putJson("/api/projects/{$this->project->id}/ipo-forms/form1", [
+            'application_type' => 'ordinary', 'sub_type' => 'none', 'applicant_category' => 'other_than_natural', 'agent_user_ids' => [$this->agent->id],
+            'co_applicants' => [['name' => 'Priya Nair', 'nationality' => 'Indian', 'address_house' => '9', 'address_street' => 'Park Road', 'city' => 'Mumbai', 'state' => 'Maharashtra', 'country' => 'India', 'pincode' => '400001']],
+        ])->assertOk();
+
+        $xml = $this->generate('form3');
+
+        $this->assertHas($xml, ['I/We Acme Robotics Private Limited and Priya Nair', 'Priya Nair', '9, Park Road, Mumbai, Maharashtra - 400001, India', '/jointly with Priya Nair']);
+        $this->assertStruck($xml, 'alone');
+    }
+
+    public function test_form26_authorises_the_agent_and_leaves_the_applicants_signature_blank(): void
+    {
+        $xml = $this->generate('form26');
+
+        $this->assertHas($xml, [
+            'FORM 26', 'FORM FOR AUTHORISATION OF A PATENT AGENT/OR ANY PERSON IN A MATTER OR PROCEEDING UNDER THE ACT', '[See sections 127 and 132; and rule 135]',
+            'I/We Acme Robotics Private Limited', 'hereby authorise', 'Arjun Mehta (IN/PA-1234)', 'Metayage Private Limited, 207 EGPI Arcadia, Bangalore', 'Nationality: Indian',
+            'to act on my/our behalf in connection with Application for patent no. 202641012345 filed on 14/03/2026 titled Adaptive Robotic Gripper',
+            'and request that all notices, requisitions and communication relating thereto may be sent to such person at the above address unless otherwise specified.',
+            'Dated this ........ day of ........ /20 ....', 'To be stamped under the Indian Stamp Act, 1899 (2 of 1899).',
+        ]);
+        $this->assertKept($xml, 'I/We hereby revoke all previous authorisation, if any made, in respect of same matter or proceeding.');
+        $this->assertKept($xml, 'I/We hereby assent to the action already taken by the said person in the above-matter.');
+        // The applicant signs it, not the agent: no signature image and no generated date.
+        $this->assertStringNotContainsString('Dated this 2', $xml);
+
+        $custom = $this->generate('form26', ['matter' => 'opposition proceedings against patent no. 345678', 'strike_revocation' => true, 'strike_assent' => true]);
+        $this->assertHas($custom, ['to act on my/our behalf in connection with opposition proceedings against patent no. 345678']);
+        $this->assertStruck($custom, 'I/We hereby revoke all previous authorisation, if any made, in respect of same matter or proceeding.');
+        $this->assertStruck($custom, 'I/We hereby assent to the action already taken by the said person in the above-matter.');
+    }
+
+    public function test_form28_declares_the_entity_status_with_its_proof(): void
+    {
+        $xml = $this->generate('form28', ['entity' => 'small_entity', 'proof' => 'Udyam-KR-03-0012345']);
+
+        $this->assertHas($xml, [
+            'FORM 28', 'TO BE SUBMITTED BY A SMALL ENTITY /STARTUP/EDUCATIONAL INSTITUTION', '[See rules 2 (fa), 2(fb), 2(ca) and 7]', 'I/We Acme Robotics Private Limited',
+            'in respect of the patent application no. 202641012345', 'Document(s) submitted: Udyam-KR-03-0012345',
+            'The information provided herein is correct to the best of my/our knowledge and belief.', 'Arjun Mehta (IN/PA-1234)',
+        ]);
+        $this->assertHas($xml, ['a small entity in accordance with rule 2(fa)']);
+        $this->assertNotStruck($xml, 'a small entity in accordance with rule 2(fa)');
+        $this->assertStruck($xml, 'a startup in accordance with rule 2(fb)');
+        $this->assertStruck($xml, 'an educational institution in accordance with rule 2(ca)');
+        $this->assertKept($xml, 'i. For claiming the status of a small entity:');
+        $this->assertKept($xml, 'A. For an Indian applicant: Evidence of registration under the Micro, Small and Medium Enterprises Act, 2006 (27 of 2006).');
+        $this->assertStruck($xml, 'B. In case of a foreign entity: Any other document.');
+        $this->assertStruck($xml, 'ii. For claiming the status of a startup');
+    }
+
+    public function test_form28_follows_the_applicant_category_and_a_foreign_entity_uses_the_other_document_line(): void
+    {
+        $this->putJson("/api/projects/{$this->project->id}/ipo-forms/form1", [
+            'application_type' => 'ordinary', 'sub_type' => 'none', 'applicant_category' => 'startup', 'agent_user_ids' => [$this->agent->id],
+        ])->assertOk();
+        $this->assertSame('startup', $this->getJson("/api/projects/{$this->project->id}/ipo-forms/filing")->assertOk()->json('entity_default'));
+
+        $xml = $this->generate('form28', ['foreign_entity' => true]);
+        $this->assertHas($xml, ['a startup in accordance with rule 2(fb)']);
+        $this->assertNotStruck($xml, 'a startup in accordance with rule 2(fb)');
+        $this->assertStruck($xml, 'A. For an Indian applicant: Any document as evidence of eligibility, as defined in rule 2(fb).');
+        // The same B line also appears (struck) under the other two entities; the chosen one is plain.
+        $this->assertStringContainsString('<w:r><w:t xml:space="preserve">B. In case of a foreign entity: Any other document.</w:t>', $xml);
+    }
+
+    public function test_form28_for_a_patentee_names_the_patent_number(): void
+    {
+        $xml = $this->generate('form28', ['patentee' => true, 'patent_number' => '345678']);
+
+        $this->assertStruck($xml, 'applicant/');
+        $this->assertHas($xml, [' patentee in respect of the ', ' patent no. 345678']);
+        $this->assertStruck($xml, 'patent application no. 202641012345 or');
     }
 
     public function test_an_unknown_form_is_not_found_and_a_stranger_cannot_generate(): void

@@ -14,7 +14,7 @@ use Illuminate\Validation\Rule;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 /**
- * The shorter IPO filing forms (5, 9, 18, 18A) for a case. They reuse what is saved for Form 1
+ * The shorter IPO filing forms (3, 5, 9, 18, 18A, 26, 28) for a case. They reuse what is saved for Form 1
  * (applicants, inventors, agents, office, PCT particulars) and add the case's application number
  * and filing date, which the paralegal can correct in the dialog.
  */
@@ -40,6 +40,10 @@ class FilingFormsController extends Controller
             'title'              => $form['title'],
             'is_pct'             => $input['application_type'] === 'pct_np',
             'pct'                => $input['pct'],
+            'foreign_default'    => $this->foreignDefault($input),
+            'entity_default'     => $this->entityDefault($input),
+            'foreign_applicant'  => $this->foreignApplicant($form),
+            'agents'             => array_map(fn (array $a) => Form1DataBuilder::signatory($a), $form['agents']),
             'missing'            => collect(FilingFormsRenderer::FORMS)->mapWithKeys(fn (string $name) => [$name => $this->missing($name, $form, $number, $date)])->all(),
         ]);
     }
@@ -60,6 +64,22 @@ class FilingFormsController extends Controller
             'request_number'         => 'nullable|string|max:100',                            // Form 18A: request for examination to convert
             'startup'                => 'nullable|boolean',
             'india_isa'              => 'nullable|boolean',
+            'foreign'                          => 'nullable|array|max:30',                     // Form 3: corresponding applications outside India
+            'foreign.*.country'                => 'nullable|string|max:100',
+            'foreign.*.application_date'       => 'nullable|date',
+            'foreign.*.application_number'     => 'nullable|string|max:100',
+            'foreign.*.status'                 => 'nullable|string|max:150',
+            'foreign.*.publication_date'       => 'nullable|date',
+            'foreign.*.disposal_date'          => 'nullable|date',
+            'assignee'               => 'nullable|string|max:500',                            // Form 3, box 3(i)
+            'matter'                 => 'nullable|string|max:1000',                           // Form 26
+            'strike_revocation'      => 'nullable|boolean',
+            'strike_assent'          => 'nullable|boolean',
+            'entity'                 => ['nullable', Rule::in(FilingFormsRenderer::ENTITIES)], // Form 28
+            'patentee'               => 'nullable|boolean',
+            'patent_number'          => 'nullable|string|max:100',
+            'foreign_entity'         => 'nullable|boolean',
+            'proof'                  => 'nullable|string|max:500',
         ]);
 
         $input = $this->builder->input($project);
@@ -75,6 +95,15 @@ class FilingFormsController extends Controller
         $ctx['filing_date'] = $date;
         if ($name === 'form18' && ! array_key_exists('express', $options)) {
             $ctx['express'] = $input['application_type'] === 'pct_np';
+        }
+        if ($name === 'form3' && ! array_key_exists('foreign', $options)) {
+            $ctx['foreign'] = $this->foreignDefault($input);
+        }
+        if ($name === 'form28') {
+            $ctx['entity'] = $options['entity'] ?? $this->entityDefault($input);
+            if (! array_key_exists('foreign_entity', $options)) {
+                $ctx['foreign_entity'] = $this->foreignApplicant($form);
+            }
         }
         if ($name === 'form18a' && blank($options['variant'] ?? null)) {
             $ctx['variant'] = $input['application_type'] === 'pct_np' ? 'pct' : 'examine';
@@ -128,6 +157,46 @@ class FilingFormsController extends Controller
         return $raw ? \Illuminate\Support\Carbon::parse($raw)->toDateString() : null;
     }
 
+    /**
+     * Form 3's table, prefilled from the convention (priority) applications saved in Form 1: those are
+     * corresponding applications outside India. The paralegal adds status, publication and disposal dates.
+     *
+     * @return array<int, array<string, ?string>>
+     */
+    private function foreignDefault(array $input): array
+    {
+        if ($input['application_type'] !== 'convention') {
+            return [];
+        }
+
+        return array_values(array_map(fn (array $row) => [
+            'country'            => $row['country'] ?? null,
+            'application_date'   => $row['filing_date'] ?? null,
+            'application_number' => $row['application_number'] ?? null,
+            'status'             => null,
+            'publication_date'   => null,
+            'disposal_date'      => null,
+        ], $input['convention']));
+    }
+
+    /** Form 28: the entity kind that matches the applicant category chosen in Form 1. */
+    private function entityDefault(array $input): string
+    {
+        return match ($input['applicant_category'] ?? null) {
+            'startup'     => 'startup',
+            'educational' => 'educational_institution',
+            default       => 'small_entity',
+        };
+    }
+
+    /** True when the first applicant is not an Indian entity (Form 28 then lists the foreign-entity proof). */
+    private function foreignApplicant(array $form): bool
+    {
+        $country = strtolower(trim((string) ($form['applicants'][0]['country'] ?? '')));
+
+        return $country !== '' && ! in_array($country, ['india', 'in', 'indian'], true);
+    }
+
     /** @return string[] */
     private function missing(string $name, array $form, ?string $number, ?string $date): array
     {
@@ -145,7 +214,12 @@ class FilingFormsController extends Controller
             $missing[] = 'No inventors are added to this case.';
         }
         if ($form['agents'] === []) {
-            $missing[] = 'No patent agent is selected (Form 1 → Authorised patent agent), so the signature block is blank.';
+            $missing[] = $name === 'form26'
+                ? 'No patent agent is selected (Form 1 → Authorised patent agent), so nobody is named as authorised.'
+                : 'No patent agent is selected (Form 1 → Authorised patent agent), so the signature block is blank.';
+        }
+        if ($name === 'form26' && blank($form['service']['address'] ?? null)) {
+            $missing[] = 'The agent\'s address is not set (Settings → IPO Forms, address for service).';
         }
         if (blank($form['office'] ?? null)) {
             $missing[] = 'The Patent Office is not known (set it in Form 1).';

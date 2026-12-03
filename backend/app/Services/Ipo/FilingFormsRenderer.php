@@ -10,14 +10,18 @@ namespace App\Services\Ipo;
  * do not apply are struck out, as the form's own note directs ("Strike out the column which is/are not
  * applicable"). The date is the day of generation (IST); the signature is the first chosen agent's.
  *
- * Forms: 5 (declaration as to inventorship), 9 (request for publication), 18 (request for examination),
- * 18A (request for expedited examination).
+ * Forms: 3 (statement and undertaking under section 8), 5 (declaration as to inventorship), 9 (request for
+ * publication), 18 (request for examination), 18A (request for expedited examination), 26 (authorisation of a
+ * patent agent) and 28 (small entity / startup / educational institution).
  */
 class FilingFormsRenderer
 {
-    public const FORMS = ['form5', 'form9', 'form18', 'form18a'];
+    public const FORMS = ['form3', 'form5', 'form9', 'form18', 'form18a', 'form26', 'form28'];
 
     public const FORM_NAMES = [
+        'form3'   => 'Form 3',
+        'form26'  => 'Form 26',
+        'form28'  => 'Form 28',
         'form5'   => 'Form 5',
         'form9'   => 'Form 9',
         'form18'  => 'Form 18',
@@ -25,6 +29,8 @@ class FilingFormsRenderer
     ];
 
     public const FORM18A_VARIANTS = ['examine', 'pct', 'convert'];
+
+    public const ENTITIES = ['small_entity', 'startup', 'educational_institution'];
 
     private const TICKED = '☒';
 
@@ -38,6 +44,9 @@ class FilingFormsRenderer
     {
         $doc = new DocxTableWriter;
         match ($name) {
+            'form3'   => $this->form3($doc, $form, $ctx),
+            'form26'  => $this->form26($doc, $form, $ctx),
+            'form28'  => $this->form28($doc, $form, $ctx),
             'form5'   => $this->form5($doc, $form, $ctx),
             'form9'   => $this->form9($doc, $form, $ctx),
             'form18'  => $this->form18($doc, $form, $ctx),
@@ -205,6 +214,170 @@ class FilingFormsRenderer
                 '"Strike out the column(s) which is/ are not applicable."',
                 'For fee: See First Schedule.',
             ]);
+    }
+
+    // ── Form 3 ───────────────────────────────────────────────────────────────
+
+    private function form3(DocxTableWriter $doc, array $form, array $ctx): void
+    {
+        $agent = $form['agents'][0] ?? null;
+        $applicants = $form['applicants'] ?: [[]];
+        $joint = count($applicants) > 1;
+        $others = array_slice($applicants, 1);
+        $foreign = array_values(array_filter($ctx['foreign'] ?? [], fn ($row) => is_array($row) && array_filter($row, fn ($v) => filled($v)) !== []));
+        $hasForeign = $foreign !== [];
+        $no = $this->blank($ctx['application_number'] ?? null);
+        $date = $this->blank($ctx['filing_date'] ?? null);
+
+        $doc->full($this->title('FORM 3', 'STATEMENT AND UNDERTAKING UNDER SECTION 8', '(See sub-rule (2) and (3) of Rule 12)'), true);
+        $doc->row([
+            ['text' => '1. Name of the applicant(s).', 'span' => 9],
+            ['text' => ['I/We '.$this->namesLine($form), 'hereby declare:'], 'span' => 15],
+        ]);
+
+        $doc->row([
+            ['text' => array_merge(['2. Name, address and nationality of the joint applicant.'], $joint ? $this->applicantLines(['applicants' => $others]) : []), 'span' => 9],
+            ['text' => [
+                '(i) that I/We who have made the application for patent number '.$no.' in India, dated '.$date.', '.($joint ? '~~alone~~/jointly with '.$this->namesLine(['applicants' => $others]) : 'alone~~/jointly with ........~~').',',
+                $this->strike('(ii) that I/We have not made any application for the same/substantially the same invention outside India', $hasForeign),
+                'Or',
+                $this->strike('(iii) that I/We have made for the same/ substantially same invention, application(s) for patent in the other countries, the particulars of which are given below:', ! $hasForeign),
+            ], 'span' => 15],
+        ]);
+
+        $head = ['Name of the country', 'Date of application', 'Application No.', 'Status of the application', 'Date of publication', 'Date of disposal'];
+        $doc->row(array_map(fn (string $h) => ['text' => $this->strike($h, ! $hasForeign), 'span' => 4], $head));
+        $rows = $hasForeign ? $foreign : [[], []];
+        foreach ($rows as $row) {
+            $doc->row(array_map(fn (string $key) => [
+                'text' => in_array($key, ['application_date', 'publication_date', 'disposal_date'], true) ? Form1DataBuilder::formatDate($row[$key] ?? null) : (string) ($row[$key] ?? ''),
+                'span' => 4,
+            ], ['country', 'application_date', 'application_number', 'status', 'publication_date', 'disposal_date']));
+        }
+
+        $assignee = trim((string) ($ctx['assignee'] ?? ''));
+        $doc->row([
+            ['text' => '3. Name and address of the assignee', 'span' => 9],
+            ['text' => [
+                $this->strike('(i) that the rights in the application(s) filed in India has/have been assigned to '.($assignee !== '' ? $assignee : '........'), $assignee === ''),
+                '(ii) that I/We undertake that upto the date of grant of the patent by the Controller, I/We would keep him informed in writing regarding the details of corresponding applications for patents filed outside India in accordance with the provisions contained in section 8 and rule 12.',
+                AgentSignature::datedLine(),
+            ], 'span' => 15],
+        ]);
+        $signature = $this->signatureBlock($agent, 'Name: ');
+        array_shift($signature);   // the date is printed above, in box 3
+        $doc->row([
+            ['text' => '4. To be signed by the applicant or his authorized registered patent agent.', 'span' => 9],
+            ['text' => $signature, 'span' => 15],
+        ])->row([
+            ['text' => '5. Name of the natural person who has signed.', 'span' => 9],
+            ['text' => array_merge(['('.Form1DataBuilder::signatory($agent).')'], $this->addressee($form, 'The Controller of Patents,', 'The Patent Office,')), 'span' => 15],
+        ])->full('Note. - Strike out whichever is not applicable.');
+    }
+
+    // ── Form 26 ──────────────────────────────────────────────────────────────
+
+    private function form26(DocxTableWriter $doc, array $form, array $ctx): void
+    {
+        $agents = $form['agents'];
+        $service = $form['service'] ?? [];
+        $address = trim(implode(', ', array_filter([$service['name'] ?? null, $service['address'] ?? null], fn ($v) => filled($v))));
+        $authorised = [];
+        foreach ($agents ?: [[]] as $agent) {
+            $authorised[] = $agent ? Form1DataBuilder::signatory($agent) : '';
+            $authorised[] = $address;
+            $authorised[] = 'Nationality: Indian';
+        }
+        $matter = trim((string) ($ctx['matter'] ?? ''));
+        if ($matter === '') {
+            $matter = 'Application for patent no. '.$this->blank($ctx['application_number'] ?? null).' filed on '.$this->blank($ctx['filing_date'] ?? null).' titled '.$this->blank($form['title'] ?? null);
+        }
+
+        $applicantLines = [];
+        foreach ($form['applicants'] ?: [[]] as $applicant) {
+            array_push($applicantLines, (string) ($applicant['name'] ?? ''), Form1DataBuilder::addressLine($applicant), trim('Nationality: '.($applicant['nationality'] ?? '')));
+        }
+
+        $doc->full($this->title('FORM 26', 'FORM FOR AUTHORISATION OF A PATENT AGENT/OR ANY PERSON IN A MATTER OR PROCEEDING UNDER THE ACT', '[See sections 127 and 132; and rule 135]'), true)
+            ->row([
+                ['text' => ['1. Insert name, address and nationality.', '', '2. Insert the name, address and nationality of the person(s) to be authorized.', '', '3. State the particular matter or proceeding for which the authorisation is made.'], 'span' => 9],
+                ['text' => array_merge(
+                    ['I/We '.($applicantLines[0] ?? '')],
+                    array_slice($applicantLines, 1),
+                    ['hereby authorise'],
+                    $authorised,
+                    ['to act on my/our behalf in connection with '.$matter],
+                    ['', 'and request that all notices, requisitions and communication relating thereto may be sent to such person at the above address unless otherwise specified.'],
+                    ['', $this->strike('I/We hereby revoke all previous authorisation, if any made, in respect of same matter or proceeding.', ! empty($ctx['strike_revocation']))],
+                    ['', $this->strike('I/We hereby assent to the action already taken by the said person in the above-matter.', ! empty($ctx['strike_assent']))],
+                    ['', 'Dated this ........ day of ........ /20 ....'],
+                ), 'span' => 15],
+            ])
+            ->row([
+                ['text' => ['4. To be signed by the person(s) making this authorisation.', '5. Name of the natural person who has signed along with designation and official seal, if any.'], 'span' => 9],
+                ['text' => ['Signature ..........................', '', '(..........................................)', '', 'To', 'The Controller of Patents', 'The Patent Office', 'at '.(filled($form['office'] ?? null) ? $form['office'] : '.......................')], 'span' => 15],
+            ])
+            ->full('To be stamped under the Indian Stamp Act, 1899 (2 of 1899).', true);
+    }
+
+    // ── Form 28 ──────────────────────────────────────────────────────────────
+
+    private function form28(DocxTableWriter $doc, array $form, array $ctx): void
+    {
+        $agent = $form['agents'][0] ?? null;
+        $entity = in_array($ctx['entity'] ?? null, self::ENTITIES, true) ? $ctx['entity'] : 'small_entity';
+        $patentee = ! empty($ctx['patentee']);
+        $foreign = ! empty($ctx['foreign_entity']);
+        $applicants = $form['applicants'] ?: [[]];
+        $who = [];
+        foreach ($applicants as $applicant) {
+            array_push($who, (string) ($applicant['name'] ?? ''), Form1DataBuilder::addressLine($applicant), trim('Nationality: '.($applicant['nationality'] ?? '')));
+        }
+        $no = $this->blank($ctx['application_number'] ?? null);
+        $patentNo = $this->blank($ctx['patent_number'] ?? null);
+
+        $claims = [
+            'small_entity'            => 'a small entity in accordance with rule 2(fa)',
+            'startup'                 => 'a startup in accordance with rule 2(fb)',
+            'educational_institution' => 'an educational institution in accordance with rule 2(ca)',
+        ];
+        $claim = implode(' or ', array_map(fn (string $key) => $this->strike($claims[$key], $key !== $entity), array_keys($claims)));
+        $subject = $patentee
+            ? '~~applicant/~~ patentee in respect of the ~~patent application no. '.$no.' or~~ patent no. '.$patentNo
+            : 'applicant~~/ patentee~~ in respect of the patent application no. '.$no.' ~~or patent no. ~~';
+
+        $doc->full($this->title('FORM 28', 'TO BE SUBMITTED BY A SMALL ENTITY /STARTUP/EDUCATIONAL INSTITUTION', '[See rules 2 (fa), 2(fb), 2(ca) and 7]'), true)
+            ->row([
+                ['text' => '1 Insert name, address and nationality.', 'span' => 9],
+                ['text' => array_merge(['I/We '.($who[0] ?? '')], array_slice($who, 1), [$subject, 'hereby declare that I/we am/are '.$claim.' and submit the following document(s) as proof:']), 'span' => 15],
+            ]);
+
+        $indian = ! $foreign;
+        $docs = [
+            'small_entity' => ['i. For claiming the status of a small entity:', 'A. For an Indian applicant: Evidence of registration under the Micro, Small and Medium Enterprises Act, 2006 (27 of 2006).', 'B. In case of a foreign entity: Any other document.'],
+            'startup' => ['ii. For claiming the status of a startup', 'A. For an Indian applicant: Any document as evidence of eligibility, as defined in rule 2(fb).', 'B. In case of a foreign entity: Any other document.'],
+            'educational_institution' => ['iii. For claiming the status of an educational institution', 'A. For an Indian applicant: Any document as evidence of eligibility', 'B. In case of a foreign educational institution: Any other document.'],
+        ];
+        $lines = ['**2. Documents to be submitted**'];
+        foreach ($docs as $key => [$heading, $indianLine, $foreignLine]) {
+            $chosen = $key === $entity;
+            $lines[] = $this->strike($heading, ! $chosen);
+            $lines[] = $this->strike($indianLine, ! $chosen || ! $indian);
+            $lines[] = $this->strike($foreignLine, ! $chosen || $indian);
+        }
+        $proof = trim((string) ($ctx['proof'] ?? ''));
+        $lines[] = 'Document(s) submitted: '.($proof !== '' ? $proof : '________');
+        $doc->full($lines);
+
+        $signature = $this->signatureBlock($agent, 'Name: ');
+        $date = array_shift($signature);
+        $doc->row([
+            ['text' => '3. To be signed by the applicant(s) / patentee (s) / authorised registered patent agent.', 'span' => 9],
+            ['text' => ['The information provided herein is correct to the best of my/our knowledge and belief.', $date], 'span' => 15],
+        ])->row([
+            ['text' => ['4. Name of the natural person who has signed.', 'Designation and official seal, if any, of the person who has signed.'], 'span' => 9],
+            ['text' => array_merge($signature, ['(Designation) '.($agent ? 'Registered Patent Agent' : '')], ['To', 'The Controller of Patents,', 'The Patent Office,', 'At '.(filled($form['office'] ?? null) ? $form['office'] : '................................')]), 'span' => 15],
+        ]);
     }
 
     // ── Shared pieces ────────────────────────────────────────────────────────
