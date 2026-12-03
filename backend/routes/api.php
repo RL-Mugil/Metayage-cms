@@ -349,8 +349,8 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::get('/financial/kpi-list', [FinancialController::class, 'kpiList']);
     // Zoho Books export files (Invoice / Quote / Customer Payment CSV) into the portal register.
     Route::get('/finance/zoho-export/status', [\App\Http\Controllers\ZohoExportController::class, 'status']);
-    Route::post('/finance/zoho-export/preview', [\App\Http\Controllers\ZohoExportController::class, 'preview'])->middleware('throttle:10,1');
-    Route::post('/finance/zoho-export/import', [\App\Http\Controllers\ZohoExportController::class, 'import'])->middleware('throttle:10,1');
+    Route::post('/finance/zoho-export/preview', [\App\Http\Controllers\ZohoExportController::class, 'preview'])->middleware('throttle:zoho-export');
+    Route::post('/finance/zoho-export/import', [\App\Http\Controllers\ZohoExportController::class, 'import'])->middleware('throttle:zoho-export');
     Route::get('/financial/analytics', [FinancialController::class, 'analytics']);
     Route::get('/financial/invoices', [FinancialController::class, 'invoices']);
     Route::post('/financial/invoices', [FinancialController::class, 'createInvoice']);

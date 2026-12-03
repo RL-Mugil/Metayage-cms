@@ -110,6 +110,8 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('integration-test', fn (Request $request) => Limit::perMinute(5)->by($request->user()->id));
         RateLimiter::for('zoho-read', fn (Request $request) => Limit::perMinute(30)->by($request->user()->id));
         RateLimiter::for('zoho-write', fn (Request $request) => Limit::perMinute(5)->by($request->user()->id));
+        // The CSV import has its own counter: a plain throttle:10,1 shares one per-user counter with every other API call, so ordinary page traffic used it up.
+        RateLimiter::for('zoho-export', fn (Request $request) => Limit::perMinute(10)->by('zoho-export|'.$request->user()->id));
 
         Gate::policy(Client::class,   ClientPolicy::class);
         Gate::policy(ComplianceItem::class, ComplianceItemPolicy::class);

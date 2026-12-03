@@ -219,6 +219,19 @@ class ZohoExportImportTest extends TestCase
         $this->assertSame(1, \App\Models\Client::count());
     }
 
+    public function test_ordinary_api_traffic_does_not_use_up_the_preview_allowance(): void
+    {
+        // A plain throttle:10,1 shares one per-user counter with every other API call, so busy pages made Check files answer "Too Many Attempts".
+        foreach (range(1, 25) as $i) {
+            $this->getJson('/api/finance/zoho-export/status')->assertOk();
+        }
+        $row = ['Invoice Date' => '05 Oct 2026', 'Invoice ID' => 'z-inv-1', 'Invoice Number' => '940M001INFER612', 'Invoice Status' => 'Overdue',
+            'Customer ID' => 'cust-9', 'Customer Name' => 'Agnikul Cosmos', 'Currency Code' => 'INR', 'Exchange Rate' => '1', 'SubTotal' => '1000',
+            'Total' => '1000', 'Balance' => '1000', 'Item Name' => 'FER', 'Account' => 'Service Fees INR', 'Quantity' => '1', 'Item Total' => '1000'];
+
+        $this->preview([$this->csv('Invoice.csv', self::INVOICE_HEADER, [$row])]);
+    }
+
     public function test_a_full_export_never_removes_invoices_dated_after_its_newest_record(): void
     {
         $scope = app(\App\Services\ZohoBooksService::class)->scope();
