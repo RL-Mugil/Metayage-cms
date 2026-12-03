@@ -152,6 +152,7 @@ class EpoIntegrationTest extends TestCase
         $grant = ExternalSyncProposal::where('event_type', 'granted')->first();
 
         Sanctum::actingAs($this->user('super_admin'));
+        $this->getJson('/api/integrations/epo/proposals')->assertOk()->assertJsonPath('0.docket', '940M003EPCPT')->assertJsonPath('0.status', 'pending');
         $this->postJson("/api/integrations/epo/proposals/{$grant->id}/approve")->assertOk();
         $this->assertSame('2025-07-23', $app->fresh()->grant_date->toDateString());
         $this->assertSame('EP4263358', $app->fresh()->grant_number);

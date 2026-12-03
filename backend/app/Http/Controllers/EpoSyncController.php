@@ -21,7 +21,7 @@ class EpoSyncController extends Controller
             return $deny;
         }
 
-        return response()->json(ExternalSyncProposal::with('project:id,docket_number,title')->where('source', 'epo_ops')->orderByRaw("status = 'pending' desc")
+        return response()->json(ExternalSyncProposal::with('project:id,docket_number')->where('source', 'epo_ops')->orderByRaw("status = 'pending' desc")
             ->orderByDesc('id')->limit(100)->get()->map(fn ($p) => [
                 'id' => $p->id, 'docket' => $p->project?->docket_number, 'kind' => $p->kind, 'event' => $p->event_type, 'reference' => $p->reference,
                 'current_date' => $p->current_date?->toDateString(), 'proposed_date' => $p->proposed_date?->toDateString(), 'status' => $p->status,
