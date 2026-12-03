@@ -1,3 +1,4 @@
+import { DocketReconcileDialog } from "@/components/projects/docket-reconcile-dialog";
 import { ServiceChangeNotice } from "@/components/projects/service-change-notice";
 import { Head, Link, router, usePage } from "@inertiajs/react";
 import { useEffect, useState, useMemo, useRef, useCallback } from "react";
@@ -1039,6 +1040,7 @@ export default function Projects() {
 
   // DocketTrak import modal
   const [showDocketImport, setShowDocketImport] = useState(false);
+  const [showReconcile, setShowReconcile] = useState(false);
   const [docketFile, setDocketFile] = useState<File | null>(null);
   const [docketPreviewing, setDocketPreviewing] = useState(false);
   const [docketImporting, setDocketImporting] = useState(false);
@@ -1713,12 +1715,17 @@ export default function Projects() {
               </Button>
             )}
             {["super_admin", "partner"].includes(currentUserRole) && (
+              <>
               <Button variant="outline" onClick={() => {
                 setShowDocketImport(true); setDocketFile(null); setDocketImportPreview(null);
                 setDocketResult(null); setDocketError(""); setDocketSkipTransferred(true);
               }}>
                 <FileSpreadsheet className="h-4 w-4 mr-2" />DocketTrak Import
               </Button>
+              <Button variant="outline" onClick={() => setShowReconcile(true)}>
+                <FileSpreadsheet className="h-4 w-4 mr-2" />Update from DocketTrak
+              </Button>
+              </>
             )}
             {canLinkPred && (
               <Button variant="outline" onClick={openChainWizard} disabled={chainLoading}>
@@ -1984,6 +1991,8 @@ export default function Projects() {
           </div>
         </div>
       )}
+
+      {showReconcile && <DocketReconcileDialog onClose={() => setShowReconcile(false)} onDone={() => { setShowReconcile(false); loadProjects(roleFilter); }} />}
 
       {/* ── DocketTrak Import Modal ──────────────────────────────────────────── */}
       {showDocketImport && (

@@ -2523,6 +2523,19 @@ export const api = {
     return res.json()
   },
 
+  async docketReconcilePreview(files: File[]): Promise<DocketReconcilePreview> {
+    const form = new FormData()
+    files.forEach((f) => form.append('files[]', f))
+    const headers: Record<string, string> = { Accept: 'application/json', 'X-XSRF-TOKEN': getCsrfToken() }
+    const res = await fetch('/api/projects/docket-import/reconcile/preview', { method: 'POST', body: form, headers, credentials: 'same-origin' })
+    if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error((e as { message?: string }).message || `Error ${res.status}`) }
+    return res.json()
+  },
+
+  async docketReconcileApply(token: string, accepted: number[]): Promise<{ applied: { id: number; docket_number: string; label: string }[]; skipped: { id: number; docket_number: string; label: string; reason: string }[] }> {
+    return this.request('/projects/docket-import/reconcile/apply', { method: 'POST', body: JSON.stringify({ token, accepted }) })
+  },
+
   async docketImport(file: File, opts: {
     skip_conflicts?: boolean; skip_transferred?: boolean;
     skip_unknown_clients?: boolean;
@@ -2542,6 +2555,24 @@ export const api = {
     if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error((e as any).message || `Error ${res.status}`) }
     return res.json()
   },
+}
+
+export interface DocketReconcileItem {
+  id: number; project_id: number; docket_number: string; kind: string; label: string
+  before: string | null; after: string | null; evidence: string; default: boolean
+}
+export interface DocketReconcileCase {
+  reference: string; country: string; title: string; files: string[]; status: string; method: string; reason: string
+  project_id: number | null; docket_number: string | null; change_count: number
+}
+export interface DocketReconcilePreview {
+  token: string
+  summary: { files: number; records: number; matched: number; unmatched: number; changes: number; default_selected: number }
+  cases: DocketReconcileCase[]
+  items: DocketReconcileItem[]
+  unmatched: { reference: string; country: string; client: string; application_number: string; reason: string; status: string }[]
+  unmapped_events: { docket_number: string; event: string; date: string }[]
+  conflicts: string[]
 }
 
 // ── CSV Download Utility ──
