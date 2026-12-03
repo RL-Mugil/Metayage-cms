@@ -114,7 +114,7 @@ class DocketReference
             return null;
         }
         if (preg_match('/^\d{5}(\.\d+)?$/', $v) && (float) $v > 20000 && (float) $v < 80000) {
-            return Carbon::create(1899, 12, 30)->addDays((int) floor((float) $v))->toDateString();
+            return Carbon::create(1899, 12, 30, 0, 0, 0)->addDays((int) floor((float) $v))->toDateString();
         }
         if (preg_match('#^(\d{1,2})/(\d{1,2})/(\d{4})$#', $v, $m)) {
             return checkdate((int) $m[1], (int) $m[2], (int) $m[3]) ? sprintf('%04d-%02d-%02d', $m[3], $m[1], $m[2]) : null;

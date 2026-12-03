@@ -53,7 +53,7 @@ class DocketTrakReconcileTest extends TestCase
         $this->assertNotSame($n('2022367964'), $n('2026205523'));
         $this->assertSame('2026-12-05', DocketReference::date('12/05/2026'));
         $this->assertSame('2027-09-23', DocketReference::date('09/23/2027'));
-        $this->assertSame('2023-08-15', DocketReference::date('45154'));
+        $this->assertSame('2023-08-16', DocketReference::date('45154'));
         $this->assertSame('2025-01-23', DocketReference::date(45680.0));
         $this->assertNull(DocketReference::date('not a date'));
     }
@@ -66,7 +66,7 @@ class DocketTrakReconcileTest extends TestCase
             [46363, '5th Annuity due', '940M001 AU', 'Patent', 'MODULAR', 'Australia', 'AGNIKUL', 'Circle B'],
         ], 'f0');
         $this->assertCount(2, $perEvent);
-        $this->assertSame(['name' => '2nd annuity and 3rd annuity fee', 'date' => '2023-08-15'], $perEvent[0]['events'][0]);
+        $this->assertSame(['name' => '2nd annuity and 3rd annuity fee', 'date' => '2023-08-16'], $perEvent[0]['events'][0]);
         $this->assertSame('MODULAR', $perEvent[0]['title']);
 
         $list = $reader->records(['Reference Number', 'Client', 'Title', 'Country', 'Application Number', 'PTO Status', 'PTO Status Date', 'Patent Number', 'Event', 'Event Date', 'Status'], [
@@ -195,7 +195,7 @@ class DocketTrakReconcileTest extends TestCase
 
     private function serial(string $date): int
     {
-        return (int) \Carbon\Carbon::create(1899, 12, 30)->diffInDays(\Carbon\Carbon::parse($date));
+        return (int) \Carbon\Carbon::create(1899, 12, 30, 0, 0, 0)->diffInDays(\Carbon\Carbon::parse($date));
     }
 
     private function upload(array $rows): \Illuminate\Http\UploadedFile
@@ -228,7 +228,7 @@ class DocketTrakReconcileTest extends TestCase
         $this->assertSame($before, [\App\Models\DocketEvent::count(), \App\Models\DocketDeadline::count(), \App\Models\AuditLog::count()], 'preview writes nothing');
         $kinds = collect($res->json('items'))->groupBy('docket_number')->map(fn ($g) => $g->pluck('kind')->sort()->values()->all());
         $this->assertEqualsCanonicalizing(['deadline_add', 'grant', 'patent_number'], $kinds['940M001INCPT']);
-        $this->assertSame(['renewal_paid'], $kinds['940M003GBCPT']->all());
+        $this->assertSame(['renewal_paid'], $kinds['940M003GBCPT']);
 
         $ids = collect($res->json('items'))->pluck('id')->all();
         $this->postJson('/api/projects/docket-import/reconcile/apply', ['token' => $res->json('token'), 'accepted' => $ids])->assertOk()->assertJsonCount(4, 'applied');
