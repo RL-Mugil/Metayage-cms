@@ -38,7 +38,9 @@ class DeadlineRuleEngine
         $jurisdiction = strtoupper((string) ($project?->patent_office_code ?: $application?->jurisdiction ?: 'IN'));
         $eventDate = Carbon::parse($event->event_date);
 
-        return $this->activeRules($jurisdiction, $event->event_type, $eventDate)->map(function (DeadlineRuleDefinition $rule) use ($event, $project, $application, $eventDate, $jurisdiction): DocketDeadline {
+        $have = $event->deadlines()->pluck('title')->map(fn ($t) => mb_strtolower($t))->all();
+
+        return $this->activeRules($jurisdiction, $event->event_type, $eventDate)->reject(fn (DeadlineRuleDefinition $rule) => in_array(mb_strtolower($rule->title), $have, true))->values()->map(function (DeadlineRuleDefinition $rule) use ($event, $project, $application, $eventDate, $jurisdiction): DocketDeadline {
             $anchor = $rule->anchor_field === 'priority_date' && $application?->priority_date
                 ? Carbon::parse($application->priority_date) : $eventDate->copy();
             $due = $this->offset($anchor, $rule->offset_unit, $rule->offset_value);

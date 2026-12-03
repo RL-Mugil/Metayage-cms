@@ -32,7 +32,7 @@ class TeamInsightsController extends Controller
             ->get(['id', 'assigned_manager_id', 'secondary_manager_id', 'patent_engineer_id']);
         $ids = $projects->pluck('id');
         $today = now()->startOfDay();
-        $overdueBy = DocketDeadline::whereIn('project_id', $ids)->where('status', 'Open')->whereDate('due_date', '<', $today)
+        $overdueBy = DocketDeadline::current()->whereIn('project_id', $ids)->where('status', 'Open')->whereDate('due_date', '<', $today)
             ->selectRaw('project_id, COUNT(*) as n')->groupBy('project_id')->pluck('n', 'project_id');
 
         $people = [];
@@ -68,7 +68,7 @@ class TeamInsightsController extends Controller
                 'total' => count($cases), 'overdue' => (int) collect($cases)->sum(fn ($c) => $overdueBy[$c] ?? 0)];
         })->sortByDesc('total')->values();
 
-        $heat = DocketDeadline::whereIn('project_id', $ids)->where('status', 'Open')
+        $heat = DocketDeadline::current()->whereIn('project_id', $ids)->where('status', 'Open')
             ->whereBetween('due_date', [$today->toDateString(), $today->copy()->addWeeks(26)->toDateString()])
             ->selectRaw('DATE(due_date) as day, COUNT(*) as n')->groupBy('day')->pluck('n', 'day')
             ->mapWithKeys(fn ($n, $day) => [Carbon::parse($day)->toDateString() => (int) $n]);

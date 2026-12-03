@@ -33,7 +33,7 @@ class NotifyDocketDeadlinesCommand extends Command
         // client's resolved threshold set, since thresholds are no longer
         // uniform across all clients.
         $deadlines = DocketDeadline::with(['project:id,docket_number,project_name,client_id,assigned_manager_id,secondary_manager_id,patent_engineer_id'])
-            ->where('status', 'Open')
+            ->current()->where('status', 'Open')
             ->whereDate('due_date', '<=', now()->addDays(365)->toDateString())
             ->whereDate('due_date', '>=', now()->toDateString())
             ->get();
@@ -73,7 +73,7 @@ class NotifyDocketDeadlinesCommand extends Command
 
         // Overdue — daily red alert until completed or waived
         $overdue = DocketDeadline::with(['project:id,docket_number,project_name,assigned_manager_id,secondary_manager_id,patent_engineer_id'])
-            ->where('status', 'Open')
+            ->current()->where('status', 'Open')
             ->whereDate('due_date', '<', now()->toDateString())
             ->get();
 

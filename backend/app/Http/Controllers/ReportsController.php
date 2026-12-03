@@ -679,7 +679,7 @@ class ReportsController extends Controller
             'status' => $project->status,
         ]);
 
-        $docketQuery = DocketDeadline::with(['project.client'])
+        $docketQuery = DocketDeadline::current()->with(['project.client'])
             ->whereNotIn('status', ['Completed', 'Waived']);
         $this->applyDateRange($docketQuery, 'due_date', $from, $to);
         $docketQuery->when($clientCode, fn ($q) => $q->whereHas('project.client', fn ($client) => $client->where('client_code', $clientCode)));

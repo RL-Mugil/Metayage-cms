@@ -324,7 +324,8 @@ class DocketController extends Controller
         $this->authorize('update', $project);
 
         DB::transaction(function () use ($request, $event, $project, $validated): void {
-            $event->deadlines()->delete();
+            // only untouched generated rows are replaced; Completed, Waived, edited or manual ones stay
+            $event->deadlines()->where('status', 'Open')->where('operational_adjustment', 'none')->whereIn('source_type', ['Built-in Rule', 'System Rule'])->delete();
             $event->update($validated);
             DocketRules::generateDeadlines($event, $project, $event->application);
             AuditLog::create([
@@ -405,7 +406,8 @@ class DocketController extends Controller
         $this->authorize('update', $project);
         DB::transaction(function () use ($request, $deadline, $validated): void {
             $changes = $validated;
-            if (isset($validated['due_date'])) $changes['statutory_due_date'] = $validated['due_date'];
+            // the statutory date is the law's date: set once, never overwritten by an operational edit
+            if (isset($validated['due_date']) && ! $deadline->statutory_due_date) $changes['statutory_due_date'] = $validated['due_date'];
             if (isset($validated['status'])) $changes['completed_at'] = $validated['status'] === 'Completed' ? now() : null;
             $deadline->update($changes);
             AuditLog::create([

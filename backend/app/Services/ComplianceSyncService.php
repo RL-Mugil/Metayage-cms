@@ -40,8 +40,8 @@ class ComplianceSyncService
             });
 
         DocketDeadline::query()
-            ->with(['project.client', 'application.client'])
-            ->whereNotIn('status', ['Completed', 'Cancelled', 'Resolved'])
+            ->current()->with(['project.client', 'application.client'])
+            ->whereNotIn('status', ['Completed', 'Cancelled', 'Resolved', 'Waived'])
             ->where(function ($query): void { $query->whereNotNull('extended_due_date')->orWhereNotNull('due_date'); })
             ->whereHas('project')
             ->chunkById(200, function (Collection $deadlines) use (&$counts, $activeKeys): void {
@@ -66,7 +66,7 @@ class ComplianceSyncService
 
         RenewalSchedule::query()
             ->with(['application.client', 'application.projects'])
-            ->whereNotIn('status', ['Paid', 'Completed', 'Cancelled', 'Resolved'])
+            ->whereNotIn('status', ['Paid', 'Completed', 'Cancelled', 'Resolved', 'Waived'])
             ->whereNotNull('due_date')
             ->whereHas('application')
             ->chunkById(200, function (Collection $renewals) use (&$counts, $activeKeys): void {

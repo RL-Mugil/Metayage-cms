@@ -62,7 +62,7 @@ class SendWeeklyDigest extends Command
         $base = rtrim((string) config('app.url'), '/');
         $today = now()->startOfDay();
 
-        $deadlines = DocketDeadline::where('status', 'Open')->whereDate('due_date', '<', $today)->with('project:id,docket_number')->orderBy('due_date');
+        $deadlines = DocketDeadline::current()->where('status', 'Open')->whereDate('due_date', '<', $today)->with('project:id,docket_number')->orderBy('due_date');
         $overdueRows = $figures->rows($user)->filter(fn ($r) => $r['outstanding'] > 0 && $r['due_date'] && $r['due_date']->lt($today))->sortBy(fn ($r) => $r['due_date']->timestamp);
         $renewals = RenewalOutlook::nextDue(PatentApplication::query()->select('id'), 2000)
             ->filter(fn ($r) => $r['days'] >= 0 && $r['days'] <= 30);

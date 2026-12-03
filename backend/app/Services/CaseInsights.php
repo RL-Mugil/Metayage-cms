@@ -61,7 +61,7 @@ class CaseInsights
         }
         $ids = $projects->pluck('id');
         $today = now()->startOfDay();
-        $nextDeadline = DocketDeadline::whereIn('project_id', $ids)->where('status', 'Open')
+        $nextDeadline = DocketDeadline::current()->whereIn('project_id', $ids)->where('status', 'Open')
             ->selectRaw('project_id, MIN(due_date) as due')->groupBy('project_id')->pluck('due', 'project_id');
         $overduePay = PatentInvoiceIn::where('type', 'invoice')->whereIn('project_id', $ids)->whereNotIn('status', ['Draft', 'Cancelled'])
             ->where('balance_due', '>', 0)->whereDate('due_date', '<', $today)->distinct()->pluck('project_id')->flip();
@@ -183,7 +183,7 @@ class CaseInsights
                     'due' => $s->due_date?->toDateString(),
                 ])->all(),
             'milestones' => $milestones->all(),
-            'upcoming' => DocketDeadline::where('project_id', $project->id)->where('status', 'Open')->orderBy('due_date')->limit(4)
+            'upcoming' => DocketDeadline::current()->where('project_id', $project->id)->where('status', 'Open')->orderBy('due_date')->limit(4)
                 ->get(['id', 'title', 'due_date'])->map(fn ($d) => ['id' => $d->id, 'title' => $d->title, 'date' => Carbon::parse($d->due_date)->toDateString()])->all(),
         ];
     }
