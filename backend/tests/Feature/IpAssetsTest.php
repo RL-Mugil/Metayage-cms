@@ -10,7 +10,6 @@ use App\Models\User;
 use App\Services\PatentProgressService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
@@ -111,37 +110,6 @@ class IpAssetsTest extends TestCase
         $detail = $this->getJson("/api/ip-assets/{$us->id}")->assertOk()->json();
         $this->assertSame('Shared text', $detail['showcase']['abstract']);
         $this->assertEqualsCanonicalizing(['GB', 'US'], collect($detail['offices'])->pluck('office')->all());
-    }
-
-    public function test_ai_draft_returns_text_for_staff_to_edit_and_saves_nothing(): void
-    {
-        config(['services.groq.api_key' => 'test-key']);
-        Http::fake(['api.groq.com/*' => Http::response(['choices' => [['message' => ['content' => json_encode([
-            'abstract' => 'A launcher.', 'applications' => 'Small satellite launch.', 'advantages' => ['Lower cost', 'Reusable'], 'uniqueness' => 'Shared stage.',
-        ])]]]])]);
-        Sanctum::actingAs($this->partner);
-
-        $res = $this->postJson("/api/ip-assets/{$this->granted->id}/ai-draft", ['source_text' => str_repeat('A launch vehicle with a shared propulsion stage. ', 10)])->assertOk();
-        $this->assertSame('A launcher.', $res->json('draft.abstract'));
-        $this->assertSame("Lower cost\nReusable", $res->json('draft.advantages'));
-        $this->assertNull(InventionShowcase::first()->abstract);          // a draft is never saved or published
-        $this->assertFalse(InventionShowcase::first()->published);
-        $this->assertNotNull(InventionShowcase::first()->ai_drafted_at);
-        $this->assertDatabaseHas('audit_logs', ['action' => 'ai_draft', 'subject_type' => 'InventionShowcase']);
-    }
-
-    public function test_ai_draft_is_refused_for_pending_patents_and_for_clients(): void
-    {
-        config(['services.groq.api_key' => 'test-key']);
-        Http::fake();
-        $text = str_repeat('A pending invention description. ', 10);
-
-        Sanctum::actingAs($this->partner);
-        $this->postJson("/api/ip-assets/{$this->pending->id}/ai-draft", ['source_text' => $text])->assertStatus(422);
-
-        Sanctum::actingAs($this->clientLogin);
-        $this->postJson("/api/ip-assets/{$this->granted->id}/ai-draft", ['source_text' => $text])->assertForbidden();
-        Http::assertNothingSent();
     }
 
     public function test_progress_ladder_moves_with_the_milestones(): void

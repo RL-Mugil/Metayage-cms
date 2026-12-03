@@ -386,7 +386,6 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::get('/ip-assets', [\App\Http\Controllers\IpAssetController::class, 'index']);
     Route::get('/ip-assets/{project}', [\App\Http\Controllers\IpAssetController::class, 'show'])->whereNumber('project');
     Route::put('/ip-assets/{project}', [\App\Http\Controllers\IpAssetController::class, 'update'])->whereNumber('project');
-    Route::post('/ip-assets/{project}/ai-draft', [\App\Http\Controllers\IpAssetController::class, 'aiDraft'])->whereNumber('project')->middleware('throttle:6,1,post-ip-asset-ai-draft');
     Route::post('/ip-assets/{project}/figure', [\App\Http\Controllers\IpAssetController::class, 'uploadFigure'])->whereNumber('project')->middleware('throttle:20,1,post-ip-asset-figure');
 
     // My Portal (client_admin self-service user management)

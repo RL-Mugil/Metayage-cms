@@ -11,7 +11,7 @@ class InventionShowcase extends Model
     use BelongsToFirm;
 
     protected $fillable = [
-        'client_id', 'invention_number', 'main_figure_path', 'abstract', 'applications', 'advantages', 'uniqueness',
+        'client_id', 'invention_number', 'main_figure_path', 'abstract', 'applications', 'advantages', 'uniqueness', 'claims',
         'published', 'published_at', 'ai_drafted_at', 'created_by_id',
     ];
 

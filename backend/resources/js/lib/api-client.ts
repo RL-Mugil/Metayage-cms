@@ -346,7 +346,7 @@ export interface IpAssetEntry {
 }
 export interface IpAssetsResponse { granted: IpAssetEntry[]; in_progress: IpAssetEntry[] }
 export interface IpAssetShowcase {
-  figure_url: string | null; abstract: string | null; applications: string | null; advantages: string | null; uniqueness: string | null
+  figure_url: string | null; abstract: string | null; applications: string | null; advantages: string | null; uniqueness: string | null; claims: string | null
   published: boolean; ai_drafted_at: string | null
 }
 export interface IpAssetDetail {
@@ -569,11 +569,8 @@ export const api = {
   },
   async getIpAssets(clientId?: number): Promise<IpAssetsResponse> { return this.request(`/ip-assets${clientId ? `?client_id=${clientId}` : ""}`) },
   async getIpAsset(projectId: number): Promise<IpAssetDetail> { return this.request(`/ip-assets/${projectId}`) },
-  async updateIpAsset(projectId: number, data: Partial<Pick<IpAssetShowcase, "abstract" | "applications" | "advantages" | "uniqueness" | "published">>): Promise<IpAssetDetail> {
+  async updateIpAsset(projectId: number, data: Partial<Pick<IpAssetShowcase, "abstract" | "applications" | "advantages" | "uniqueness" | "claims" | "published">>): Promise<IpAssetDetail> {
     return this.request(`/ip-assets/${projectId}`, { method: "PUT", body: JSON.stringify(data) })
-  },
-  async draftIpAssetWithAi(projectId: number, sourceText: string): Promise<{ draft: Pick<IpAssetShowcase, "abstract" | "applications" | "advantages" | "uniqueness"> }> {
-    return this.request(`/ip-assets/${projectId}/ai-draft`, { method: "POST", body: JSON.stringify({ source_text: sourceText }) })
   },
   async uploadIpAssetFigure(projectId: number, file: File): Promise<IpAssetDetail> {
     const formData = new FormData(); formData.append("figure", file)

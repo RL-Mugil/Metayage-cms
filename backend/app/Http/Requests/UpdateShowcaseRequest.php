@@ -21,6 +21,7 @@ class UpdateShowcaseRequest extends FormRequest
             'applications' => 'nullable|string|max:3000',
             'advantages' => 'nullable|string|max:3000',
             'uniqueness' => 'nullable|string|max:3000',
+            'claims' => 'nullable|string|max:20000',
             'published' => 'sometimes|boolean',
         ];
     }

@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { Award, ChevronLeft, ChevronRight, Hourglass, Image as ImageIcon, Loader2, Sparkles } from "lucide-react"
+import { Award, ChevronDown, ChevronLeft, ChevronRight, Hourglass, Image as ImageIcon, Loader2, Sparkles } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { CountryBadge } from "@/components/country-badge"
@@ -139,6 +139,12 @@ function AssetDialog({ projectId, onClose }: { projectId: number; onClose: () =>
                 <Section title="Where it is used" text={s.applications} />
                 <Section title="Advantages" text={s.advantages} />
                 <div className="md:col-span-2"><Section title="What makes it unique" text={s.uniqueness} /></div>
+                {s.claims && (
+                  <details className="group rounded-lg border border-border md:col-span-2">
+                    <summary className="flex cursor-pointer list-none items-center justify-between px-3 py-2 text-xs font-semibold uppercase tracking-wide text-gold">Claims <ChevronDown className="h-4 w-4 transition group-open:rotate-180" /></summary>
+                    <p className="whitespace-pre-line border-t border-border px-3 py-3 text-sm leading-relaxed">{s.claims}</p>
+                  </details>
+                )}
               </div>
             ) : (
               <p className="flex items-center gap-2 rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground"><Sparkles className="h-4 w-4 text-gold" /> A detailed write-up of this patent is being prepared by your IP team.</p>

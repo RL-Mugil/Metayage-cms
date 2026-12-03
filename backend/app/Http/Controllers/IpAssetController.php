@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers;
 
-use App\Http\Requests\DraftShowcaseRequest;
 use App\Http\Requests\UpdateShowcaseRequest;
 use App\Http\Requests\UploadShowcaseFigureRequest;
 use App\Models\AuditLog;
@@ -10,7 +9,6 @@ use App\Models\Client;
 use App\Models\InventionShowcase;
 use App\Models\Project;
 use App\Services\IpAssetService;
-use App\Services\ShowcaseDraftService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -57,7 +55,7 @@ class IpAssetController extends Controller
         DB::transaction(function () use ($p, $data, $request) {
             $showcase = $this->lockedShowcase($p, $request);
             $wasPublished = $showcase->published;
-            $showcase->fill(collect($data)->only(['abstract', 'applications', 'advantages', 'uniqueness'])->all());
+            $showcase->fill(collect($data)->only(['abstract', 'applications', 'advantages', 'uniqueness', 'claims'])->all());
             if (array_key_exists('published', $data)) {
                 $showcase->published = (bool) $data['published'];
                 $showcase->published_at = $showcase->published ? ($wasPublished ? $showcase->published_at : now()) : null;
@@ -90,29 +88,6 @@ class IpAssetController extends Controller
         });
 
         return response()->json($this->assets->detail($p, false));
-    }
-
-    /** AI draft of the write-up from the pasted patent text. Returned for staff to edit, never saved or shown to a client. Granted patents only. */
-    public function aiDraft(DraftShowcaseRequest $request, int $project, ShowcaseDraftService $drafts): JsonResponse
-    {
-        $p = $this->project($request, $project);
-        abort_unless($p->status === "Granted" || $p->patent_granted, 422, "AI drafts are only for granted patents: unpublished applications are not sent to an outside AI service.");
-
-        try {
-            $draft = $drafts->draft($request->validated("source_text"), $p->invention_title ?: $p->project_name, $request->user());
-        } catch (\RuntimeException $e) {
-            return response()->json(["message" => $e->getMessage()], 503);
-        }
-
-        DB::transaction(function () use ($p, $request) {
-            $showcase = $this->lockedShowcase($p, $request);
-            $showcase->ai_drafted_at = now();
-            $showcase->save();
-            AuditLog::create(["user_id" => $request->user()->id, "action" => "ai_draft", "subject_type" => "InventionShowcase", "subject_id" => $showcase->id,
-                "metadata" => ["project_id" => $p->id], "ip_address" => $request->ip(), "user_agent" => $request->userAgent()]);
-        });
-
-        return response()->json(["draft" => $draft]);
     }
 
     /** The engagement, which a client login may only reach inside its own client record. */

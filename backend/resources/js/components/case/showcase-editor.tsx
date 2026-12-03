@@ -1,17 +1,18 @@
 import { useEffect, useRef, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { Eye, EyeOff, ImagePlus, Loader2, Save, Sparkles } from "lucide-react"
+import { Eye, EyeOff, ImagePlus, Loader2, Save } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { api, type IpAssetDetail } from "@/lib/api-client"
 
-type Fields = { abstract: string; applications: string; advantages: string; uniqueness: string }
-const EMPTY: Fields = { abstract: "", applications: "", advantages: "", uniqueness: "" }
+type Fields = { abstract: string; applications: string; advantages: string; uniqueness: string; claims: string }
+const EMPTY: Fields = { abstract: "", applications: "", advantages: "", uniqueness: "", claims: "" }
 const FIELDS: { key: keyof Fields; label: string; hint: string; rows: number }[] = [
   { key: "abstract", label: "Abstract", hint: "What the invention is, in plain language.", rows: 5 },
   { key: "applications", label: "Where it is used", hint: "Industries and products that use it, e.g. the launch it supports.", rows: 4 },
   { key: "advantages", label: "Advantages", hint: "Technical benefits over what existed before.", rows: 4 },
   { key: "uniqueness", label: "What makes it unique", hint: "The main USP the claims protect.", rows: 4 },
+  { key: "claims", label: "Claims", hint: "The granted independent claim(s), as plain text. Clients see them collapsed.", rows: 8 },
 ]
 
 /** Staff: the figure and write-up the client sees under My IP Assets. Nothing shows to the client until published. */
@@ -21,12 +22,10 @@ export function ShowcaseEditor({ projectId }: { projectId: number }) {
   const [form, setForm] = useState<Fields>(EMPTY)
   const [busy, setBusy] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
-  const [source, setSource] = useState("")
-  const [drafting, setDrafting] = useState(false)
 
   useEffect(() => {
     const s = data?.showcase
-    setForm(s ? { abstract: s.abstract ?? "", applications: s.applications ?? "", advantages: s.advantages ?? "", uniqueness: s.uniqueness ?? "" } : EMPTY)
+    setForm(s ? { abstract: s.abstract ?? "", applications: s.applications ?? "", advantages: s.advantages ?? "", uniqueness: s.uniqueness ?? "", claims: s.claims ?? "" } : EMPTY)
   }, [data])
 
   const refresh = (next: IpAssetDetail) => { qc.setQueryData(["ip-asset-edit", projectId], next); void qc.invalidateQueries({ queryKey: ["ip-assets"] }); void qc.invalidateQueries({ queryKey: ["ip-asset", projectId] }) }
@@ -35,19 +34,9 @@ export function ShowcaseEditor({ projectId }: { projectId: number }) {
     try { refresh(await fn()); toast.success(ok) } catch (e) { toast.error((e as Error).message) } finally { setBusy(false) }
   }
 
-  const draftWithAi = async () => {
-    setDrafting(true)
-    try {
-      const { draft } = await api.draftIpAssetWithAi(projectId, source)
-      setForm({ abstract: draft.abstract ?? "", applications: draft.applications ?? "", advantages: draft.advantages ?? "", uniqueness: draft.uniqueness ?? "" })
-      toast.success("Draft added below. Read and edit it, then save.")
-    } catch (e) { toast.error((e as Error).message) } finally { setDrafting(false) }
-  }
-
   if (isLoading || !data) return <div className="flex justify-center py-12"><Loader2 className="h-5 w-5 animate-spin text-gold" /></div>
   const published = !!data.showcase?.published
   const figure = data.showcase?.figure_url
-  const isGranted = data.offices.some((o) => o.project_id === projectId && o.status === "Granted")
 
   return (
     <section className="space-y-5">
@@ -68,20 +57,11 @@ export function ShowcaseEditor({ projectId }: { projectId: number }) {
         </div>
       </div>
 
-      {isGranted && (
-        <div className="space-y-2 rounded-xl border border-dashed border-gold/50 p-4">
-          <p className="flex items-center gap-2 text-sm font-medium"><Sparkles className="h-4 w-4 text-gold" />Draft with AI</p>
-          <p className="text-xs text-muted-foreground">Paste the granted patent text (abstract, description or claims). The AI writes a first draft into the boxes below. Nothing is saved or shown to the client until you review it and save. Only for granted patents.</p>
-          <textarea value={source} onChange={(e) => setSource(e.target.value)} rows={5} placeholder="Paste the patent text here (at least 200 characters)" className="w-full rounded-md border border-border bg-background p-2 text-sm outline-none focus:border-gold" />
-          <Button size="sm" variant="outline" disabled={drafting || source.trim().length < 200} onClick={() => void draftWithAi()}>{drafting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Sparkles className="mr-2 h-4 w-4" />}{drafting ? "Drafting..." : "Draft with AI"}</Button>
-        </div>
-      )}
-
       {FIELDS.map((f) => (
         <label key={f.key} className="block space-y-1">
           <span className="text-sm font-medium">{f.label}</span>
           <span className="block text-xs text-muted-foreground">{f.hint}</span>
-          <textarea value={form[f.key]} rows={f.rows} maxLength={f.key === "abstract" ? 5000 : 3000} onChange={(e) => setForm({ ...form, [f.key]: e.target.value })}
+          <textarea value={form[f.key]} rows={f.rows} maxLength={f.key === "claims" ? 20000 : f.key === "abstract" ? 5000 : 3000} onChange={(e) => setForm({ ...form, [f.key]: e.target.value })}
             className="w-full rounded-md border border-border bg-background p-2 text-sm outline-none focus:border-gold" />
         </label>
       ))}

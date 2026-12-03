@@ -115,6 +115,7 @@ class IpAssetService
                 'applications' => $visible->applications,
                 'advantages' => $visible->advantages,
                 'uniqueness' => $visible->uniqueness,
+                'claims' => $visible->claims,
                 'published' => $visible->published,
                 'ai_drafted_at' => $visible->ai_drafted_at?->toIso8601String(),
             ] : null,
