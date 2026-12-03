@@ -26,6 +26,11 @@ class InventionShowcase extends Model
         return $this->belongsTo(Client::class);
     }
 
+    public function figures()
+    {
+        return $this->hasMany(InventionShowcaseFigure::class, 'showcase_id')->orderBy('sort_order')->orderBy('id');
+    }
+
     public function figureUrl(): ?string
     {
         return $this->main_figure_path ? Storage::disk('public')->url($this->main_figure_path) : null;

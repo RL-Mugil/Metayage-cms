@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { Eye, EyeOff, ImagePlus, Loader2, Save } from "lucide-react"
+import { Eye, EyeOff, ImagePlus, Loader2, Save, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { api, type IpAssetDetail } from "@/lib/api-client"
@@ -22,6 +22,7 @@ export function ShowcaseEditor({ projectId }: { projectId: number }) {
   const [form, setForm] = useState<Fields>(EMPTY)
   const [busy, setBusy] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
+  const galleryRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     const s = data?.showcase
@@ -37,6 +38,7 @@ export function ShowcaseEditor({ projectId }: { projectId: number }) {
   if (isLoading || !data) return <div className="flex justify-center py-12"><Loader2 className="h-5 w-5 animate-spin text-gold" /></div>
   const published = !!data.showcase?.published
   const figure = data.showcase?.figure_url
+  const gallery = data.showcase?.figures ?? []
 
   return (
     <section className="space-y-5">
@@ -53,8 +55,33 @@ export function ShowcaseEditor({ projectId }: { projectId: number }) {
           <p className="text-sm font-medium">Main figure</p>
           <p className="text-xs text-muted-foreground">PNG, JPG or WebP, up to 8 MB. Use the figure that best shows the invention.</p>
           <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void run(() => api.uploadIpAssetFigure(projectId, f), "Figure uploaded") }} />
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => fileRef.current?.click()}><ImagePlus className="mr-2 h-4 w-4" />{figure ? "Replace figure" : "Upload figure"}</Button>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => fileRef.current?.click()}><ImagePlus className="mr-2 h-4 w-4" />{figure ? "Replace figure" : "Upload figure"}</Button>
+            {figure && <Button size="sm" variant="ghost" disabled={busy} onClick={() => { if (window.confirm("Remove the main figure?")) void run(() => api.removeIpAssetFigure(projectId), "Figure removed") }}><Trash2 className="mr-2 h-4 w-4" />Remove</Button>}
+          </div>
         </div>
+      </div>
+
+      <div className="space-y-3 rounded-xl border border-border p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="text-sm font-medium">More images</p>
+            <p className="text-xs text-muted-foreground">Add as many as you like (up to 10 at a time): other drawings, a product photo. Clients see them under the main figure.</p>
+          </div>
+          <input ref={galleryRef} type="file" multiple accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => { const files = Array.from(e.target.files ?? []); e.target.value = ""; if (files.length) void run(() => api.addIpAssetImages(projectId, files), files.length === 1 ? "Image added" : `${files.length} images added`) }} />
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => galleryRef.current?.click()}><ImagePlus className="mr-2 h-4 w-4" />Add images</Button>
+        </div>
+        {gallery.length > 0 && (
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {gallery.map((g) => (
+              <div key={g.id} className="group relative h-24 overflow-hidden rounded-lg border border-border bg-white">
+                <img src={g.url} alt={g.caption ?? "Showcase image"} className="h-full w-full object-contain" loading="lazy" />
+                <button type="button" aria-label="Remove image" disabled={busy} onClick={() => { if (window.confirm("Remove this image?")) void run(() => api.deleteIpAssetImage(projectId, g.id), "Image removed") }}
+                  className="absolute right-1 top-1 rounded-md bg-background/90 p-1 text-destructive opacity-0 shadow transition group-hover:opacity-100 focus:opacity-100"><Trash2 className="h-4 w-4" /></button>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {FIELDS.map((f) => (

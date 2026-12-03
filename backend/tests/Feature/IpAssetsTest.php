@@ -98,6 +98,33 @@ class IpAssetsTest extends TestCase
         $this->assertNotNull($this->getJson('/api/ip-assets')->json('granted.0.figure_url'));
     }
 
+    public function test_staff_can_add_and_remove_several_images_and_the_client_sees_them_once_published(): void
+    {
+        Storage::fake('public');
+        Sanctum::actingAs($this->partner);
+        $res = $this->postJson("/api/ip-assets/{$this->granted->id}/gallery", ['figures' => [UploadedFile::fake()->image('a.png'), UploadedFile::fake()->image('b.jpg')]])->assertOk();
+        $this->assertCount(2, $res->json('showcase.figures'));
+        $first = $res->json('showcase.figures.0.id');
+        Storage::disk('public')->assertExists(InventionShowcase::first()->figures()->first()->path);
+        $this->putJson("/api/ip-assets/{$this->granted->id}", ['published' => true])->assertOk();
+
+        Sanctum::actingAs($this->clientLogin);
+        $this->assertCount(2, $this->getJson("/api/ip-assets/{$this->granted->id}")->json('showcase.figures'));
+
+        Sanctum::actingAs($this->partner);
+        $left = $this->deleteJson("/api/ip-assets/{$this->granted->id}/gallery/{$first}")->assertOk();
+        $this->assertCount(1, $left->json('showcase.figures'));
+    }
+
+    public function test_a_client_cannot_add_or_remove_images(): void
+    {
+        Storage::fake('public');
+        Sanctum::actingAs($this->clientLogin);
+        $this->postJson("/api/ip-assets/{$this->granted->id}/gallery", ['figures' => [UploadedFile::fake()->image('a.png')]])->assertForbidden();
+        $this->deleteJson("/api/ip-assets/{$this->granted->id}/figure")->assertForbidden();
+        $this->deleteJson("/api/ip-assets/{$this->granted->id}/gallery/1")->assertForbidden();
+    }
+
     public function test_the_showcase_is_shared_by_every_office_of_the_invention(): void
     {
         $us = Project::create(['client_id' => $this->client->id, 'project_name' => 'Launch vehicle US', 'project_code' => 'PRJ-2026-90004', 'docket_number' => '397Y003USNPV',

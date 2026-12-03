@@ -95,6 +95,7 @@ class IpAssetService
         $key = self::inventionKey($project);
         $showcase = InventionShowcase::where('client_id', $project->client_id)->where('invention_number', $key)->first();
         $visible = $showcase && (! $publishedOnly || $showcase->published) ? $showcase : null;
+        $visible?->load('figures');
         $all = $this->forClient($project->client_id, $publishedOnly);
         $offices = collect($all['granted'])->map(fn ($a) => $a + ['status' => 'Granted'])
             ->merge(collect($all['in_progress'])->map(fn ($a) => $a + ['status' => 'In progress']))
@@ -116,6 +117,7 @@ class IpAssetService
                 'advantages' => $visible->advantages,
                 'uniqueness' => $visible->uniqueness,
                 'claims' => $visible->claims,
+                'figures' => $visible->figures->map(fn ($f) => ['id' => $f->id, 'url' => $f->url(), 'caption' => $f->caption])->values(),
                 'published' => $visible->published,
                 'ai_drafted_at' => $visible->ai_drafted_at?->toIso8601String(),
             ] : null,

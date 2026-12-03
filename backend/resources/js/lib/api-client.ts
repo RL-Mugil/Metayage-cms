@@ -348,6 +348,7 @@ export interface IpAssetsResponse { granted: IpAssetEntry[]; in_progress: IpAsse
 export interface IpAssetShowcase {
   figure_url: string | null; abstract: string | null; applications: string | null; advantages: string | null; uniqueness: string | null; claims: string | null
   published: boolean; ai_drafted_at: string | null
+  figures: { id: number; url: string; caption: string | null }[]
 }
 export interface IpAssetDetail {
   project_id: number; invention_number: string | null; title: string | null; office: string; technology_field: string | null
@@ -578,6 +579,14 @@ export const api = {
     if (!response.ok) { const body = await response.json().catch(() => ({})) as { message?: string }; throw new Error(body.message || "Figure upload failed") }
     return response.json() as Promise<IpAssetDetail>
   },
+  async removeIpAssetFigure(projectId: number): Promise<IpAssetDetail> { return this.request(`/ip-assets/${projectId}/figure`, { method: "DELETE" }) },
+  async addIpAssetImages(projectId: number, files: File[], caption?: string): Promise<IpAssetDetail> {
+    const formData = new FormData(); files.forEach((f) => formData.append("figures[]", f)); if (caption) formData.append("caption", caption)
+    const response = await fetch(`/api/ip-assets/${projectId}/gallery`, { method: "POST", headers: { "X-XSRF-TOKEN": getCsrfToken(), Accept: "application/json" }, credentials: "same-origin", body: formData })
+    if (!response.ok) { const body = await response.json().catch(() => ({})) as { message?: string }; throw new Error(body.message || "Image upload failed") }
+    return response.json() as Promise<IpAssetDetail>
+  },
+  async deleteIpAssetImage(projectId: number, imageId: number): Promise<IpAssetDetail> { return this.request(`/ip-assets/${projectId}/gallery/${imageId}`, { method: "DELETE" }) },
   async getRazorpayConfig(): Promise<PaymentDetails & { razorpay: { enabled: boolean; mode: 'test' | 'live'; key_id: string | null; fee_notice: string } }> {
     return this.request('/payments/razorpay/config')
   },

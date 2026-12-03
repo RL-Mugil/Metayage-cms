@@ -115,6 +115,9 @@ function Section({ title, text }: { title: string; text: string | null }) {
 function AssetDialog({ projectId, onClose }: { projectId: number; onClose: () => void }) {
   const { data, isLoading, error } = useQuery<IpAssetDetail>({ queryKey: ["ip-asset", projectId], queryFn: () => api.getIpAsset(projectId) })
   const s = data?.showcase
+  const [shot, setShot] = useState<string | null>(null)
+  const images = [s?.figure_url, ...(s?.figures ?? []).map((f) => f.url)].filter((u): u is string => !!u)
+  const current = shot && images.includes(shot) ? shot : images[0]
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-h-[90vh] max-w-4xl overflow-y-auto">
@@ -132,7 +135,20 @@ function AssetDialog({ projectId, onClose }: { projectId: number; onClose: () =>
               ))}
               {data.technology_field && <span className="rounded-full bg-muted px-2 py-0.5 text-[11px]">{data.technology_field}</span>}
             </div>
-            {s?.figure_url && <div className="rounded-xl border border-border bg-white p-3"><img src={s.figure_url} alt={data.title ?? "Main figure"} className="mx-auto max-h-[340px] object-contain" /></div>}
+            {current && (
+              <div className="space-y-2">
+                <div className="rounded-xl border border-border bg-white p-3"><img src={current} alt={data.title ?? "Patent figure"} className="mx-auto max-h-[340px] object-contain" /></div>
+                {images.length > 1 && (
+                  <div className="flex flex-wrap gap-2">
+                    {images.map((u) => (
+                      <button key={u} type="button" onClick={() => setShot(u)} aria-label="Show this image" className={"h-14 w-20 overflow-hidden rounded-md border bg-white " + (u === current ? "border-gold ring-1 ring-gold" : "border-border opacity-80 hover:opacity-100")}>
+                        <img src={u} alt="" className="h-full w-full object-contain" loading="lazy" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
             {s ? (
               <div className="grid gap-5 md:grid-cols-2">
                 <div className="space-y-5 md:col-span-2"><Section title="Abstract" text={s.abstract} /></div>

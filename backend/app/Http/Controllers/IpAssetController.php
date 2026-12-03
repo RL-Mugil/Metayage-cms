@@ -4,9 +4,11 @@ namespace App\Http\Controllers;
 
 use App\Http\Requests\UpdateShowcaseRequest;
 use App\Http\Requests\UploadShowcaseFigureRequest;
+use App\Http\Requests\UploadShowcaseGalleryRequest;
 use App\Models\AuditLog;
 use App\Models\Client;
 use App\Models\InventionShowcase;
+use App\Models\InventionShowcaseFigure;
 use App\Models\Project;
 use App\Services\IpAssetService;
 use Illuminate\Http\JsonResponse;
@@ -85,6 +87,68 @@ class IpAssetController extends Controller
             if ($old) {
                 Storage::disk('public')->delete($old);
             }
+        });
+
+        return response()->json($this->assets->detail($p, false));
+    }
+
+    /** Remove the main figure (the placeholder shows again). */
+    public function removeFigure(Request $request, int $project): JsonResponse
+    {
+        abort_unless(in_array($request->user()?->role, ['super_admin', 'partner', 'manager', 'associate', 'paralegal', 'galvanizer'], true), 403);
+        $p = $this->project($request, $project);
+
+        DB::transaction(function () use ($p, $request) {
+            $showcase = $this->lockedShowcase($p, $request);
+            $old = $showcase->main_figure_path;
+            $showcase->main_figure_path = null;
+            $showcase->save();
+            AuditLog::create(['user_id' => $request->user()->id, 'action' => 'remove_figure', 'subject_type' => 'InventionShowcase', 'subject_id' => $showcase->id,
+                'metadata' => ['project_id' => $p->id, 'path' => $old], 'ip_address' => $request->ip(), 'user_agent' => $request->userAgent()]);
+            if ($old) {
+                Storage::disk('public')->delete($old);
+            }
+        });
+
+        return response()->json($this->assets->detail($p, false));
+    }
+
+    /** Add one or more extra images to the showcase. */
+    public function addGallery(UploadShowcaseGalleryRequest $request, int $project): JsonResponse
+    {
+        $p = $this->project($request, $project);
+        $stored = [];
+        foreach ($request->file('figures') as $file) {
+            $ext = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'][$file->getMimeType()] ?? 'jpg';
+            $stored[] = $file->storeAs('showcase', 'gal-'.Str::uuid().'.'.$ext, 'public');
+        }
+
+        DB::transaction(function () use ($p, $stored, $request) {
+            $showcase = $this->lockedShowcase($p, $request);
+            $order = (int) $showcase->figures()->max('sort_order');
+            foreach ($stored as $path) {
+                $showcase->figures()->create(['path' => $path, 'caption' => $request->input('caption'), 'sort_order' => ++$order]);
+            }
+            AuditLog::create(['user_id' => $request->user()->id, 'action' => 'add_gallery_image', 'subject_type' => 'InventionShowcase', 'subject_id' => $showcase->id,
+                'metadata' => ['project_id' => $p->id, 'paths' => $stored], 'ip_address' => $request->ip(), 'user_agent' => $request->userAgent()]);
+        });
+
+        return response()->json($this->assets->detail($p, false));
+    }
+
+    public function deleteGallery(Request $request, int $project, int $figure): JsonResponse
+    {
+        abort_unless(in_array($request->user()?->role, ['super_admin', 'partner', 'manager', 'associate', 'paralegal', 'galvanizer'], true), 403);
+        $p = $this->project($request, $project);
+
+        DB::transaction(function () use ($p, $figure, $request) {
+            $showcase = $this->lockedShowcase($p, $request);
+            $image = InventionShowcaseFigure::where('showcase_id', $showcase->id)->findOrFail($figure);
+            $path = $image->path;
+            $image->delete();
+            AuditLog::create(['user_id' => $request->user()->id, 'action' => 'delete_gallery_image', 'subject_type' => 'InventionShowcase', 'subject_id' => $showcase->id,
+                'metadata' => ['project_id' => $p->id, 'path' => $path], 'ip_address' => $request->ip(), 'user_agent' => $request->userAgent()]);
+            Storage::disk('public')->delete($path);
         });
 
         return response()->json($this->assets->detail($p, false));
