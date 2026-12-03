@@ -107,7 +107,7 @@ class PurgeNotApplicableDeadlines extends Command
     private function renewalIds(): array
     {
         return DB::table('renewal_schedules as r')
-            ->whereIn('r.status', ['Unpaid', 'Waived'])->whereNull('r.patent_invoice_in_id')
+            ->whereIn('r.status', ['Unpaid', 'Waived'])->whereNull('r.patent_invoice_in_id')->whereNull('r.label') // rows from an office calendar carry a label; the old Indian-pattern ones do not
             ->whereNotExists(fn ($q) => $q->select(DB::raw(1))->from('renewal_decisions as d')->whereColumn('d.renewal_schedule_id', 'r.id'))
             ->whereExists(fn ($q) => $q->select(DB::raw(1))->from('projects as p')->whereColumn('p.patent_application_id', 'r.patent_application_id')
                 ->whereNull('p.deleted_at')->whereNotNull('p.patent_office_code')->whereNotIn('p.patent_office_code', ['IN', 'US']))
