@@ -80,4 +80,25 @@ class DocketRulesAuditTest extends TestCase
         $this->assertNotNull($rows->first()->grace_ends_on);
         $this->assertSame(0, RenewalSchedule::where('patent_application_id', $za->id)->count());
     }
+
+    public function test_a_pending_canadian_application_is_tracked_from_the_second_anniversary_and_the_daily_command_creates_missing_rows(): void
+    {
+        $client = Client::create(['client_code' => '941M', 'client_type' => 'organization', 'legal_name' => 'Ca Co', 'company_name' => 'Ca Co', 'nationality' => 'India', 'status' => 'Active']);
+        $filing = now()->subMonths(10)->startOfDay();
+        $app = PatentApplication::create(['client_id' => $client->id, 'application_number' => 'CA3100001', 'jurisdiction' => 'CA', 'legal_status' => 'Pending', 'title' => 'T', 'filing_date' => $filing]);
+        AppModelsProject::create(['client_id' => $client->id, 'project_name' => 'T', 'project_code' => 'PRJ-2026-97001', 'docket_number' => '941M001CANPV', 'invention_number' => '001',
+            'project_type' => 'Patent', 'service_code' => 'NPV', 'patent_office_code' => 'CA', 'status' => 'In Progress', 'patent_application_id' => $app->id]);
+
+        $this->artisan('renewals:sync-calendars', ['--dry-run' => true])->assertSuccessful();
+        $this->assertSame(0, RenewalSchedule::count());
+
+        $this->artisan('renewals:sync-calendars')->assertSuccessful();
+        $first = RenewalSchedule::where('patent_application_id', $app->id)->orderBy('renewal_year')->first();
+        $this->assertSame(2, $first->renewal_year);
+        $this->assertSame($filing->copy()->addYears(2)->toDateString(), $first->due_date->toDateString());
+        $this->assertSame($filing->copy()->addYears(2)->addMonths(6)->toDateString(), $first->grace_ends_on->toDateString());
+
+        $this->artisan('renewals:sync-calendars')->assertSuccessful();
+        $this->assertSame(19, RenewalSchedule::where('patent_application_id', $app->id)->count(), 'running again adds nothing');
+    }
 }
