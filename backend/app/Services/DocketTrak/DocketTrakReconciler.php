@@ -130,14 +130,18 @@ class DocketTrakReconciler
             }
         }
         $grantOk = false;
+        $grantPending = false;
         if ($app && $granted && $statusDate) {
             $grantOk = true;
             $type = $office === 'US' ? 'us_patent_issued' : 'granted';
             $current = $app->grant_date?->toDateString();
             if ($current !== $statusDate) {
                 $dead = $this->regeneratedList($office);
+                $notTuesday = $office === 'US' && Carbon::parse($statusDate)->dayOfWeekIso !== 2;
+                $grantPending = true;
                 $add('grant', $current ? 'Grant date corrected' : 'Grant recorded', $current ?? ($app->legal_status ?: 'not granted'), $statusDate,
-                    'PTO status "'.Str::limit($status, 70).'" dated '.$statusDate.'. Recorded as the portal event "'.$type.'"; regenerates '.$dead.' and completes the grant stages.', true,
+                    'PTO status "'.Str::limit($status, 70).'" dated '.$statusDate.'. Recorded as the portal event "'.$type.'"; regenerates '.$dead.' and completes the grant stages.'
+                    .($notTuesday ? ' Left unticked: US patents issue on Tuesdays and this date is not one, so it may not be the issue date.' : ''), ! $notTuesday,
                     ['event_type' => $type, 'date' => $statusDate, 'before_raw' => (string) $current, 'note' => 'DocketTrak PTO status: '.Str::limit($status, 120)]);
             }
         }
@@ -195,7 +199,7 @@ class DocketTrakReconciler
                     }
                     break;
                 case 'deadline':
-                    if (! $future) {
+                    if (! $future || ($grantPending && $c['class'] === 'form27')) {
                         break;
                     }
                     $same = DocketDeadline::where(fn ($q) => $q->where('project_id', $project->id)->when($app, fn ($qq) => $qq->orWhere('patent_application_id', $app->id)))
@@ -247,6 +251,10 @@ class DocketTrakReconciler
         $current = $stages->firstWhere('status', 'In Progress') ?? $stages->firstWhere('status', 'Pending') ?? $stages->last();
         $words = self::STAGE_WORDS[$level];
         $target = $stages->first(fn ($s) => collect($words)->contains(fn ($w) => str_contains(strtolower($s->stage_name), $w)) && ! str_contains(strtolower($s->stage_name), 'draft'));
+        if (! $target && $level === 'examination') {
+            // the generic foreign list ends "Filed with IPO" > "Completed - Awaiting Publication": an examination report means filing is done
+            $target = $stages->last(fn ($s) => str_contains(strtolower($s->stage_name), 'awaiting publication'));
+        }
 
         return [$stages, $current, $target];
     }
@@ -387,7 +395,8 @@ class DocketTrakReconciler
                 if (! $target || ! $current || $current->stage_name !== $p['before_raw'] || $target->sequence_order <= $current->sequence_order) {
                     return 'The stage changed in the portal after the preview.';
                 }
-                app(StageDates::class)->moveTo($project, $target, 'dockettrak', Carbon::today(), $user->id);
+                $when = $p['level'] === 'filed' && $app?->filing_date ? Carbon::parse($app->filing_date) : Carbon::today();
+                app(StageDates::class)->moveTo($project, $target, 'dockettrak', $when, $user->id);
 
                 return null;
         }

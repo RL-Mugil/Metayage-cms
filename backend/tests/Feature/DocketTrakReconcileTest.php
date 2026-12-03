@@ -253,4 +253,29 @@ class DocketTrakReconcileTest extends TestCase
         $this->post('/api/projects/docket-import/reconcile/preview', ['files' => [$this->upload([])]], ['Accept' => 'application/json'])->assertStatus(403);
         $this->postJson('/api/projects/docket-import/reconcile/apply', ['token' => 'x', 'accepted' => [1]])->assertStatus(403);
     }
+
+    public function test_us_grant_on_a_wednesday_is_left_unticked_and_examination_moves_the_generic_stage(): void
+    {
+        $c = $this->agnikul();
+        $us = $this->portalCase($c, '940M004USCPT', 'US', '18707147', 'CPT', ['grant_date' => '2025-05-27', 'legal_status' => 'Granted']);
+        $au = $this->portalCase($c, '940M001AUCPT', 'AU', '2022338306');
+        foreach (['Matter Created', 'Draft Completed', 'Filed with IPO', 'Completed — Awaiting Publication'] as $i => $name) {
+            AppModelsProjectStage::create(['project_id' => $au->id, 'stage_name' => $name, 'sequence_order' => $i, 'status' => $i === 0 ? 'In Progress' : 'Pending']);
+        }
+        $rows = [
+            ['940M004 US', 'United States', 'AGNIKUL COSMOS PRIVATE LIMITED', '18707147', 'Patent granted', $this->serial('2025-05-14'), '12345678', '', ''],
+            ['940M001 AU', 'Australia', 'AGNIKUL COSMOS PRIVATE LIMITED', '2022338306', 'First examination report received', '', '', 'First examination report Actual', $this->serial(CarbonCarbon::today()->addDays(40)->toDateString())],
+        ];
+        Sanctum::actingAs(User::create(['name' => 'p', 'email' => 'p@t.test', 'password' => bcrypt('x'), 'role' => 'super_admin', 'status' => 'Active']));
+        $res = $this->post('/api/projects/docket-import/reconcile/preview', ['files' => [$this->upload($rows)]], ['Accept' => 'application/json'])->assertOk();
+        $items = collect($res->json('items'));
+        $grant = $items->firstWhere('kind', 'grant');
+        $this->assertFalse($grant['default'], '2025-05-14 is a Wednesday');
+        $stage = $items->firstWhere('kind', 'stage');
+        $this->assertSame('Completed — Awaiting Publication', $stage['after']);
+        $this->postJson('/api/projects/docket-import/reconcile/apply', ['token' => $res->json('token'), 'accepted' => [$stage['id']]])->assertOk()->assertJsonCount(1, 'applied');
+        $this->assertSame('In Progress', $au->stages()->where('stage_name', 'Completed — Awaiting Publication')->first()->status);
+        $this->assertSame('Completed', $au->stages()->where('stage_name', 'Filed with IPO')->first()->status);
+        $this->assertSame('2025-05-27', $us->patentApplication->fresh()->grant_date->toDateString(), 'unticked change not applied');
+    }
 }
