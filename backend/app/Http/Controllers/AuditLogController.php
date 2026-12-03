@@ -10,6 +10,7 @@ use App\Services\ZohoBooksService;
 use App\Services\ZohoMirrorSync;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Carbon;
 
 class AuditLogController extends Controller
 {
@@ -22,6 +23,7 @@ class AuditLogController extends Controller
         }
 
         $query = AuditLog::with('user:id,name,email,avatar_url')
+            ->where('created_at', '>=', Carbon::now()->subDays(7))
             ->orderBy('created_at', 'desc');
 
         if ($request->filled('action')) {

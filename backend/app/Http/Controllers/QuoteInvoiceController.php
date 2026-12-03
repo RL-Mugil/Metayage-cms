@@ -14,7 +14,9 @@ class QuoteInvoiceController extends Controller
     public function fromPayment(Request $request, int $id, QuoteInvoicing $invoicing): JsonResponse
     {
         abort_unless(InvoiceSettlement::canPay($request->user()), 403, 'Only Accounts can turn a quote into an invoice.');
-        $data = $request->validate(['zoho_payment_id' => ['required', 'string', 'regex:/^[0-9]{1,80}$/'], 'override_reason' => 'nullable|string|max:500']);
+        // Numeric values are Zoho customer-payment IDs.  Portal gateway payments use a
+        // namespaced ID so Accounts can raise the Zoho invoice after the advance arrives.
+        $data = $request->validate(['zoho_payment_id' => ['required', 'string', 'regex:/^(?:[0-9]{1,80}|(?:razorpay|portal):[A-Za-z0-9._-]{1,120})$/'], 'override_reason' => 'nullable|string|max:500']);
         \App\Support\FinancePeriod::assertOpen(now());
         $quote = PatentInvoiceIn::where('type', 'quote')->findOrFail($id);
         try {

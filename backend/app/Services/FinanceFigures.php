@@ -28,6 +28,24 @@ class FinanceFigures
         return $this->scopedRegister($user, $clientId)->whereNotIn('status', ['Draft', 'Cancelled']);
     }
 
+    /**
+     * The authoritative INR balance for one register invoice.
+     *
+     * This is deliberately the same rule used by the dashboard KPI queries:
+     * Zoho's stored balance_due is preferred, converted to INR using the row's
+     * exchange rate. Legacy portal rows without balance_due fall back to the
+     * portal payment status and invoice amount.
+     */
+    public function registerInvoiceBalance(PatentInvoiceIn $invoice): float
+    {
+        $rate = (float) ($invoice->exchange_rate ?: 1);
+        $balance = $invoice->balance_due !== null
+            ? (float) $invoice->balance_due * $rate
+            : ($invoice->payment_status === 'Confirmed' ? 0.0 : (float) ($invoice->invoice_amount ?? 0));
+
+        return round(max(0, $balance), 2);
+    }
+
     /** Register invoices (any status) the user may see. */
     private function scopedRegister(User $user, ?int $clientId = null): Builder
     {
@@ -104,6 +122,43 @@ class FinanceFigures
             'draft_count' => $drafts,
             'paid_count' => (int) $register->paid_count + (int) $legacy->paid_count,
             'invoice_count' => (int) $register->invoice_count + (int) $legacy->invoice_count,
+        ];
+    }
+
+    /**
+     * Collection rate: what has been paid, checked against everything asked for: invoices billed
+     * plus open quotes (sent or accepted, not yet invoiced; a converted quote is already in the
+     * invoice total, so it is never counted twice). Paid = cash received on the invoices plus
+     * what is paid on the open quotes (advances earmarked for them and payments recorded on them).
+     * One definition for the dashboard, Analytics and the payment report.
+     *
+     * @param  array<string, mixed>|null  $summary  the user's summary(), when the caller already has it
+     * @return array{invoiced: float, quoted: float, base: float, paid_invoices: float, paid_quotes: float, paid: float, rate: float}
+     */
+    public function collection(User $user, ?int $clientId = null, ?array $summary = null): array
+    {
+        $summary ??= $this->summary($user, $clientId);
+        $quoted = 0.0;
+        $paidQuotes = 0.0;
+        foreach ($this->quotedNotInvoiced($user, $clientId)->get() as $quote) {
+            $state = QuoteFirst::paidState($quote);
+            $quoted += $state['total'];
+            $paidQuotes += min($state['total'], $state['received']);
+        }
+
+        return self::collectionRate((float) $summary['billed'], (float) $summary['received'], $quoted, $paidQuotes);
+    }
+
+    /** The collection rate from its four parts (all INR); see collection(). */
+    public static function collectionRate(float $invoiced, float $paidInvoices, float $quoted, float $paidQuotes): array
+    {
+        $base = $invoiced + $quoted;
+        $paid = $paidInvoices + $paidQuotes;
+
+        return [
+            'invoiced' => round($invoiced, 2), 'quoted' => round($quoted, 2), 'base' => round($base, 2),
+            'paid_invoices' => round($paidInvoices, 2), 'paid_quotes' => round($paidQuotes, 2), 'paid' => round($paid, 2),
+            'rate' => $base > 0 ? round($paid / $base * 100, 1) : 0.0,
         ];
     }
 
@@ -217,16 +272,32 @@ class FinanceFigures
         return self::applyRegisterFilters($q, array_diff_key($f, ['type' => 1, 'status' => 1]))->get(['id', 'total_bcy', 'invoice_amount', 'exchange_rate', 'invoice_date', 'client_id']);
     }
 
-    /** What is still due on these quotes (INR), net of advances earmarked for them. */
-    public function quoteDue(Collection $quotes): float
+    /**
+     * Money already paid on each quote (INR): advances earmarked for it plus cash recorded on it.
+     *
+     * @param  iterable<int, int>  $quoteIds
+     * @return array<int, float>  quote id => paid
+     */
+    public function quotePaid(iterable $quoteIds): array
     {
-        if ($quotes->isEmpty()) {
-            return 0.0;
+        $ids = collect($quoteIds)->values();
+        if ($ids->isEmpty()) {
+            return [];
         }
-        $earmarked = \App\Models\AdvanceQuoteLink::whereIn('patent_invoice_in_id', $quotes->pluck('id'))->selectRaw('patent_invoice_in_id, SUM(amount) s')
+        $earmarked = \App\Models\AdvanceQuoteLink::whereIn('patent_invoice_in_id', $ids)->whereNull('applied_at')->selectRaw('patent_invoice_in_id, SUM(amount) s')
+            ->groupBy('patent_invoice_in_id')->pluck('s', 'patent_invoice_in_id');
+        $cash = \App\Models\RegisterPayment::cash()->whereIn('patent_invoice_in_id', $ids)->selectRaw('patent_invoice_in_id, SUM(amount_bcy) s')
             ->groupBy('patent_invoice_in_id')->pluck('s', 'patent_invoice_in_id');
 
-        return round((float) $quotes->sum(fn ($q) => max(0, (float) ($q->total_bcy ?? (float) $q->invoice_amount * ((float) ($q->exchange_rate ?? 1) ?: 1)) - (float) ($earmarked[$q->id] ?? 0))), 2);
+        return $ids->mapWithKeys(fn ($id) => [(int) $id => (float) ($earmarked[$id] ?? 0) + (float) ($cash[$id] ?? 0)])->all();
+    }
+
+    /** What is still due on these quotes (INR), net of what is paid on them (advances and cash). */
+    public function quoteDue(Collection $quotes): float
+    {
+        $paid = $this->quotePaid($quotes->pluck('id'));
+
+        return round((float) $quotes->sum(fn ($q) => max(0, (float) ($q->total_bcy ?? (float) $q->invoice_amount * ((float) ($q->exchange_rate ?? 1) ?: 1)) - ($paid[$q->id] ?? 0))), 2);
     }
 
     /**
@@ -338,7 +409,7 @@ class FinanceFigures
         $register = $this->registerInvoices($user, $clientId)->get()->map(function (PatentInvoiceIn $row) {
             $billed = (float) ($row->total_bcy ?? $row->invoice_amount);
             $rate = (float) ($row->exchange_rate ?? 1) ?: 1;
-            $outstanding = $row->balance_due !== null ? (float) $row->balance_due * $rate : ($row->payment_status === 'Confirmed' ? 0 : $billed);
+            $outstanding = $this->registerInvoiceBalance($row);
 
             return [
                 'id' => $row->id, 'source' => $row->source, 'number' => $row->invoice_uin, 'client_id' => $row->client_id,
@@ -505,14 +576,42 @@ class FinanceFigures
         if (! QuoteFirst::enabled()) {
             return collect();
         }
-        $exempt = QuoteFirst::settings()['exempt_client_ids'];
-        $quotes = $this->quotedNotInvoiced($user, $clientId)->when($exempt !== [], fn ($q) => $q->whereNotIn('client_id', $exempt))->get();
-        $earmarked = \App\Models\AdvanceQuoteLink::whereIn('patent_invoice_in_id', $quotes->pluck('id'))->selectRaw('patent_invoice_in_id, SUM(amount) s')
-            ->groupBy('patent_invoice_in_id')->pluck('s', 'patent_invoice_in_id');
 
-        return $quotes->map(fn (PatentInvoiceIn $q) => ['quote' => $q, 'date' => $q->invoice_date,
-            'due' => round(max(0, (float) ($q->total_bcy ?? (float) $q->invoice_amount * ((float) ($q->exchange_rate ?? 1) ?: 1)) - (float) ($earmarked[$q->id] ?? 0)), 2)])
-            ->filter(fn ($r) => $r['due'] > 0.009)->values();
+        return $this->openQuoteBalances($user, $clientId, QuoteFirst::settings()['exempt_client_ids']);
+    }
+
+    /**
+     * Open quotes with what is still due on each (INR): the quote total less advances earmarked for it
+     * and less cash recorded on it, the same rule as QuoteFirst::paidState but for many quotes in two
+     * queries. A part-paid quote counts only its remaining balance; a paid-in-full one drops out.
+     *
+     * @param  array<int, int>  $exemptClientIds
+     * @return Collection<int, array{quote: PatentInvoiceIn, due: float, date: ?Carbon, total: float, paid: float}>
+     */
+    public function openQuoteBalances(User $user, ?int $clientId = null, array $exemptClientIds = []): Collection
+    {
+        $quotes = $this->quotedNotInvoiced($user, $clientId)->when($exemptClientIds !== [], fn ($q) => $q->whereNotIn('client_id', $exemptClientIds))->get();
+        $paidOn = $this->quotePaid($quotes->pluck('id'));
+
+        return $quotes->map(function (PatentInvoiceIn $q) use ($paidOn) {
+            $total = round((float) ($q->total_bcy ?? (float) $q->invoice_amount * ((float) ($q->exchange_rate ?? 1) ?: 1)), 2);
+            $paid = round(min($total, $paidOn[$q->id] ?? 0), 2);
+
+            return ['quote' => $q, 'date' => $q->invoice_date, 'total' => $total, 'paid' => $paid, 'due' => round(max(0, $total - $paid), 2)];
+        })->filter(fn ($r) => $r['due'] > 0.009)->values();
+    }
+
+    /**
+     * The "Quoted, not invoiced" pipeline: open quotes (whether or not quote-first billing is on),
+     * with what is still unpaid on them. The part of it that counts as Outstanding is summary()['quoted_outstanding'].
+     *
+     * @return array{count: int, total: float, due: float}
+     */
+    public function quotedPipeline(User $user, ?int $clientId = null): array
+    {
+        $open = $this->openQuoteBalances($user, $clientId);
+
+        return ['count' => $open->count(), 'total' => round((float) $open->sum('total'), 2), 'due' => round((float) $open->sum('due'), 2)];
     }
     /**
      * Expected collections for the next 3 months: unpaid invoice balances by due date (overdue

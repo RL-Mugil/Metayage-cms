@@ -3,7 +3,7 @@ import { toast } from "sonner"
 import { Check, ChevronDown, Download, FileSpreadsheet, FileText, Loader2, PenLine, Search, Sheet } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { api } from "@/lib/api-client"
+import { api, ReportDownloadError } from "@/lib/api-client"
 
 export interface ReportClientOption { id: number; name: string; code: string | null }
 
@@ -14,9 +14,19 @@ export interface ReportDownloadTarget {
   icon: React.ComponentType<{ className?: string }>
   color?: string
   clientFilter: boolean
+  /** A report "as at now" (the dashboard): no date choice. */
+  noDates?: boolean
+  /** The person signing is a client login, signing with their own PIN (not the firm's). */
+  clientSigner?: boolean
 }
 
 type FileKind = "pdf" | "xlsx" | "csv"
+
+/** The format last used is remembered on this device, so the next export starts with it. */
+const FORMAT_KEY = "ipflow.export.format"
+const savedFormat = (): FileKind => {
+  try { const v = window.localStorage.getItem(FORMAT_KEY); return v === "xlsx" || v === "csv" || v === "pdf" ? v : "pdf" } catch { return "pdf" }
+}
 
 const FILES: { key: FileKind; label: string; hint: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { key: "pdf", label: "PDF", hint: "Letterhead data sheet", icon: FileText },
@@ -37,7 +47,7 @@ export function ReportDownloadDialog({ report, clients: given, initialClientCode
   onClose: () => void
   onDownloaded?: () => void
 }) {
-  const [file, setFile] = useState<FileKind>("pdf")
+  const [file, setFile] = useState<FileKind>(savedFormat)
   const [clients, setClients] = useState<ReportClientOption[]>(given ?? [])
   const [client, setClient] = useState(initialClientCode)
   const [clientOpen, setClientOpen] = useState(false)
@@ -48,7 +58,14 @@ export function ReportDownloadDialog({ report, clients: given, initialClientCode
   const [to, setTo] = useState(initialTo)
   const [pin, setPin] = useState("")
   const [busy, setBusy] = useState<"signed" | "draft" | null>(null)
+  const [retryAfter, setRetryAfter] = useState(0)
   const Icon = report.icon
+
+  useEffect(() => {
+    if (retryAfter <= 0) return
+    const timer = window.setInterval(() => setRetryAfter((seconds) => Math.max(0, seconds - 1)), 1000)
+    return () => window.clearInterval(timer)
+  }, [retryAfter])
 
   useEffect(() => {
     if (!report.clientFilter || (given && given.length)) return
@@ -63,22 +80,32 @@ export function ReportDownloadDialog({ report, clients: given, initialClientCode
     return clients.filter((c) => c.code && (!q || c.name.toLowerCase().includes(q) || c.code.toLowerCase().includes(q))).slice(0, 60)
   }, [clients, clientQuery])
   const chosen = clients.find((c) => c.code === client)
-  const datesOk = dateMode === "all" || (dateMode === "one" ? !!date : (!!from || !!to) && (!from || !to || from <= to))
+  const datesOk = report.noDates || dateMode === "all" || (dateMode === "one" ? !!date : (!!from || !!to) && (!from || !to || from <= to))
 
   const go = async (signed: boolean) => {
+    if (retryAfter > 0) return
     setBusy(signed ? "signed" : "draft")
     try {
       await api.downloadPaymentReport({
         type: report.id, file, pin: signed ? pin : undefined,
+        idempotencyKey: window.crypto.randomUUID(),
         client_code: report.clientFilter && client ? client : undefined,
-        date: dateMode === "one" ? date : undefined,
-        from_date: dateMode === "range" ? from || undefined : undefined,
-        to_date: dateMode === "range" ? to || undefined : undefined,
+        date: !report.noDates && dateMode === "one" ? date : undefined,
+        from_date: !report.noDates && dateMode === "range" ? from || undefined : undefined,
+        to_date: !report.noDates && dateMode === "range" ? to || undefined : undefined,
       })
+      try { window.localStorage.setItem(FORMAT_KEY, file) } catch { /* private mode: not remembered */ }
       toast.success(signed ? `${report.name} downloaded — signed` : `${report.name} downloaded — unsigned draft`)
       onDownloaded?.()
       onClose()
-    } catch (e) { toast.error((e as Error).message) } finally { setBusy(null) }
+    } catch (e) {
+      if (e instanceof ReportDownloadError && e.retryAfter) {
+        setRetryAfter(e.retryAfter)
+        toast.error(e.message + " Try again in " + e.retryAfter + "s.")
+      } else {
+        toast.error((e as Error).message)
+      }
+    } finally { setBusy(null) }
   }
 
   const chip = (on: boolean) => `rounded-full px-3 py-1 text-xs font-medium transition ${on ? "bg-foreground text-background shadow-sm" : "border border-border text-muted-foreground hover:border-gold/50"}`
@@ -125,7 +152,7 @@ export function ReportDownloadDialog({ report, clients: given, initialClientCode
             </div>
           )}
 
-          <div>
+          {!report.noDates && <div>
             <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Dates</div>
             <div className="mb-2 flex gap-1.5">
               {([["all", "All dates"], ["one", "One date"], ["range", "Date range"]] as const).map(([k, l]) => (
@@ -140,7 +167,7 @@ export function ReportDownloadDialog({ report, clients: given, initialClientCode
                 <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className={field} />
               </div>
             )}
-          </div>
+          </div>}
 
           <div>
             <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Format</div>
@@ -161,17 +188,22 @@ export function ReportDownloadDialog({ report, clients: given, initialClientCode
             <input inputMode="numeric" maxLength={4} value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))}
               onKeyDown={(e) => { if (e.key === "Enter" && pin.length === 4 && datesOk && !busy) go(true) }}
               placeholder="••••" className={`${field} text-center text-lg tracking-[0.6em]`} />
-            <p className="mt-1 text-[10px] text-muted-foreground">Your 4-digit PIN adds the small gold signature seal. Without it the file is marked as an unsigned draft.</p>
+            <p className="mt-1 text-[10px] text-muted-foreground">{report.clientSigner
+              ? "Your own 4-digit PIN (Settings → Security) signs the report as you and adds the gold seal. Without it you get an unsigned draft."
+              : "Your 4-digit PIN adds the small gold signature seal. Without it the file is marked as an unsigned draft."}</p>
           </div>
         </div>
 
-        <div className="flex gap-2 border-t border-border/60 bg-muted/30 px-6 py-4">
-          <Button variant="outline" className="flex-1" disabled={!!busy || !datesOk} onClick={() => go(false)}>
+        <div className="border-t border-border/60 bg-muted/30 px-6 py-4">
+          {retryAfter > 0 && <p className="mb-3 text-center text-xs font-medium text-amber-700">Report downloads are temporarily limited. Try again in {retryAfter}s.</p>}
+          <div className="flex gap-2">
+          <Button variant="outline" className="flex-1" disabled={!!busy || retryAfter > 0 || !datesOk} onClick={() => go(false)}>
             {busy === "draft" ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Download className="mr-1.5 h-4 w-4" />}Unsigned draft
           </Button>
-          <Button className="flex-1 bg-gold text-black hover:bg-gold/90" disabled={!!busy || !datesOk || pin.length !== 4} onClick={() => go(true)}>
+          <Button className="flex-1 bg-gold text-black hover:bg-gold/90" disabled={!!busy || retryAfter > 0 || !datesOk || pin.length !== 4} onClick={() => go(true)}>
             {busy === "signed" ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <PenLine className="mr-1.5 h-4 w-4" />}Sign &amp; download
           </Button>
+          </div>
         </div>
       </DialogContent>
     </Dialog>

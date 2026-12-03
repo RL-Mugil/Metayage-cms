@@ -38,12 +38,13 @@ use Illuminate\Support\Facades\DB;
  * casually reconfigure):
  *   PF (employee) = 12% of Basic, capped at the EPF wage ceiling (basic 15,000 → max 1,800)
  *   ESI (employee) = 0.75% of gross, only when gross ≤ 21,000
- *   Professional Tax = Karnataka's real slab (the firm's legal entity, TAN
- *     and ROC registration are all Karnataka/Bangalore, so this one slab
- *     applies to every employee regardless of where they physically sit):
- *     gross ≤ `payroll_pt_nil_threshold` → Nil; else `payroll_pt_monthly_amount`,
- *     except February which is `payroll_pt_february_amount` (statutory annual
- *     cap ₹2,500 = 11×200+300). All three editable via Settings → Payroll.
+ *   Professional Tax = Karnataka's slab, hard-coded below (PT_NIL_BELOW / PT_MONTHLY /
+ *     PT_FEBRUARY): the firm's legal entity, TAN and ROC registration are all
+ *     Karnataka/Bangalore, so this one slab applies to every employee regardless of
+ *     where they physically sit. Gross below ₹25,000 → Nil; otherwise ₹200 a month,
+ *     ₹300 in February (statutory annual cap ₹2,500 = 11×200+300). It is tested
+ *     against the whole gross, one-off Conveyance/Festive Bonus included. To follow a
+ *     rule change, edit the three constants in karnatakaProfessionalTax() only.
  *   Educational Cess = 4% of Income Tax (the Indian "Health and Education
  *     Cess" statutory formula — unchanged under the Income Tax Act, 2025).
  *   PF/ESI can each be turned off firm-wide via Settings → Payroll
@@ -62,33 +63,55 @@ class PayrollService
     private const ESI_GROSS_LIMIT = 21000.0;
     private const EDUCATIONAL_CESS_RATE = 0.04;
 
+    /** Karnataka Professional Tax (monthly gross); change here when the State changes the slab. */
+    private const PT_NIL_BELOW = 25000.0;
+    private const PT_MONTHLY = 200.0;
+    private const PT_FEBRUARY = 300.0;
+
     /**
-     * Karnataka Professional Tax slab. Deliberately independent of
-     * HandleInertiaRequests' 300s-cached shared prop, since GeneratePayrollJob
-     * runs in a queue worker process that never warms that request-scoped
-     * cache — each setting is read directly from the database every call.
+     * Karnataka Professional Tax for one month's gross: nil below ₹25,000, ₹200 a month,
+     * ₹300 in February. Hard-coded on purpose (see PT_* constants) — not a Settings screen.
      */
-    public function currentProfessionalTax(float $grossMonthly, int $calendarMonth): float
+    public function karnatakaProfessionalTax(float $grossMonthly, int $calendarMonth): float
     {
-        $threshold = $this->settingFloat('payroll_pt_nil_threshold', 25000.0);
-        if ($grossMonthly <= $threshold) {
+        if ($grossMonthly < self::PT_NIL_BELOW) {
             return 0.0;
         }
 
-        return $calendarMonth === 2
-            ? $this->settingFloat('payroll_pt_february_amount', 300.0)
-            : $this->settingFloat('payroll_pt_monthly_amount', 200.0);
+        return $calendarMonth === 2 ? self::PT_FEBRUARY : self::PT_MONTHLY;
+    }
+
+    /** Kept for existing callers. */
+    public function currentProfessionalTax(float $grossMonthly, int $calendarMonth): float
+    {
+        return $this->karnatakaProfessionalTax($grossMonthly, $calendarMonth);
     }
 
     /** Same direct-DB-read pattern as currentProfessionalTax() — see its docblock. */
     public function currentPfEnabled(): bool
     {
-        return false;
+        return $this->settingBool('payroll_pf_enabled', false);
     }
 
     public function currentEsiEnabled(): bool
     {
-        return false;
+        return $this->settingBool('payroll_esi_enabled', false);
+    }
+
+    /** LOP is a firm policy switch; it is deliberately off for the current firm. */
+    public function currentLopEnabled(): bool
+    {
+        return $this->settingBool('payroll_lop_enabled', false);
+    }
+
+    private function settingBool(string $key, bool $default): bool
+    {
+        $value = DB::table('system_settings')->where('key', $key)->value('value');
+        if ($value === null || $value === '') {
+            return $default;
+        }
+
+        return filter_var($value, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? $default;
     }
 
     private function settingFloat(string $key, float $default): float
@@ -115,8 +138,13 @@ class PayrollService
         Collection $components,
         bool $professionalTaxExempt = false,
         float $healthInsurance = 0.0,
-        float $otherDeductions = 0.0
+        float $otherDeductions = 0.0,
+        float $conveyance = 0.0,
+        float $festiveBonus = 0.0
     ): array {
+        // Never reduce pay while the firm-wide LOP policy is disabled. This
+        // also protects manual payslip previews from bypassing the setting.
+        $lopDays = $this->currentLopEnabled() ? $lopDays : 0.0;
         $lopDays = max(0.0, min($lopDays, (float) $daysInMonth));
         $lopFactor = $daysInMonth > 0 ? ($daysInMonth - $lopDays) / $daysInMonth : 1.0;
 
@@ -130,6 +158,21 @@ class PayrollService
 
         [$computed, $amountsByCode] = $this->computeComponents($earningComponents, $employee, $lopFactor);
         $payableGross = round(array_sum(array_column($computed, 'amount')), 2);
+        // One-off earnings entered on this payslip (not part of the template, not LOP-prorated):
+        // they count in gross, so they also count toward the PT / ESI tests and the TDS base.
+        $extraRows = [];
+        foreach ([['CONVEYANCE', 'Conveyance Allowance', 900, $conveyance], ['FESTIVE_BONUS', 'Festive Bonus', 901, $festiveBonus]] as [$code, $label, $seq, $amt]) {
+            $amt = round(max(0.0, $amt), 2);
+            if ($amt > 0) {
+                $extraRows[] = ['code' => $code, 'name' => $label, 'calc_type' => 'flat', 'category' => SalaryComponent::CATEGORY_EARNING,
+                    'value' => $amt, 'percentage_of' => null, 'sequence' => $seq, 'amount' => $amt];
+                $amountsByCode[$code] = $amt;
+            }
+        }
+        $extraTotal = round(array_sum(array_column($extraRows, 'amount')), 2);
+        $monthlyGross = round($monthlyGross + $extraTotal, 2);
+        $payableGross = round($payableGross + $extraTotal, 2);
+        $computed = [...$computed, ...$extraRows];
         $lopDeduction = round($monthlyGross - $payableGross, 2);
 
         [$ctcAddonRows, $ctcAddonAmountsByCode] = $this->computeComponents($ctcAddonComponents, $employee, $lopFactor, $amountsByCode);
@@ -154,7 +197,7 @@ class PayrollService
             ? round(min($basicAmount, self::PF_BASIC_CEILING) * self::PF_RATE, 2)
             : 0.0;
         $esi = ($this->currentEsiEnabled() && $payableGross <= self::ESI_GROSS_LIMIT) ? round($payableGross * self::ESI_RATE, 2) : 0.0;
-        $pt = ($payableGross > 0 && ! $professionalTaxExempt) ? $this->currentProfessionalTax($payableGross, $calendarMonth) : 0.0;
+        $pt = ($payableGross > 0 && ! $professionalTaxExempt) ? $this->karnatakaProfessionalTax($payableGross, $calendarMonth) : 0.0;
         $tds = round(max(0.0, $tds), 2);
         $educationalCess = round($tds * self::EDUCATIONAL_CESS_RATE, 2);
         $healthInsurance = round(max(0.0, $healthInsurance), 2);

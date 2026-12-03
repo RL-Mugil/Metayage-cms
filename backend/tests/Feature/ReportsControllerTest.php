@@ -4,6 +4,8 @@ namespace Tests\Feature;
 
 use App\Models\Client;
 use App\Models\Project;
+use App\Models\PatentInvoiceIn;
+use App\Models\RegisterPayment;
 use App\Models\ReportExport;
 use App\Models\TrackerRow;
 use App\Models\TrackerCircle;
@@ -146,6 +148,57 @@ class ReportsControllerTest extends TestCase
             ->assertJsonPath('rows.0.Notes', '');
 
         $this->assertSame('Notes', array_key_last($response->json('rows.0')));
+    }
+
+    public function test_finance_uin_uses_register_balance_due_not_settlement_recalculation(): void
+    {
+        $partner = $this->user('partner');
+        $client = $this->client($partner);
+        $project = $this->project($client, $partner, 1, 'Active');
+        $project->update(['application_number' => '202641000001']);
+
+        $invoice = PatentInvoiceIn::query()->create([
+            'type' => 'invoice',
+            'status' => 'Sent',
+            'project_id' => $project->id,
+            'client_id' => $client->id,
+            'created_by_id' => $partner->id,
+            'docket_number' => $project->docket_number,
+            'invoice_uin' => 'RPT1001INPAT001',
+            'invoice_date' => '2026-11-30',
+            'invoice_amount' => 1000,
+            'total_bcy' => 1000,
+            'balance_due' => 200,
+            'exchange_rate' => 1,
+            'payment_status' => 'Confirmed',
+        ]);
+        RegisterPayment::query()->create([
+            'patent_invoice_in_id' => $invoice->id,
+            'client_id' => $client->id,
+            'zoho_payment_id' => 'test-payment-1',
+            'payment_date' => '2026-11-30',
+            'amount' => 100,
+            'amount_bcy' => 100,
+            'kind' => RegisterPayment::CASH,
+        ]);
+        RegisterPayment::query()->create([
+            'patent_invoice_in_id' => $invoice->id,
+            'client_id' => $client->id,
+            'zoho_payment_id' => 'test-tds-1',
+            'payment_date' => '2026-11-30',
+            'amount' => 50,
+            'amount_bcy' => 50,
+            'kind' => RegisterPayment::TDS,
+        ]);
+
+        Sanctum::actingAs($partner);
+        $response = $this->getJson('/api/reports/data?type=finance-uin')->assertOk();
+        $row = collect($response->json('rows'))->firstWhere('document_type', 'Invoice');
+
+        $this->assertNotNull($row);
+        $this->assertSame(100.0, (float) $row['amount_received']);
+        $this->assertSame(50.0, (float) $row['tds']);
+        $this->assertSame(200.0, (float) $row['balance']);
     }
 
     private function user(string $role, ?string $email = null): User

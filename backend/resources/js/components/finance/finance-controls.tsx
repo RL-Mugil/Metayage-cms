@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button"
 import { api } from "@/lib/api-client"
 import { fmtDate } from "@/lib/date-utils"
 import { Donut3D } from "@/components/three/chart-3d"
+import { Chart3DToggle, Collapsible3D, use3DChart } from "@/components/modern/collapsible-3d"
 
 interface Month { month: string; label: string; locked: boolean; locked_by: string | null; locked_at: string | null; open_flags: number }
 interface Flag { id: number; month: string; what: string; reference: string | null; at: string | null; client: string | null }
@@ -79,6 +80,7 @@ const inr = (v: number) => `₹${Math.abs(Number(v)).toLocaleString("en-IN", { m
 export function FinanceControls() {
   const [data, setData] = useState<Controls | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
+  const [chartOpen, toggleChart] = use3DChart()
 
   const load = () => api.request<Controls>("/finance/controls").then(setData).catch((e: any) => toast.error(e?.message ?? "Could not load controls."))
   useEffect(() => { load() }, [])
@@ -107,7 +109,11 @@ export function FinanceControls() {
     <div className="grid gap-4 xl:grid-cols-2">
       {/* Checks at a glance (3D): what is in order and what needs a look. */}
       <section className="card-3d rounded-xl border border-border p-4 xl:col-span-2">
-        <h3 className="mb-2 text-sm font-semibold">Controls at a glance</h3>
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold">Controls at a glance</h3>
+          <Chart3DToggle className="h-8 w-8" label="3D checks" open={chartOpen} onToggle={toggleChart} />
+        </div>
+        <Collapsible3D open={chartOpen}>
         <Donut3D label="Checks" size={200} format={(n) => String(Math.round(n))}
           total={(data.ledger_check?.checked ?? 0) + data.flags.length + pending.length + (data.quote_first.before_payment.length)}
           data={[
@@ -118,6 +124,8 @@ export function FinanceControls() {
             { code: "before", name: "Invoices before payment", value: data.quote_first.before_payment.length, color: "#a855f7" },
           ]}
           onSelect={(code) => { if (code) document.getElementById(`controls-${code}`)?.scrollIntoView({ behavior: "smooth", block: "center" }) }} />
+        </Collapsible3D>
+        {!chartOpen && <p className="text-xs text-muted-foreground">{data.ledger_check?.differ.length ?? 0} ledgers differ · {data.flags.length} locked-month changes · {pending.length} quote approvals pending · {data.quote_first.before_payment.length} invoices before payment</p>}
       </section>
       {/* Ledger vs Zoho */}
       <section id="controls-differ" className="card-3d rounded-xl border border-border p-4">

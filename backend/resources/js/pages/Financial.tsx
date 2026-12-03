@@ -5,8 +5,9 @@ import { KpiStrip } from "@/components/modern/kpi-strip";
 import { ClientBillingPanel } from "@/components/client/client-billing-panel";
 import { Bars3D, inrShort } from "@/components/three/chart-3d";
 import { SegmentTabs } from "@/components/modern/segment-tabs";
+import { Chart3DToggle, Collapsible3D } from "@/components/modern/collapsible-3d";
 import { createPortal } from "react-dom";
-import { Loader2, Plus, X, Trash2, Download, DollarSign, Clock, CheckCircle, AlertCircle, Search, ChevronLeft, ChevronRight, CheckSquare, Square, FileText, Pencil, IndianRupee, Upload } from "lucide-react";
+import { Loader2, Plus, X, Trash2, Download, DollarSign, Clock, CheckCircle, AlertCircle, Search, ChevronLeft, ChevronRight, CheckSquare, Square, FileText, Pencil, IndianRupee, Upload, RefreshCw } from "lucide-react";
 import { ZohoExportImport } from "@/components/finance/zoho-export-import";
 import { FinanceControls } from "@/components/finance/finance-controls";
 import AppLayout from "@/layouts/AppLayout";
@@ -15,8 +16,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { api, downloadCSV } from "@/lib/api-client";
-import type { Quotation, PatentInvoiceIn, ZohoOpeningBalanceRow, FinancialStats } from "@/lib/api-client";
-import { ZohoRecordSync, ZohoSyncStatus } from "@/components/zoho-sync-controls";
+import type { Quotation, PatentInvoiceIn, FinancialStats } from "@/lib/api-client";
 import { ZohoQuoteExport } from "@/components/zoho-quote-export";
 import { ProjectCombobox } from "@/components/project-combobox";
 import { statusColor } from "@/lib/utils";
@@ -276,7 +276,6 @@ export default function Financial() {
   const { props: pageProps } = usePage() as any;
   const role = pageProps.auth?.user?.role;
   const isClientUser = ["client", "client_admin", "client_finance"].includes(role);
-  const canLinkZohoProject = ["super_admin", "manager", "galvanizer"].includes(role);
 
   // Tab
   const isAccounts = !!pageProps.auth?.user?.access?.accounts;
@@ -290,7 +289,7 @@ export default function Financial() {
   const [loading, setLoading] = useState(true);
   const [filterStatus, setFilterStatus] = useState("All");
   const [stats, setStats] = useState<FinancialStats>({ total_billed: 0, total_received: 0, total_outstanding: 0, total_waived: 0, overdue_count: 0, draft_count: 0, paid_count: 0 });
-  const [showFinChart, setShowFinChart] = useState(true);
+  const [showFinChart, setShowFinChart] = useState(false);
   const [kpiModal, setKpiModal] = useState<KpiDef | null>(null);
   const [kpiMonth, setKpiMonth] = useState<Record<string, string> | null>(null);
 
@@ -353,57 +352,6 @@ export default function Financial() {
   const [indiaErr, setIndiaErr]             = useState("");
   const [zohoStatusMap, setZohoStatusMap]   = useState<Record<string, { status: string | null; balance: number | null; total: number; url: string | null }>>({});
   const [indiaLinkedZoho, setIndiaLinkedZoho] = useState<import("@/lib/api-client").ZohoAllRow[]>([]);
-
-  // ── Zoho Books tab (all synced invoices/quotes across every case) ───────────
-  const ZOHO_PER_PAGE = 25;
-  const [zohoAllRows, setZohoAllRows]     = useState<import("@/lib/api-client").ZohoAllRow[]>([]);
-  const [zohoAllLoading, setZohoAllLoading] = useState(false);
-  const [zohoAllSearch, setZohoAllSearch] = useState("");
-  const [zohoAllType, setZohoAllType]     = useState<"all" | "invoice" | "quote">("all");
-  const [zohoLinkFilter, setZohoLinkFilter] = useState<"all" | "linked" | "unlinked">("all");
-  const [zohoPage, setZohoPage]           = useState(1);
-  const [zohoTotal, setZohoTotal]         = useState(0);
-  const [zohoOpeningBalances, setZohoOpeningBalances] = useState<ZohoOpeningBalanceRow[]>([]);
-  const [zohoOpeningTotal, setZohoOpeningTotal] = useState(0);
-  const [linkingZohoId, setLinkingZohoId] = useState<number | null>(null);
-  const [linkingSaving, setLinkingSaving] = useState(false);
-
-  function loadZohoAll(overrides: { type?: string; linked?: string; search?: string; page?: number } = {}) {
-    setZohoAllLoading(true);
-    const type = overrides.type ?? zohoAllType;
-    const search = overrides.search ?? zohoAllSearch;
-    const linked = overrides.linked ?? zohoLinkFilter;
-    const page = overrides.page ?? zohoPage;
-    const params = new URLSearchParams({ per_page: String(ZOHO_PER_PAGE), page: String(page) });
-    if (type !== "all") params.set("type", type);
-    if (linked !== "all") params.set("linked", linked);
-    if (search.trim()) params.set("search", search.trim());
-    api.getZohoAll(params).then(res => {
-      setZohoAllRows(res.data ?? []);
-      setZohoTotal(res.total ?? 0);
-      setZohoPage(res.current_page ?? page);
-    }).catch(() => { setZohoAllRows([]); setZohoTotal(0); }).finally(() => setZohoAllLoading(false));
-  }
-
-  async function handleLinkZohoProject(id: number, projectId: string) {
-    setLinkingSaving(true);
-    try {
-      await api.linkZohoProject(id, projectId ? parseInt(projectId, 10) : null);
-      setLinkingZohoId(null);
-      loadZohoAll();
-    } catch (e: any) { alert(e.message || "Failed to link project."); }
-    finally { setLinkingSaving(false); }
-  }
-
-  useEffect(() => {
-    if (activeTab !== "zoho") return;
-    loadZohoAll({ page: 1 });
-    api.getZohoOpeningBalances(new URLSearchParams({ per_page: "500" })).then(res => {
-      setZohoOpeningBalances(res.data ?? []);
-      setZohoOpeningTotal((res.data ?? []).reduce((sum, row) => sum + row.balance, 0));
-    }).catch(() => { setZohoOpeningBalances([]); setZohoOpeningTotal(0); });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab]);
 
   const blankIndia = () => ({
     type: "invoice" as "invoice" | "quote",
@@ -992,6 +940,21 @@ export default function Financial() {
   const inputCls = "w-full h-9 rounded-md border border-border bg-background px-3 text-sm focus:outline-none focus:ring-1 focus:ring-gold";
   const statuses = ["All", "Draft", "Sent", "Paid", "Overdue", "Partially Paid", "Cancelled"];
 
+  // Portal users use the compact client billing surface. The internal Indian
+  // patent register and Zoho control tables are not actionable for them and
+  // made the page look like an empty finance workspace.
+  if (isClientUser) {
+    return (
+      <AppLayout>
+        <Head title="Invoices & Payments" />
+        <FitPage eyebrow="Billing" title="Invoices & Payments" summary="What you owe, your unpaid invoices and proformas, payments and statement"
+          actions={<Button size="sm" onClick={() => window.location.assign("/pending-payments?doc=invoices")}><DollarSign className="mr-1.5 h-4 w-4" />Pay / upload proof</Button>}>
+          <ClientBillingPanel />
+        </FitPage>
+      </AppLayout>
+    );
+  }
+
   return (
     <AppLayout>
       <Head title={isClientUser ? "Invoices & Payments" : "Financial Suite"} />
@@ -1274,35 +1237,14 @@ export default function Financial() {
             ? () => { setActiveTab("india"); setIndiaType("quote"); setIndiaStatus("Sent"); setIndiaPage(1); loadIndia({ type: "quote", status: "Sent", page: 1 }); }
             : () => setKpiModal(kpi),
         }))} />
-        {!isClientUser && (stats.monthly?.length ?? 0) > 0 && (
-          <div>
-            <button className="mb-1 text-[11px] text-muted-foreground hover:text-foreground" onClick={() => setShowFinChart((v) => !v)}>
-              {showFinChart ? "Hide" : "Show"} 3D billing by month{stats.filtered ? " (filtered)" : ""}
-            </button>
-            {showFinChart && (
-              <Bars3D height={230} format={inrShort}
-                data={(stats.monthly ?? []).map((m) => ({ label: m.month, values: { billed: m.billed, received: m.received, outstanding: m.outstanding, quoted: m.quoted } }))}
-                series={[{ key: "billed", label: "Invoiced", color: "#d4a017" }, { key: "received", label: "Received", color: "#22c55e" },
-                  { key: "outstanding", label: "Still due (from that month)", color: "#3b82f6" }, { key: "quoted", label: "Unpaid quotes raised", color: "#a855f7" }]}
-                onSelect={(label, key) => {
-                  const m = (stats.monthly ?? []).find((x) => x.month === label);
-                  if (!m) return;
-                  if (key === "quoted") { setActiveTab("india"); setIndiaType("quote"); setIndiaPage(1); loadIndia({ type: "quote", page: 1 }); return; }
-                  const [y, mo] = m.key.split("-").map(Number);
-                  const last = new Date(y, mo, 0).getDate();
-                  setKpiMonth({ from: `${m.key}-01`, to: `${m.key}-${String(last).padStart(2, "0")}` });
-                  setKpiModal(KPI_DEFS.find((k) => k.key === (key === "received" ? "total_received" : key === "outstanding" ? "total_outstanding" : "total_billed")) ?? KPI_DEFS[0]);
-                }} />
-            )}
-          </div>
-        )}
-
         {/* Tab bar */}
-        <SegmentTabs value={activeTab as "india" | "zoho" | "controls"} onChange={(v) => setActiveTab(v)} options={[
-          { value: "india", label: <span className="flex items-center gap-1.5"><IndianRupee className="h-3.5 w-3.5" />Indian Patents</span> },
-          ...(!isClientUser ? [{ value: "zoho" as const, label: <span className="flex items-center gap-1.5"><DollarSign className="h-3.5 w-3.5" />Zoho Books</span> }] : []),
-          ...(isAccounts ? [{ value: "controls" as const, label: <span className="flex items-center gap-1.5"><CheckCircle className="h-3.5 w-3.5" />Close &amp; controls</span> }] : []),
-        ]} />
+        <div className="max-w-full overflow-x-auto no-scrollbar">
+          <SegmentTabs value={activeTab as "india" | "usd" | "controls"} onChange={(v) => setActiveTab(v)} options={[
+            { value: "india", label: <span className="flex items-center gap-1.5"><IndianRupee className="h-3.5 w-3.5" />INR Accounts</span> },
+            ...(!isClientUser ? [{ value: "usd" as const, label: <span className="flex items-center gap-1.5"><DollarSign className="h-3.5 w-3.5" />USD Accounts</span> }] : []),
+            ...(isAccounts ? [{ value: "controls" as const, label: <span className="flex items-center gap-1.5"><CheckCircle className="h-3.5 w-3.5" />Close &amp; controls</span> }] : []),
+          ]} />
+        </div>
 
         {activeTab === "controls" && isAccounts && <FinanceControls />}
 
@@ -1466,19 +1408,19 @@ export default function Financial() {
         {/* ── Indian Patents Tab ──────────────────────────────────────────────── */}
         {activeTab === "india" && (
           <>
-            {/* Filters */}
-            <div className="space-y-2">
-              <div className="flex items-center gap-2 flex-wrap">
+            {/* Toolbar: one row under the tabs. Search + chips on the left (scroll, never wrap); actions and the 3D icon on the right. */}
+            <div className="flex flex-nowrap items-center gap-2">
+              <div className="no-scrollbar flex min-w-0 flex-1 flex-nowrap items-center gap-2 overflow-x-auto">
                 <div className="relative">
                   <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                  <input className="h-9 pl-9 pr-3 w-64 rounded-md border border-border bg-background text-sm focus:outline-none focus:ring-1 focus:ring-gold"
+                  <input className="h-9 pl-9 pr-3 w-56 shrink-0 rounded-md border border-border bg-background text-sm focus:outline-none focus:ring-1 focus:ring-gold"
                     placeholder="Search UIN, client, title…" value={indiaSearch}
                     onChange={e => setIndiaSearch(e.target.value)}
                     onKeyDown={e => e.key === "Enter" && loadIndia({ page: 1 })} />
                 </div>
                 {(["all", "invoice", "quote"] as const).map(t => (
                   <button key={t} onClick={() => { setIndiaType(t); loadIndia({ type: t, page: 1 }); }}
-                    className={`px-3 py-1 rounded text-xs font-medium border transition-colors ${indiaTypeFilter === t ? "bg-gold text-black border-gold" : "border-border text-muted-foreground hover:text-foreground"}`}>
+                    className={`shrink-0 px-3 py-1 rounded text-xs font-medium border transition-colors ${indiaTypeFilter === t ? "bg-gold text-black border-gold" : "border-border text-muted-foreground hover:text-foreground"}`}>
                     {t === "all" ? "All" : t === "invoice" ? "Invoices" : "Quotes"}
                   </button>
                 ))}
@@ -1493,28 +1435,46 @@ export default function Financial() {
                   };
                   return (
                     <button key={s} onClick={() => { setIndiaStatus(s); loadIndia({ status: s, page: 1 }); }}
-                      className={`px-3 py-1 rounded text-xs font-medium border transition-colors ${indiaStatusFilter === s ? (s === "all" ? "bg-gold text-black border-gold" : colors[s]) : "border-border text-muted-foreground hover:text-foreground"}`}>
+                      className={`shrink-0 px-3 py-1 rounded text-xs font-medium border transition-colors ${indiaStatusFilter === s ? (s === "all" ? "bg-gold text-black border-gold" : colors[s]) : "border-border text-muted-foreground hover:text-foreground"}`}>
                       {s === "all" ? "All Status" : s}
                     </button>
                   );
                 })}
-                <div className="ml-auto flex gap-2">
-                  {["super_admin", "partner", "finance"].includes(role) && (
-                    <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => setZohoImportOpen(true)}>
-                      <Upload className="h-3 w-3 mr-1" />Import Zoho export
-                    </Button>
-                  )}
-                  {!isClientUser && (
-                    <Button size="sm" variant="outline" className="h-8 text-xs" disabled={indiaExporting} onClick={() => exportIndiaCSV(false)}>
-                      {indiaExporting ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <Download className="h-3 w-3 mr-1" />}Export CSV
-                    </Button>
-                  )}
-                  <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => loadIndia()}>
-                    {indiaLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : "Refresh"}
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                {["super_admin", "partner", "finance"].includes(role) && (
+                  <Button size="sm" variant="outline" className="h-9 text-xs" title="Import Zoho export" onClick={() => setZohoImportOpen(true)}>
+                    <Upload className="h-3.5 w-3.5 xl:mr-1.5" /><span className="hidden xl:inline">Import Zoho export</span>
                   </Button>
-                </div>
+                )}
+                {!isClientUser && (
+                  <Button size="sm" variant="outline" className="h-9 text-xs" title="Export CSV" disabled={indiaExporting} onClick={() => exportIndiaCSV(false)}>
+                    {indiaExporting ? <Loader2 className="h-3.5 w-3.5 animate-spin xl:mr-1.5" /> : <Download className="h-3.5 w-3.5 xl:mr-1.5" />}<span className="hidden xl:inline">Export CSV</span>
+                  </Button>
+                )}
+                <Button size="sm" variant="outline" className="h-9 w-9 p-0" title="Refresh" aria-label="Refresh" onClick={() => loadIndia()}>
+                  <RefreshCw className={`h-3.5 w-3.5 ${indiaLoading ? "animate-spin" : ""}`} />
+                </Button>
+                {!isClientUser && (stats.monthly?.length ?? 0) > 0 && <Chart3DToggle open={showFinChart} onToggle={() => setShowFinChart((v) => !v)} label={`3D billing by month${stats.filtered ? " (filtered)" : ""}`} />}
               </div>
             </div>
+            {!isClientUser && (stats.monthly?.length ?? 0) > 0 && (
+              <Collapsible3D open={showFinChart}>
+                <Bars3D height={230} format={inrShort}
+                data={(stats.monthly ?? []).map((m) => ({ label: m.month, values: { billed: m.billed, received: m.received, outstanding: m.outstanding, quoted: m.quoted } }))}
+                series={[{ key: "billed", label: "Invoiced", color: "#d4a017" }, { key: "received", label: "Received", color: "#22c55e" },
+                  { key: "outstanding", label: "Still due (from that month)", color: "#3b82f6" }, { key: "quoted", label: "Unpaid quotes raised", color: "#a855f7" }]}
+                onSelect={(label, key) => {
+                  const m = (stats.monthly ?? []).find((x) => x.month === label);
+                  if (!m) return;
+                  if (key === "quoted") { setActiveTab("india"); setIndiaType("quote"); setIndiaPage(1); loadIndia({ type: "quote", page: 1 }); return; }
+                  const [y, mo] = m.key.split("-").map(Number);
+                  const last = new Date(y, mo, 0).getDate();
+                  setKpiMonth({ from: `${m.key}-01`, to: `${m.key}-${String(last).padStart(2, "0")}` });
+                  setKpiModal(KPI_DEFS.find((k) => k.key === (key === "received" ? "total_received" : key === "outstanding" ? "total_outstanding" : "total_billed")) ?? KPI_DEFS[0]);
+                }} />
+              </Collapsible3D>
+            )}
 
             {indiaLoading ? (
               <div className="flex items-center justify-center py-20"><Loader2 className="h-8 w-8 animate-spin text-gold" /></div>
@@ -1769,135 +1729,15 @@ export default function Financial() {
           </>
         )}
 
-        {/* ── Zoho Books Tab — every synced invoice/quote across every case ───── */}
-        {activeTab === "zoho" && (
-          <>
-            <div className="flex items-center gap-2 flex-wrap">
-              <div className="relative">
-                <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                <input className="h-9 pl-9 pr-3 w-64 rounded-md border border-border bg-background text-sm focus:outline-none focus:ring-1 focus:ring-gold"
-                  placeholder="Search UIN, client, case…" value={zohoAllSearch}
-                  onChange={e => setZohoAllSearch(e.target.value)}
-                  onKeyDown={e => e.key === "Enter" && loadZohoAll({ page: 1 })} />
-              </div>
-              {(["all", "invoice", "quote"] as const).map(t => (
-                <button key={t} onClick={() => { setZohoAllType(t); loadZohoAll({ type: t, page: 1 }); }}
-                  className={`px-3 py-1 rounded text-xs font-medium border transition-colors ${zohoAllType === t ? "bg-gold text-black border-gold" : "border-border text-muted-foreground hover:text-foreground"}`}>
-                  {t === "all" ? "All" : t === "invoice" ? "Invoices" : "Quotes"}
-                </button>
-              ))}
-              <div className="h-4 w-px bg-border" />
-              {(["all", "linked", "unlinked"] as const).map(linked => (
-                <button key={linked} onClick={() => { setZohoLinkFilter(linked); loadZohoAll({ linked, page: 1 }); }}
-                  className={`px-3 py-1 rounded text-xs font-medium border transition-colors ${zohoLinkFilter === linked ? "bg-gold text-black border-gold" : "border-border text-muted-foreground hover:text-foreground"}`}>
-                  {linked === "all" ? "All links" : linked === "linked" ? "Linked cases" : "Unlinked"}
-                </button>
-              ))}
-              <div className="h-4 w-px bg-border" />
-              {([{ label: "Linked invoices", type: "invoice" as const }, { label: "Linked quotes", type: "quote" as const }]).map(option => (
-                <button key={option.type} onClick={() => { setZohoAllType(option.type); setZohoLinkFilter("linked"); loadZohoAll({ type: option.type, linked: "linked", page: 1 }); }}
-                  className="px-3 py-1 rounded text-xs font-medium border border-border text-muted-foreground hover:text-foreground">
-                  {option.label}
-                </button>
-              ))}
-              <Button size="sm" variant="outline" className="h-8 text-xs ml-auto" onClick={() => loadZohoAll()}>
-                {zohoAllLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : "Refresh"}
-              </Button>
-            </div>
-
-            {["super_admin", "partner", "finance", "manager", "galvanizer"].includes(role) && <ZohoSyncStatus />}
-            {zohoOpeningBalances.length > 0 && <Card className="border-amber-500/30"><CardHeader className="py-3"><CardTitle className="font-display text-base">Zoho opening balance receivables <span className="ml-2 text-amber-600">{fmt(zohoOpeningTotal)}</span></CardTitle><p className="text-xs text-muted-foreground">Customer opening balances are receivables, not invoices, and are included separately from invoice totals.</p></CardHeader><CardContent className="p-0"><div className="overflow-x-auto"><table className="w-full text-xs"><thead className="bg-muted/40 text-[10px] uppercase tracking-wider text-muted-foreground"><tr><th className="px-3 py-2.5 text-left">Customer</th><th className="px-3 py-2.5 text-left">Balance date</th><th className="px-3 py-2.5 text-right">Amount</th><th className="px-3 py-2.5 text-right">Balance</th></tr></thead><tbody className="table-rows-3d">{zohoOpeningBalances.map(row => <tr key={row.id} className="border-t border-border"><td className="px-3 py-2">{row.customer_name || "?"}</td><td className="px-3 py-2 text-muted-foreground">{fmtDate(row.balance_date)}</td><td className="px-3 py-2 text-right font-mono">{fmt(row.amount)}</td><td className="px-3 py-2 text-right font-mono text-amber-600">{fmt(row.balance)}</td></tr>)}</tbody></table></div></CardContent></Card>}
-            {zohoAllLoading ? (
-              <div className="flex items-center justify-center py-20"><Loader2 className="h-8 w-8 animate-spin text-gold" /></div>
-            ) : (
-              <Card className="overflow-hidden">
-                <CardContent className="p-0">
-                  <div className="thin-scrollbar max-h-[calc(100dvh-15rem)] min-h-[320px] overflow-auto">
-                    <table className="w-full text-xs">
-                      <thead className="table-sticky-head text-[10px] uppercase tracking-wider text-muted-foreground">
-                        <tr>
-                          <th className="px-3 py-2.5 text-left">Type</th>
-                          <th className="px-3 py-2.5 text-left">UIN / Number</th>
-                          <th className="px-3 py-2.5 text-left">Case</th>
-                          <th className="px-3 py-2.5 text-left">Client</th>
-                          <th className="px-3 py-2.5 text-left">Date</th>
-                          <th className="px-3 py-2.5 text-left">Status</th>
-                          <th className="px-3 py-2.5 text-right">Total</th>
-                          <th className="px-3 py-2.5 text-right">Balance</th>
-                          <th className="px-3 py-2.5"></th>
-                        </tr>
-                      </thead>
-                      <tbody className="table-rows-3d">
-                        {zohoAllRows.map(r => (
-                          <tr key={`${r.type}-${r.id}`} className="border-t border-border hover:bg-muted/20">
-                            <td className="px-3 py-2">
-                              <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${r.type === "invoice" ? "bg-blue-500/15 text-blue-400" : "bg-violet-500/15 text-violet-400"}`}>
-                                {r.type === "invoice" ? "INV" : "QUO"}
-                              </span>
-                            </td>
-                            <td className="px-3 py-2 font-mono text-gold font-semibold">{r.number || "—"}{r.duplicate_number && <span className="block text-xs text-destructive">Duplicate number — review in Zoho</span>}</td>
-                            <td className="px-3 py-2 font-mono text-muted-foreground min-w-[220px]">
-                              {linkingZohoId === r.id ? (
-                                <div className="flex items-center gap-1">
-                                  <div className="w-56">
-                                    <ProjectCombobox
-                                      value={r.project_id ? String(r.project_id) : ""}
-                                      projects={projects}
-                                      onSelect={(pid) => handleLinkZohoProject(r.id, pid)}
-                                      placeholder="Search case to link…"
-                                    />
-                                  </div>
-                                  {linkingSaving ? <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" /> : (
-                                    <button onClick={() => setLinkingZohoId(null)} className="text-muted-foreground hover:text-foreground"><X className="h-3.5 w-3.5" /></button>
-                                  )}
-                                </div>
-                              ) : !canLinkZohoProject ? (
-                                r.docket_number || <span className="italic">unmatched</span>
-                              ) : r.docket_number ? (
-                                <button onClick={() => setLinkingZohoId(r.id)} className="hover:underline decoration-dotted" title="Click to change the linked case">
-                                  {r.docket_number}
-                                </button>
-                              ) : (
-                                <button onClick={() => setLinkingZohoId(r.id)} className="italic text-amber-500 hover:text-amber-400 hover:underline decoration-dotted" title="Click to link this to a case">
-                                  unmatched — link to case
-                                </button>
-                              )}
-                            </td>
-                            <td className="px-3 py-2">{r.client || "—"}</td>
-                            <td className="px-3 py-2 text-muted-foreground">{fmtDate(r.date)}</td>
-                            <td className="px-3 py-2"><Badge variant="outline" className="text-[10px] capitalize">{r.status || "—"}</Badge></td>
-                            <td className="px-3 py-2 text-right font-mono">{fmt(r.total)}</td>
-                            <td className="px-3 py-2 text-right font-mono text-muted-foreground">{r.balance != null ? fmt(r.balance) : "—"}</td>
-                            <td className="px-3 py-2 text-right">
-                              {r.url && <a href={r.url} target="_blank" rel="noreferrer" className="text-muted-foreground hover:text-foreground text-xs">View</a>}
-                              {r.can_refresh && <ZohoRecordSync id={r.id} onSynced={() => loadZohoAll()} />}
-                            </td>
-                          </tr>
-                        ))}
-                        {zohoAllRows.length === 0 && (
-                          <tr><td colSpan={9} className="px-4 py-10 text-center text-muted-foreground">
-                            No Zoho-synced records yet. Run "Sync Now" on the Zoho Books card under Integrations, or wait for the next scheduled sync.
-                          </td></tr>
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                </CardContent>
-              </Card>
-            )}
-            {!zohoAllLoading && zohoTotal > 0 && (
-              <div className="flex items-center justify-between text-xs text-muted-foreground px-1">
-                <span>Showing {zohoAllRows.length ? (zohoPage - 1) * ZOHO_PER_PAGE + 1 : 0}–{(zohoPage - 1) * ZOHO_PER_PAGE + zohoAllRows.length} of {zohoTotal}</span>
-                <div className="flex items-center gap-1">
-                  <button onClick={() => loadZohoAll({ page: zohoPage - 1 })} disabled={zohoPage <= 1}
-                    className="p-1.5 rounded border border-border disabled:opacity-40 hover:bg-muted/40"><ChevronLeft className="h-3.5 w-3.5" /></button>
-                  <span className="px-2">Page {zohoPage} / {Math.max(1, Math.ceil(zohoTotal / ZOHO_PER_PAGE))}</span>
-                  <button onClick={() => loadZohoAll({ page: zohoPage + 1 })} disabled={zohoPage >= Math.ceil(zohoTotal / ZOHO_PER_PAGE)}
-                    className="p-1.5 rounded border border-border disabled:opacity-40 hover:bg-muted/40"><ChevronRight className="h-3.5 w-3.5" /></button>
-                </div>
-              </div>
-            )}
-          </>
+        {/* ── USD Accounts: the form and structure are built later ─────────────── */}
+        {activeTab === "usd" && !isClientUser && (
+          <Card className="border-dashed">
+            <CardContent className="flex flex-col items-center gap-2 py-16 text-center">
+              <span className="grid h-12 w-12 place-items-center rounded-2xl bg-gold/10 text-gold shadow-3d"><DollarSign className="h-6 w-6" /></span>
+              <p className="font-display text-lg font-semibold">USD Accounts</p>
+              <p className="max-w-md text-sm text-muted-foreground">The invoices, quotes and payments for USD (foreign-currency) accounts will live here. The form and structure are being designed; nothing to enter yet.</p>
+            </CardContent>
+          </Card>
         )}
       </div>
 

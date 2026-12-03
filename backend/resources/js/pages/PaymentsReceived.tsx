@@ -5,6 +5,7 @@ import { Link2, Loader2, Search, X } from "lucide-react";
 import AppLayout from "@/layouts/AppLayout";
 import { FitPage } from "@/components/modern/fit-page";
 import { Bars3D, inrShort } from "@/components/three/chart-3d";
+import { Chart3DToggle } from "@/components/modern/collapsible-3d";
 import { TableCard } from "@/components/modern/table-card";
 import { useFitRows } from "@/components/modern/use-fit-rows";
 import { Button } from "@/components/ui/button";
@@ -30,6 +31,9 @@ interface Payment {
   links: { id: number; quote_id: number; quote: string | null; amount: number; note: string | null; invoiced: boolean; applied: boolean }[];
   unlinked: number;
   suggestions?: { id: number; number: string; due: number }[];
+  reversible?: boolean;
+  gateway_payment_id?: string | null;
+  portal_quote_action?: { id: number; number: string; amount: number };
 }
 interface Quote { id: number; number: string; date: string | null; status: string; amount: number; advance_linked: number; net_due: number; title: string | null }
 
@@ -39,11 +43,12 @@ export default function PaymentsReceived() {
   const [fitRef, perPage] = useFitRows(52, 25, 0);
   const [rows, setRows] = useState<Payment[]>([]);
   const [monthly, setMonthly] = useState<{ month: string; key: string; received: number; tds: number; unused: number }[]>([]);
-  const [showChart, setShowChart] = useState(true);
+  const [showChart, setShowChart] = useState(false);
   const [meta, setMeta] = useState({ current_page: 1, last_page: 1, total: 0 });
   const [totals, setTotals] = useState({ received: 0, tds: 0, unused: 0, unlinked: 0 });
   const [clients, setClients] = useState<{ id: number; code: string | null; name: string | null }[]>([]);
   const [canLink, setCanLink] = useState(false);
+  const [canRevoke, setCanRevoke] = useState(false);
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
@@ -73,6 +78,7 @@ export default function PaymentsReceived() {
         setClients(res?.clients ?? []);
         setMonthly(res?.monthly ?? []);
         setCanLink(!!res?.can?.link);
+        setCanRevoke(!!res?.can?.revoke);
       })
       .catch((e: any) => toast.error(e?.message || "Failed to load payments."))
       .finally(() => setLoading(false));
@@ -92,6 +98,12 @@ export default function PaymentsReceived() {
 
   const unlink = async (id: number) => {
     try { await api.unlinkAdvance(id); toast.success("Balance credit unlinked from the proforma"); load(); } catch (e: any) { toast.error(e?.message ?? "Failed."); }
+  };
+
+  const revoke = async (r: Payment) => {
+    if (!r.gateway_payment_id || !window.confirm(`Revoke this Test Mode Razorpay payment of ${inr(r.amount)}? The portal invoice will become payable again.`)) return;
+    try { await api.request(`/payments/razorpay/${encodeURIComponent(r.gateway_payment_id)}/revoke-test`, { method: "POST", body: "{}" }); toast.success("Test payment revoked"); load(); }
+    catch (e: any) { toast.error(e?.message ?? "Could not revoke payment."); }
   };
 
   return (
@@ -137,7 +149,7 @@ export default function PaymentsReceived() {
             <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
               <input type="checkbox" checked={unusedOnly} onChange={(e) => setUnusedOnly(e.target.checked)} /> With balance credit only
             </label>
-            <button className="text-[11px] text-muted-foreground hover:text-foreground" onClick={() => setShowChart((v) => !v)}>{showChart ? "Hide" : "Show"} 3D chart</button>
+            <Chart3DToggle className="h-8 w-8" open={showChart} onToggle={() => setShowChart((v) => !v)} />
           </div>
           {showChart && monthly.length > 0 && (
             <div className="shrink-0">
@@ -173,12 +185,12 @@ export default function PaymentsReceived() {
                   <th className="px-3 py-2 text-right">Received</th>
                   <th className="px-3 py-2 text-left">Settled against</th>
                   <th className="px-3 py-2 text-right">TDS</th>
-                  <th className="px-3 py-2 text-left">Balance credit</th>
+                  <th className="px-3 py-2 text-left">Balance credit</th><th className="px-3 py-2 text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="table-rows-3d">
-                {loading && rows.length === 0 && <tr><td colSpan={7} className="py-12 text-center"><Loader2 className="mx-auto h-5 w-5 animate-spin text-gold" /></td></tr>}
-                {!loading && rows.length === 0 && <tr><td colSpan={7} className="py-12 text-center text-sm text-muted-foreground">No payments match this view.</td></tr>}
+                {loading && rows.length === 0 && <tr><td colSpan={8} className="py-12 text-center"><Loader2 className="mx-auto h-5 w-5 animate-spin text-gold" /></td></tr>}
+                {!loading && rows.length === 0 && <tr><td colSpan={8} className="py-12 text-center text-sm text-muted-foreground">No payments match this view.</td></tr>}
                 {rows.map((r) => (
                   <tr key={r.id} className="border-t border-border/60 align-top">
                     <td className="whitespace-nowrap px-3 py-2 font-mono text-[11px]">{fmtDate(r.date)}</td>
@@ -230,6 +242,10 @@ export default function PaymentsReceived() {
                           )}
                         </div>
                       ) : <span className="text-muted-foreground">—</span>}
+                    </td>
+                    <td className="space-y-1 px-3 py-2 text-right">
+                      {canLink && r.portal_quote_action && <button onClick={() => invoiceFromPayment(r, { id: r.portal_quote_action!.id, number: r.portal_quote_action!.number, due: r.portal_quote_action!.amount })} className="block whitespace-nowrap text-[10px] font-medium text-emerald-700 hover:underline">Raise Zoho invoice</button>}
+                      {canRevoke && r.reversible && <button onClick={() => revoke(r)} className="block whitespace-nowrap text-[10px] font-medium text-red-600 hover:underline">Revoke test</button>}
                     </td>
                   </tr>
                 ))}

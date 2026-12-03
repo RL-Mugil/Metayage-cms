@@ -26,9 +26,16 @@ Route::middleware('guest')->group(function () {
 
 Route::post('/logout', [AuthController::class, 'logout'])->middleware('auth')->name('logout');
 
-// Public payslip verification page (the link printed beside the signature seal).
-Route::get('/verify/payslip/{code}', [\App\Http\Controllers\PayslipPdfController::class, 'verifyPage'])
-    ->where('code', '[A-Za-z0-9]{8,32}')->middleware('throttle:30,1')->name('payslip.verify');
+// Public verification page for any signed report or payslip (the link printed beside the signature seal). No login;
+// it shows only genuine / not valid, the kind of document, the company and the signed time.
+Route::get('/verify/{code}', [\App\Http\Controllers\PublicVerifyController::class, 'show'])
+    ->where('code', '[A-Za-z0-9]{8,32}')->middleware('throttle:20,1')->name('document.verify');
+Route::get('/verify/payslip/{code}', [\App\Http\Controllers\PublicVerifyController::class, 'show'])   // already printed on issued payslips
+    ->where('code', '[A-Za-z0-9]{8,32}')->middleware('throttle:20,1')->name('payslip.verify');
+Route::get('/verify/report/{code}', [\App\Http\Controllers\PublicVerifyController::class, 'show'])
+    ->where('code', '[A-Za-z0-9]{8,32}')->middleware('throttle:20,1');
+Route::post('/verify/{code}/file', [\App\Http\Controllers\PublicVerifyController::class, 'file'])
+    ->where('code', '[A-Za-z0-9]{8,32}')->middleware('throttle:10,1')->name('document.verify.file');
 
 // Protected app pages
 Route::middleware(['auth', 'firm.context'])->group(function () {
@@ -75,6 +82,8 @@ Route::middleware(['auth', 'firm.context'])->group(function () {
     Route::get('/my-integrations', fn () => Inertia::render('MyIntegrations'))->name('my-integrations');
     Route::get('/staff-users', fn () => Inertia::render('StaffUsers'))->name('staff-users');
     Route::get('/audit-logs', fn () => Inertia::render('AuditLogs'))->name('audit-logs');
+    Route::get('/beta-readiness', fn () => Inertia::render('BetaReadiness'))->middleware('can:manage-site')->name('beta-readiness');
+    Route::get('/server-workspace', fn () => Inertia::render('ServerWorkspace'))->middleware('can:manage-site')->name('server-workspace');
     Route::get('/recycle-bin', fn () => Inertia::render('RecycleBin'))->name('recycle-bin');
 
     // Google Calendar OAuth
@@ -100,6 +109,7 @@ Route::middleware(['auth', 'firm.context'])->group(function () {
     Route::get('/payroll-portal/pay-runs', fn () => Inertia::render('PayrollPortal/PayRuns'))->name('payroll-portal.pay-runs');
     Route::get('/payroll-portal/approvals/reimbursements', fn () => Inertia::render('PayrollPortal/ApprovalsReimbursements'))->name('payroll-portal.approvals.reimbursements');
     Route::get('/payroll-portal/approvals/proof-of-investments', fn () => Inertia::render('PayrollPortal/ApprovalsProofOfInvestments'))->name('payroll-portal.approvals.proof-of-investments');
+    Route::get('/payroll-portal/salary-management', fn () => Inertia::render('PayrollPortal/SalaryManagement'))->name('payroll-portal.salary-management');
     Route::get('/payroll-portal/approvals/salary-revisions', fn () => Inertia::render('PayrollPortal/ApprovalsSalaryRevisions'))->name('payroll-portal.approvals.salary-revisions');
     Route::get('/payroll-portal/taxes/tds-liabilities', fn () => Inertia::render('PayrollPortal/TaxesTdsLiabilities'))->name('payroll-portal.taxes.tds-liabilities');
     Route::get('/payroll-portal/taxes/challans', fn () => Inertia::render('PayrollPortal/TaxesChallans'))->name('payroll-portal.taxes.challans');

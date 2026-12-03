@@ -69,6 +69,41 @@ class AppServiceProvider extends ServiceProvider
         // Per-IP cap on the public enquiry form, on top of the route's burst limit.
         RateLimiter::for('public-contact', fn (Request $request) => Limit::perHour(10)->by($request->ip()));
 
+        // The AI Assistant: staff 20 questions a minute and 300 a day; client logins 10 and 100. Over the limit the
+        // answer says how many seconds to wait (the chat shows a countdown).
+        RateLimiter::for('ai', function (Request $request) {
+            $user = $request->user();
+            $client = $user?->isClientRole() ?? false;
+            $reply = fn (Request $r, array $headers) => response()->json([
+                'message' => 'You have asked a lot of questions. Please wait a moment.',
+                'retry_after' => (int) ($headers['Retry-After'] ?? 60),
+            ], 429, $headers);
+
+            return [
+                Limit::perMinute($client ? 10 : 20)->by('ai-m:'.($user?->id ?? $request->ip()))->response($reply),
+                Limit::perDay($client ? 100 : 300)->by('ai-d:'.($user?->id ?? $request->ip()))->response($reply),
+            ];
+        });
+        // Report files are expensive to render, but finance users must not be blocked by
+        // the old one-size-fits-all 15/minute cap. Keep the key per authenticated user so
+        // one busy office IP cannot consume another person's report allowance.
+        RateLimiter::for('report-download', function (Request $request) {
+            $user = $request->user();
+            $limit = match ($user?->role) {
+                'super_admin' => 60,
+                'client_admin' => 45,
+                'partner', 'finance' => 30,
+                'client', 'client_finance' => 20,
+                default => 20,
+            };
+            $key = 'report-download:'.($user?->id ?? $request->ip());
+            $reply = fn (Request $r, array $headers) => response()->json([
+                'message' => 'Report download limit reached. Please wait before trying again.',
+                'retry_after' => (int) ($headers['Retry-After'] ?? 60),
+            ], 429, $headers);
+
+            return Limit::perMinute($limit)->by($key)->response($reply);
+        });
         // Named limiters keep Zoho action limits separate from the general API counter.
         RateLimiter::for('zoho-refresh', fn (Request $request) => Limit::perMinute(10)->by($request->user()->id));
         RateLimiter::for('zoho-full-sync', fn (Request $request) => Limit::perHour(1)->by($request->user()->id));

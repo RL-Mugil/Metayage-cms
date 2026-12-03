@@ -361,21 +361,26 @@ function KpiModal({ kpi, onClose, onSelectClient }: { kpi: KpiDef; onClose: () =
 
 // ── Import ────────────────────────────────────────────────────────────────────
 
+/** One column per field of the New client form (blank = default). List fields take values separated by ; */
 const IMPORT_HEADERS = [
-  "legal_name","client_type","nationality","has_gstin","gstin","pan_number","cin_number",
-  "entity_subtype","trade_name","website","contact_name","contact_email","phone",
-  "address_house","address_street","city","state","pincode","address","industry","payment_terms","bank_name","status","remarks",
+  "legal_name","client_type","nationality","country","has_gstin","gstin","pan_number","cin_number",
+  "entity_type","entity_subtype","fee_entity_tier","trade_name","website","contact_name","contact_email","phone",
+  "address_house","address_street","city","state","pincode","address","primary_jurisdiction","language_preference",
+  "industry","payment_terms","billing_frequency","communication_preference","reminder_cadence_override","payment_clearance_lead_days",
+  "account_manager","bank_name","bank_account","bank_ifsc","referred_by_code","accounts_person","circle","status","remarks",
 ];
 const IMPORT_EXAMPLE = [
-  "Acme Corp Pvt Ltd","organization","India","true","27AAPFU0939F1ZV","AAPFU0939F",
-  "U12345MH2020PTC123456","Private Limited (Pvt Ltd)","Acme","https://acme.com",
-  "John Doe","john@acme.com","+91 98765 43210","No. 123","Main Street, Andheri East","Mumbai",
-  "Maharashtra","400069","","Information Technology","Net 30","HDFC Bank","Active","Optional notes",
+  "Acme Corp Pvt Ltd","organization","India","India","true","27AAPFU0939F1ZV","AAPFU0939F","U12345MH2020PTC123456",
+  "Company","Private Limited (Pvt Ltd)","large_entity_standard","Acme","https://acme.com","John Doe","john@acme.com","+91 98765 43210",
+  "No. 123","Main Street, Andheri East","Mumbai","Maharashtra","400069","","IN","English",
+  "Information Technology","Net 30","Monthly","email;whatsapp","30;7","5",
+  "manager@firm.example","HDFC Bank","50100123456789","HDFC0001234","","Priya Nair","A","Active","Optional notes",
 ];
 
 function downloadImportTemplate() {
-  const csv = [IMPORT_HEADERS.join(","), IMPORT_EXAMPLE.join(",")].join("\n");
-  const blob = new Blob([csv], { type: "text/csv" });
+  const cell = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+  const csv = [IMPORT_HEADERS.join(","), IMPORT_EXAMPLE.map(cell).join(",")].join("\n");
+  const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" });
   const url  = URL.createObjectURL(blob);
   const a    = document.createElement("a");
   a.href = url; a.download = "clients-import-template.csv"; a.click();
@@ -947,6 +952,8 @@ export default function Clients() {
                         <tr key={c.id} className="border-t border-border hover:bg-muted/20">
                           <td className="px-4 py-3">
                             <button
+                              data-tour="client-record"
+                              data-tour-record="true"
                               onClick={() => setDetailClientId(c.id)}
                               className="font-mono text-xs font-semibold text-gold hover:underline"
                             >{c.client_code ?? "—"}</button>
@@ -1043,6 +1050,8 @@ export default function Clients() {
                     <div className="flex items-start justify-between mb-2">
                       <div>
                         <button
+                          data-tour="client-record"
+                          data-tour-record="true"
                           onClick={() => setDetailClientId(c.id)}
                           className="font-mono text-xs text-gold font-semibold hover:underline"
                         >{c.client_code ?? "—"}</button>

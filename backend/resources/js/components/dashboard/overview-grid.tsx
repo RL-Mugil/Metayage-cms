@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { Link, router } from "@inertiajs/react"
 import { motion } from "framer-motion"
 import { AlertTriangle, Archive, ArrowUpRight, Briefcase, CalendarClock, Clock, Eye, Flame, Landmark, ShieldAlert, Users, Wallet } from "lucide-react"
@@ -11,6 +11,9 @@ import { Bar3DDefs, Bar3DShape } from "@/components/modern/bar-3d"
 import { SegmentTabs } from "@/components/modern/segment-tabs"
 import { AnimatedNumber, formatValue } from "@/components/modern/animated-number"
 import { ActionItemRow, type ActionItem } from "@/components/action-item-row"
+import { ServiceLine } from "@/components/service-line"
+import { AttentionHeader } from "@/components/dashboard/attention-header"
+import { MiniPager, useMiniPager } from "@/components/mini-pager"
 import { ActivityTicker } from "@/components/dashboard/activity-ticker"
 import { fmtDate } from "@/lib/date-utils"
 import { statusColor } from "@/lib/utils"
@@ -40,8 +43,20 @@ export function OverviewGrid({ metrics, trends, projects, tasks, statusMix, show
   onDrill: (key: Drill) => void
   onRenew: (item: ActionItem) => void
 }) {
-  const actions: ActionItem[] = metrics.action_items ?? []
-  const [focus, setFocus] = useState<"actions" | "cases" | "tasks">(actions.length ? "actions" : "cases")
+  const allActions: ActionItem[] = metrics.action_items ?? []
+  // What we must do first; what is waiting on the client is its own list (we only chase it).
+  const onUs = allActions.filter((item) => item.owner !== "client")
+  const onClient = allActions.filter((item) => item.owner === "client")
+  const [focus, setFocus] = useState<"us" | "client" | "cases" | "tasks">(onUs.length ? "us" : onClient.length ? "client" : "cases")
+  const [query, setQuery] = useState("")
+  const needle = query.trim().toLowerCase()
+  const has = (...v: unknown[]) => !needle || v.some((x) => String(x ?? "").toLowerCase().includes(needle))
+  const activeList: any[] = focus === "us" ? onUs.filter((i) => has(i.docket_number, i.project_name, i.pending_action, i.service_label, i.plain_status))
+    : focus === "client" ? onClient.filter((i) => has(i.docket_number, i.project_name, i.pending_action, i.service_label, i.plain_status))
+    : focus === "cases" ? projects.filter((p: any) => has(p.docket_number, p.project_code, p.project_name, p.client?.company_name))
+    : tasks.filter((t: any) => has(t.title, t.project?.project_code, t.status))
+  const pager = useMiniPager<any>(activeList, 5)
+  useEffect(() => { pager.setPage(1) }, [focus, needle])
   const risk = metrics.deadline_risk ?? {}
   const chart = useMemo(() => (trends?.months ?? []).map((m, i) => ({
     month: m, billed: trends?.billed[i] ?? 0, collected: trends?.collected[i] ?? 0, opened: trends?.opened[i] ?? 0,
@@ -60,11 +75,11 @@ export function OverviewGrid({ metrics, trends, projects, tasks, statusMix, show
         <KpiTile label="Inactive cases" value={Number(metrics.inactive_matters ?? 0)} icon={Archive} accent="slate" onClick={() => onDrill("inactive_cases")} />
         <KpiTile label="Active clients" value={Number(metrics.clients ?? 0)} icon={Users} accent="gold" delta={metrics.clients_delta} trend={metrics.clients_delta_trend ?? "up"} onClick={() => onDrill("active_clients")} />
         <KpiTile label="Quoted, not invoiced" value={Number(metrics.quoted_open ?? 0)} format="lakh" icon={Clock} accent="violet" spark={trends?.quoted}
-          subtitle={`${metrics.quoted_count ?? 0} open quotes`} onClick={() => onDrill("quoted")} />
+          subtitle={`${metrics.quoted_count ?? 0} open quotes · part of Outstanding`} onClick={() => onDrill("quoted")} />
         <KpiTile label="Collected this month" value={Number(metrics.collected_mtd ?? 0)} format="lakh" icon={Wallet} accent="emerald" spark={trends?.collected}
           delta={metrics.revenue_delta} trend={metrics.revenue_delta_trend ?? "up"} onClick={() => onDrill("collected")} />
-        <KpiTile label="Outstanding" value={Number(metrics.zoho_outstanding ?? 0)} format="lakh" icon={Landmark} accent="rose"
-          subtitle={`${metrics.overdue_invoices ?? 0} invoices overdue`} onClick={() => router.visit("/pending-payments")} />
+        <KpiTile label="Outstanding (incl. proformas)" value={Number(metrics.zoho_outstanding ?? 0)} format="lakh" icon={Landmark} accent="rose"
+          subtitle={`₹${(Math.max(0, Number(metrics.zoho_outstanding ?? 0) - Number(metrics.quoted_outstanding ?? 0)) / 100000).toFixed(1)} L invoices + ₹${(Number(metrics.quoted_outstanding ?? 0) / 100000).toFixed(1)} L proformas · ${metrics.overdue_invoices ?? 0} overdue`} onClick={() => router.visit("/pending-payments")} />
       </div>
 
       {/* Main band */}
@@ -76,6 +91,7 @@ export function OverviewGrid({ metrics, trends, projects, tasks, statusMix, show
             <div className="grid grid-cols-2 gap-1.5 px-3 pb-3">
               {RISK.map((r) => {
                 const n = Number(risk[r.field] ?? 0)
+                const split = risk.by_owner?.[r.field] as { us: number; client: number } | undefined
                 const alarm = r.hot && n > 0
                 return (
                   <motion.button key={r.key} whileHover={n ? { y: -1 } : undefined} onClick={() => n && onDrill(r.key)} disabled={!n} title={n ? `Show the ${r.label.toLowerCase()} deadlines` : undefined}
@@ -83,7 +99,8 @@ export function OverviewGrid({ metrics, trends, projects, tasks, statusMix, show
                     {alarm && <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 animate-ping rounded-full bg-rose-500" />}
                     <r.icon className={`h-3.5 w-3.5 shrink-0 ${alarm ? "text-rose-500" : "text-muted-foreground"}`} />
                     <AnimatedNumber value={n} className={`font-display text-base font-semibold leading-none ${alarm ? "text-rose-600" : ""}`} />
-                    <span className="truncate text-[10px] text-muted-foreground">{r.label}</span>
+                    <span className="min-w-0"><span className="block truncate text-[10px] text-muted-foreground">{r.label}</span>
+                      {split && n > 0 && <span className="block truncate text-[9px] text-muted-foreground/80">us {split.us} · client {split.client}</span>}</span>
                   </motion.button>
                 )
               })}
@@ -142,51 +159,54 @@ export function OverviewGrid({ metrics, trends, projects, tasks, statusMix, show
           </div>
         </GlassCard>
 
-        {/* Right: everything needing attention */}
-        <GlassCard className="min-h-[300px] fit:min-h-0 lg:col-span-4" scroll bodyClassName="px-3 pb-3"
-          title="Needs attention"
-          actions={<SegmentTabs size="sm" value={focus} onChange={setFocus} options={[
-            { value: "actions", label: "Actions", badge: actions.length },
-            { value: "cases", label: "Cases" },
-            { value: "tasks", label: "Tasks", badge: tasks.length },
-          ]} />}>
-          {focus === "actions" && (actions.length === 0
-            ? <p className="py-10 text-center text-sm text-muted-foreground">Nothing waiting. 🎉</p>
-            : <div className="space-y-2">{actions.map((item) => <ActionItemRow key={item.id} item={item} onRenewClick={onRenew} showOwnerBadge />)}</div>)}
-          {focus === "cases" && (
-            <div className="divide-y divide-border/60">
-              {projects.slice(0, 60).map((p) => {
-                const stage = p.stages?.find((s: any) => s.status === "In Progress")?.stage_name ?? "—"
-                const late = p.hard_deadline && new Date(p.hard_deadline) < new Date()
-                return (
-                  <button key={p.id} onClick={() => router.visit(`/projects/${p.id}`)} className="flex w-full items-center justify-between gap-2 rounded-lg px-1.5 py-2 text-left hover:bg-muted/50">
-                    <div className="min-w-0">
-                      <p className="truncate text-[13px] font-medium">{p.project_name}</p>
-                      <p className="truncate text-[11px] text-muted-foreground"><span className="font-mono">{p.docket_number ?? p.project_code}</span> · {p.client?.company_name ?? ""} · {stage}</p>
+        {/* Right: everything needing attention: one header line (tabs + search icon), the list, a pager. */}
+        <GlassCard className="min-h-[300px] fit:min-h-0 lg:col-span-4" bodyClassName="flex flex-col">
+          <AttentionHeader value={focus} onChange={setFocus} query={query} onQuery={setQuery} placeholder={focus === "tasks" ? "Search tasks…" : "Search UIN, title, action…"}
+            options={[
+              { value: "us", label: "On us", badge: onUs.length },
+              { value: "client", label: "On client", badge: onClient.length },
+              { value: "cases", label: "Cases" },
+              { value: "tasks", label: "Tasks", badge: tasks.length },
+            ]} />
+          <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-3 pb-2">
+            {(focus === "us" || focus === "client") && (pager.total === 0
+              ? <p className="py-10 text-center text-sm text-muted-foreground">{needle ? "Nothing matches your search." : focus === "us" ? "Nothing waiting on us." : "Nothing waiting on clients."}</p>
+              : <div className="space-y-2">{pager.pageItems.map((item) => <ActionItemRow key={item.id} item={item} onRenewClick={onRenew} />)}</div>)}
+            {focus === "cases" && (
+              <div className="divide-y divide-border/60">
+                {pager.pageItems.map((p: any) => {
+                  const stage = p.stages?.find((s: any) => s.status === "In Progress")?.stage_name ?? "—"
+                  const late = p.hard_deadline && new Date(p.hard_deadline) < new Date()
+                  return (
+                    <button key={p.id} onClick={() => router.visit(`/projects/${p.id}`)} className="flex w-full items-center justify-between gap-2 rounded-lg px-1.5 py-2 text-left hover:bg-muted/50">
+                      <div className="min-w-0">
+                        <p className="truncate text-[13px] font-medium">{p.project_name}</p>
+                        <p className="truncate text-[11px] text-muted-foreground"><ServiceLine docket={p.docket_number ?? p.project_code} /> · {p.client?.company_name ?? ""} · {stage}</p>
+                      </div>
+                      <span className={`shrink-0 font-mono text-[11px] ${late ? "font-semibold text-rose-600" : "text-muted-foreground"}`}>{p.hard_deadline ? fmtDate(p.hard_deadline) : ""}</span>
+                    </button>
+                  )
+                })}
+                {pager.total === 0 && <p className="py-10 text-center text-sm text-muted-foreground">{needle ? "Nothing matches your search." : "No cases yet."}</p>}
+              </div>
+            )}
+            {focus === "tasks" && (
+              <div className="space-y-1.5">
+                {pager.pageItems.map((t: any) => (
+                  <button key={t.id} onClick={() => router.visit(`/tasks?open=${t.id}`)} className="flex w-full items-start gap-2.5 rounded-lg border border-border/50 bg-background/50 p-2.5 text-left hover:border-gold/40">
+                    <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-gold" />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[13px] font-medium">{t.title}</p>
+                      <p className="text-[11px] text-muted-foreground"><span className="font-mono">{t.project?.project_code}</span>{t.due_date ? ` · ${fmtDate(t.due_date)}` : ""}</p>
                     </div>
-                    <span className={`shrink-0 font-mono text-[11px] ${late ? "font-semibold text-rose-600" : "text-muted-foreground"}`}>{p.hard_deadline ? fmtDate(p.hard_deadline) : ""}</span>
+                    <Badge variant={statusColor(t.status)} className="shrink-0 text-[10px]">{t.status}</Badge>
                   </button>
-                )
-              })}
-              {projects.length > 60 && <Link href="/projects" className="flex items-center justify-center gap-1 py-2 text-xs font-medium text-gold">All {projects.length} cases <ArrowUpRight className="h-3 w-3" /></Link>}
-              {projects.length === 0 && <p className="py-10 text-center text-sm text-muted-foreground">No cases yet.</p>}
-            </div>
-          )}
-          {focus === "tasks" && (
-            <div className="space-y-1.5">
-              {tasks.map((t) => (
-                <button key={t.id} onClick={() => router.visit(`/tasks?open=${t.id}`)} className="flex w-full items-start gap-2.5 rounded-lg border border-border/50 bg-background/50 p-2.5 text-left hover:border-gold/40">
-                  <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-gold" />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-[13px] font-medium">{t.title}</p>
-                    <p className="text-[11px] text-muted-foreground"><span className="font-mono">{t.project?.project_code}</span>{t.due_date ? ` · ${fmtDate(t.due_date)}` : ""}</p>
-                  </div>
-                  <Badge variant={statusColor(t.status)} className="shrink-0 text-[10px]">{t.status}</Badge>
-                </button>
-              ))}
-              {tasks.length === 0 && <p className="py-10 text-center text-sm text-muted-foreground">No open tasks.</p>}
-            </div>
-          )}
+                ))}
+                {pager.total === 0 && <p className="py-10 text-center text-sm text-muted-foreground">{needle ? "Nothing matches your search." : "No open tasks."}</p>}
+              </div>
+            )}
+          </div>
+          <MiniPager page={pager.page} totalPages={pager.totalPages} pageSize={pager.pageSize} total={pager.total} onPageChange={pager.setPage} onPageSizeChange={pager.setPageSize} sizeOptions={[5, 10, 20]} />
         </GlassCard>
       </div>
 

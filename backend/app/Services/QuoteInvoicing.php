@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\AdvanceQuoteLink;
 use App\Models\AuditLog;
 use App\Models\PatentInvoiceIn;
+use App\Models\RegisterPayment;
 use App\Models\User;
 use App\Models\ZohoInvoice;
 use App\Models\ZohoPaymentIndex;
@@ -78,6 +79,32 @@ class QuoteInvoicing
     public function fromPayment(PatentInvoiceIn $quote, string $paymentId, ?string $overrideReason, User $user): array
     {
         abort_unless($quote->type === 'quote', 422, 'Only a quote can be turned into an invoice.');
+
+        // A portal gateway payment is already recorded as an advance against this exact
+        // quote.  It is not a Zoho customer payment yet, so create the Zoho invoice now;
+        // the subsequent Zoho export/import will move the same register row onto the
+        // converted invoice instead of counting a second payment.
+        if (str_starts_with($paymentId, 'razorpay:') || str_starts_with($paymentId, 'portal:')) {
+            $portalPayment = RegisterPayment::cash()
+                ->where('patent_invoice_in_id', $quote->id)
+                ->where('zoho_payment_id', $paymentId)
+                ->first();
+            abort_unless($portalPayment, 404, 'That portal advance is not linked to this quote.');
+            $amount = (float) $portalPayment->amount_bcy;
+
+            QuoteFirst::check($quote->client_id, $quote->fresh(), $overrideReason, $user, 'invoice from portal advance');
+            $invoiceId = $this->convertInZoho($quote);
+            $sync = app(ZohoMirrorSync::class);
+            rescue(fn () => $sync->syncRemote('invoices', $invoiceId), null, true);
+            self::markConverted($quote->fresh(), $invoiceId);
+            AuditLog::create(['user_id' => $user->id, 'action' => 'invoice_from_portal_advance', 'subject_type' => 'PatentInvoiceIn', 'subject_id' => $quote->id,
+                'metadata' => ['payment_id' => $portalPayment->id, 'gateway_payment_id' => $paymentId, 'zoho_invoice_id' => $invoiceId, 'amount' => $amount],
+                'ip_address' => request()?->ip(), 'user_agent' => request()?->userAgent()]);
+
+            return ['earmarked' => $amount, 'invoice_id' => $invoiceId, 'applied' => false,
+                'message' => 'Zoho invoice created. The portal advance remains linked to this case and will be settled automatically when the Zoho payment export is imported.'];
+        }
+
         $payment = ZohoPaymentIndex::where('remote_id', $paymentId)->first();
         abort_unless($payment, 404, 'That payment is not in the portal yet.');
         $advance = app(PaymentsReceived::class)->advance($paymentId);

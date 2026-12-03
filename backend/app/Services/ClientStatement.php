@@ -86,17 +86,18 @@ class ClientStatement
             $amount = round((float) ($q->total_bcy ?? $q->invoice_amount), 2);
             $mine = $links[$q->id] ?? collect();
             $advance = round((float) $mine->sum('amount'), 2);
+            $received = round((float) \App\Models\RegisterPayment::cash()->where('patent_invoice_in_id', $q->id)->sum('amount'), 2);
 
             return [
                 'id' => $q->id, 'date' => $q->invoice_date ? $q->invoice_date->toDateString() : $q->created_at?->toDateString(),
-                'number' => $q->invoice_uin ?: $q->zoho_number ?: "Q-{$q->id}", 'status' => $q->status,
+                'number' => $q->invoice_uin ?: $q->zoho_number ?: "Q-{$q->id}", 'status' => $q->status, 'docket' => $q->docket_number, 'service' => \App\Support\ServiceExplainer::fromDocket($q->invoice_uin ?: $q->docket_number),
                 'amount' => $amount, 'currency' => $q->currency ?: 'INR', 'title' => $q->invention_title,
                 // Balance credit earmarked for this proforma (INR), and what is still to pay.
-                'advance_linked' => $advance,
+                'advance_linked' => round($advance + $received, 2),
                 'advance_payments' => $mine->pluck('payment_number')->filter()->unique()->values()->all(),
-                'net_due' => round(max(0, $amount - $advance), 2),
+                'net_due' => round(max(0, $amount - $advance - $received), 2),
             ];
-        })->values()->all();
+        })->filter(fn (array $q) => $q['net_due'] > 0.009)->values()->all();
     }
 
     /** @return array{bytes: string, name: string, mime: string} */

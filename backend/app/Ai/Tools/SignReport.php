@@ -57,7 +57,7 @@ class SignReport extends Tool
             'export_id' => $export->id, 'report' => $export->report_name, 'signed' => true,
             'signed_by' => $signer->signerName($signature), 'designation' => $signature->signer_role,
             'verification_code' => $signature->verification_code,
-            'verify_url' => rtrim((string) config('app.url'), '/').'/reports?verify='.$signature->verification_code,
+            'verify_url' => rtrim((string) config('app.url'), '/').'/verify/'.$signature->verification_code,
             'download_url' => $link['url'], 'link_expires' => $link['expires_at'], 'files' => [$link],
         ];
     }

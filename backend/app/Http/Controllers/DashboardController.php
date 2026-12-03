@@ -204,14 +204,8 @@ class DashboardController extends Controller
             ->count();
 
         $visibleProjectIds = (clone $activeMattersQuery)->pluck('id');
-        $deadlineBase = \App\Models\DocketDeadline::query()
-            ->whereIn('project_id', $visibleProjectIds)->where('status', 'Open');
-        $deadlineRisk = [
-            'overdue' => (clone $deadlineBase)->whereDate('due_date', '<', now()->startOfDay())->count(),
-            'next_7_days' => (clone $deadlineBase)->whereBetween('due_date', [now()->startOfDay(), now()->addDays(7)->endOfDay()])->count(),
-            'unreviewed' => (clone $deadlineBase)->where('review_status', 'Unreviewed')->count(),
-            'critical' => (clone $deadlineBase)->where('risk_level', 'Critical')->count(),
-        ];
+        // Deadline risk, split between us and the client (see DeadlineRisk).
+        $deadlineRisk = app(\App\Services\DeadlineRisk::class)->summary($visibleProjectIds);
 
         // Financial aggregates — only for roles with financial visibility per RBAC matrix.
         // associate, paralegal, hr have Financial = ❌; zeroing out prevents firm-wide data leaks.
@@ -220,6 +214,7 @@ class DashboardController extends Controller
         $wipAmount      = 0;
         $quotedOpen = 0;
         $quotedCount = 0;
+        $quotedOutstanding = 0;
         $overdueInvoices = 0;
         $invoicedAmount = 0;
         $receivedAmount = 0;
@@ -256,9 +251,11 @@ class DashboardController extends Controller
             $invoicedAmount = $summary['billed'];
             $receivedAmount = $summary['received'];
             $overdueInvoices = $summary['overdue_count'];
-            $quoted = $figures->quotedNotInvoiced($user);
-            $quotedOpen = (float) (clone $quoted)->sum(DB::raw('COALESCE(total_bcy, invoice_amount)'));
-            $quotedCount = (clone $quoted)->count();
+            // The open-quote pipeline, net of what is already paid on each (one rule with Outstanding).
+            $pipeline = $figures->quotedPipeline($user);
+            $quotedOpen = $pipeline['due'];
+            $quotedCount = $pipeline['count'];
+            $quotedOutstanding = $summary['quoted_outstanding'];
         }
 
         // Interactive action feed — client/client_admin only. Renewals-first, urgency,
@@ -343,6 +340,8 @@ class DashboardController extends Controller
                 // This month's collections (by payment date) and work quoted but not invoiced yet.
                 'collected_mtd'         => $zohoCollectedMtd,
                 'quoted_open'           => round($quotedOpen, 2),
+                // The part of Outstanding that is open proformas (the rest is unpaid invoice balances).
+                'quoted_outstanding'    => round($quotedOutstanding, 2),
                 'quoted_count'          => $quotedCount,
                 'overdue_invoices'      => $overdueInvoices,
                 'opened_this_month'     => $mattersThisMonth,

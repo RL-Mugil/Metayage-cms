@@ -1,18 +1,20 @@
 import { Head, router } from "@inertiajs/react";
-import { useEffect, useState } from "react";
-import { Bell, CheckSquare, AlertTriangle, DollarSign, MessageSquare, Settings, User, X, Check, Loader2 } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { AlertTriangle, Bell, Check, CheckSquare, ClipboardCheck, Loader2, MessageSquare, Settings, Wallet, X } from "lucide-react";
 import AppLayout from "@/layouts/AppLayout";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { MiniPager } from "@/components/mini-pager";
 import { api } from "@/lib/api-client";
 
-type NType = "task" | "deadline" | "payment" | "message" | "system" | "client";
-type NFilter = "all" | "unread" | "deadline" | "system";
+type Category = "payments" | "deadlines" | "tasks" | "messages" | "approvals" | "system";
+type Filter = "all" | "unread" | Category;
 
 interface Notif {
   id: number;
-  type: NType;
+  type: string;
+  category: Category;
   title: string;
   description: string;
   meta?: Record<string, any>;
@@ -21,18 +23,25 @@ interface Notif {
   created_at: string;
 }
 
-const typeConfig: Record<string, { icon: React.ComponentType<{ className?: string }>; color: string }> = {
-  task:     { icon: CheckSquare,    color: "text-blue-500"            },
-  deadline: { icon: AlertTriangle,  color: "text-red-500"             },
-  payment:  { icon: DollarSign,     color: "text-green-500"           },
-  message:  { icon: MessageSquare,  color: "text-purple-500"          },
-  system:   { icon: Settings,       color: "text-muted-foreground"    },
-  client:   { icon: User,           color: "text-gold"                },
+interface Page { data: Notif[]; total: number; counts: Record<string, number>; last_page: number }
+
+const CATEGORY: Record<Category, { label: string; icon: React.ComponentType<{ className?: string }>; color: string; ring: string }> = {
+  payments:  { label: "Payments",  icon: Wallet,         color: "text-emerald-500", ring: "bg-emerald-500/10" },
+  deadlines: { label: "Deadlines", icon: AlertTriangle,  color: "text-red-500",     ring: "bg-red-500/10" },
+  tasks:     { label: "Tasks",     icon: CheckSquare,    color: "text-blue-500",    ring: "bg-blue-500/10" },
+  messages:  { label: "Messages",  icon: MessageSquare,  color: "text-violet-500",  ring: "bg-violet-500/10" },
+  approvals: { label: "Approvals", icon: ClipboardCheck, color: "text-amber-500",   ring: "bg-amber-500/10" },
+  system:    { label: "System",    icon: Settings,       color: "text-muted-foreground", ring: "bg-muted" },
 };
 
+const TABS: { value: Filter; label: string }[] = [
+  { value: "all", label: "All" }, { value: "unread", label: "Unread" },
+  { value: "payments", label: "Payments" }, { value: "deadlines", label: "Deadlines" }, { value: "tasks", label: "Tasks" },
+  { value: "messages", label: "Messages" }, { value: "approvals", label: "Approvals" }, { value: "system", label: "System" },
+];
+
 function timeAgo(ts: string): string {
-  const diff = Date.now() - new Date(ts).getTime();
-  const mins  = Math.floor(diff / 60000);
+  const mins = Math.floor((Date.now() - new Date(ts).getTime()) / 60000);
   if (mins < 1) return "Just now";
   if (mins < 60) return `${mins} min ago`;
   const hrs = Math.floor(mins / 60);
@@ -42,58 +51,46 @@ function timeAgo(ts: string): string {
 }
 
 export default function Notifications() {
-  const [items, setItems]   = useState<Notif[]>([]);
+  const [page, setPage] = useState<Page>({ data: [], total: 0, counts: {}, last_page: 1 });
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState<NFilter>("all");
-  const [visible, setVisible] = useState(15);
+  const [filter, setFilter] = useState<Filter>("all");
+  const [pageNo, setPageNo] = useState(1);
+  const [perPage, setPerPage] = useState(10);
+  const [tick, setTick] = useState(0);
 
-  useEffect(() => {
-    api.getNotifications()
-      .then((data) => setItems(data.map((n) => ({
-        id: n.id,
-        type: (n as any).type ?? "system",
-        title: n.title,
-        description: (n as any).description ?? (n as any).message ?? "",
-        meta: (n as any).meta,
-        action_url: (n as any).action_url ?? null,
-        read: (n as any).read ?? n.is_read ?? false,
-        created_at: n.created_at,
-      }) as Notif)))
+  const load = useCallback(() => {
+    setLoading(true);
+    const q = new URLSearchParams({ page: String(pageNo), per_page: String(perPage) });
+    if (filter === "unread") q.set("unread", "1");
+    else if (filter !== "all") q.set("category", filter);
+    api.request<any>(`/notifications?${q.toString()}`)
+      .then((res) => setPage({
+        total: res.total ?? 0, counts: res.counts ?? {}, last_page: res.last_page ?? 1,
+        data: (res.data ?? []).map((n: any): Notif => ({
+          id: n.id, type: n.type ?? "system", category: (n.category ?? "system") as Category, title: n.title,
+          description: n.description ?? n.message ?? "", meta: n.meta, action_url: n.action_url ?? null, read: !!n.read, created_at: n.created_at,
+        })),
+      }))
       .catch(() => {})
       .finally(() => setLoading(false));
-  }, []);
+  }, [filter, pageNo, perPage]);
 
-  const unreadCount = items.filter((n) => !n.read).length;
+  useEffect(() => { load(); }, [load, tick]);
+
+  const unread = page.counts.unread ?? 0;
 
   async function markAllRead() {
     await api.markAllNotificationsRead().catch(() => {});
-    setItems((prev) => prev.map((n) => ({ ...n, read: true })));
+    setTick((t) => t + 1);
   }
-
-  async function markRead(id: number) {
-    if (items.find((n) => n.id === id)?.read) return;
-    await api.markNotificationRead(id).catch(() => {});
-    setItems((prev) => prev.map((n) => n.id === id ? { ...n, read: true } : n));
-  }
-
   async function openNotif(n: Notif) {
-    await markRead(n.id);
+    if (!n.read) { await api.markNotificationRead(n.id).catch(() => {}); setPage((p) => ({ ...p, data: p.data.map((x) => x.id === n.id ? { ...x, read: true } : x) })); }
     if (n.action_url) router.visit(n.action_url);
   }
-
   async function dismiss(id: number) {
     await api.dismissNotification(id).catch(() => {});
-    setItems((prev) => prev.filter((n) => n.id !== id));
+    setTick((t) => t + 1);
   }
-
-  const filtered = items.filter((n) => {
-    if (filter === "unread")   return !n.read;
-    if (filter === "deadline") return n.type === "deadline";
-    if (filter === "system")   return n.type === "system";
-    return true;
-  });
-
-  const shown = filtered.slice(0, visible);
 
   return (
     <AppLayout>
@@ -101,113 +98,67 @@ export default function Notifications() {
       <PageHeader
         eyebrow="Engagement"
         title="Notifications"
-        description="Deadline alerts, task updates, and activity feed"
-        actions={
-          unreadCount > 0 ? (
-            <Button variant="outline" size="sm" onClick={markAllRead}>
-              <Check className="h-4 w-4 mr-2" /> Mark all read
-            </Button>
-          ) : undefined
-        }
+        description="Payments, deadlines, tasks, messages and approvals in one place"
+        actions={unread > 0 ? <Button variant="outline" size="sm" onClick={markAllRead}><Check className="h-4 w-4 mr-2" /> Mark all read</Button> : undefined}
       />
 
-      <div className="px-4 py-4 sm:px-8 sm:py-5 space-y-4">
-        {/* Filter tabs */}
-        <div className="flex items-center gap-2">
-          {(["all", "unread", "deadline", "system"] as NFilter[]).map((f) => (
-            <button
-              key={f}
-              onClick={() => { setFilter(f); setVisible(15); }}
-              className={`px-4 py-1.5 rounded-full text-sm font-medium border transition-colors capitalize ${
-                filter === f ? "bg-gold text-black border-gold" : "border-border text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              {f}
-              {f === "unread" && unreadCount > 0 && (
-                <Badge variant="destructive" className="ml-2 h-4 text-[10px] px-1">{unreadCount}</Badge>
-              )}
-            </button>
-          ))}
+      <div className="space-y-4 px-4 py-4 sm:px-8 sm:py-5">
+        {/* Filter tabs: one scrolling row, badge = how many in that group */}
+        <div className="no-scrollbar flex flex-nowrap items-center gap-2 overflow-x-auto pb-1">
+          {TABS.map((t) => {
+            const n = t.value === "all" ? page.counts.all : page.counts[t.value];
+            const active = filter === t.value;
+            return (
+              <button key={t.value} onClick={() => { setFilter(t.value); setPageNo(1); }}
+                className={`flex shrink-0 items-center gap-1.5 rounded-full border px-4 py-1.5 text-sm font-medium transition-colors ${active ? "border-gold bg-gold text-black shadow-3d" : "border-border text-muted-foreground hover:text-foreground"}`}>
+                {t.label}
+                {!!n && <span className={`rounded-full px-1.5 text-[10px] font-semibold ${t.value === "unread" && !active ? "bg-destructive text-destructive-foreground" : active ? "bg-black/15" : "bg-muted"}`}>{n}</span>}
+              </button>
+            );
+          })}
         </div>
 
-        {loading ? (
-          <div className="flex items-center justify-center py-20">
-            <Loader2 className="h-7 w-7 animate-spin text-gold" />
-          </div>
-        ) : (
-          <>
-            <div className="space-y-1">
-              {shown.length === 0 ? (
-                <div className="py-16 text-center text-muted-foreground text-sm">
-                  {filter === "unread" ? "All caught up — no unread notifications." : "No notifications in this category."}
-                </div>
-              ) : (
-                shown.map((n) => {
-                  const cfg = typeConfig[n.type] ?? typeConfig.system;
-                  const Icon = cfg.icon;
-                  return (
-                    <div
-                      key={n.id}
-                      onClick={() => openNotif(n)}
-                      className={`flex items-start gap-4 p-4 rounded-lg border cursor-pointer transition-colors ${
-                        !n.read ? "bg-muted/20 border-border" : "bg-transparent border-transparent hover:border-border"
-                      }`}
-                    >
-                      <div className={`mt-0.5 flex-shrink-0 ${cfg.color}`}>
-                        <Icon className="h-5 w-5" />
+        <div className="glass overflow-hidden rounded-2xl">
+          {loading && page.data.length === 0 ? (
+            <div className="flex items-center justify-center py-20"><Loader2 className="h-7 w-7 animate-spin text-gold" /></div>
+          ) : page.data.length === 0 ? (
+            <div className="flex flex-col items-center gap-2 py-16 text-sm text-muted-foreground"><Bell className="h-8 w-8 opacity-30" />{filter === "unread" ? "All caught up. No unread notifications." : "Nothing in this group."}</div>
+          ) : (
+            <div className={`divide-y divide-border/60 ${loading ? "opacity-60" : ""}`}>
+              {page.data.map((n) => {
+                const cfg = CATEGORY[n.category] ?? CATEGORY.system;
+                const Icon = cfg.icon;
+                return (
+                  <div key={n.id} onClick={() => openNotif(n)}
+                    className={`group flex cursor-pointer items-start gap-4 px-4 py-3.5 transition-colors hover:bg-muted/40 ${!n.read ? "bg-gold/5" : ""}`}>
+                    <div className={`mt-0.5 grid h-9 w-9 flex-shrink-0 place-items-center rounded-xl shadow-3d ${cfg.ring} ${cfg.color}`}><Icon className="h-4.5 w-4.5" /></div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className={`text-sm ${!n.read ? "font-semibold text-foreground" : "font-medium text-foreground/80"}`}>{n.title}</span>
+                        {!n.read && <span className="h-2 w-2 flex-shrink-0 rounded-full bg-gold" />}
+                        <Badge variant="outline" className="text-[10px]">{cfg.label}</Badge>
+                        {n.meta?.role && <span className="rounded border border-border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">{n.meta.role}</span>}
                       </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className={`text-sm ${!n.read ? "font-semibold text-foreground" : "font-medium text-foreground/80"}`}>
-                            {n.title}
-                          </span>
-                          {!n.read && <span className="h-2 w-2 rounded-full bg-gold flex-shrink-0" />}
-                          {n.meta?.role && (
-                            <span className="text-[10px] px-1.5 py-0.5 rounded border border-border text-muted-foreground font-mono">
-                              {n.meta.role}
-                            </span>
-                          )}
+                      <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{n.description}</p>
+                      {(n.meta?.days_remaining ?? 0) > 0 && (
+                        <div className="mt-1 flex items-center gap-3 text-[11px]">
+                          {n.meta?.docket_number && <span className="font-mono text-muted-foreground">{n.meta.docket_number}</span>}
+                          <span className={(n.meta?.days_remaining ?? 0) <= 3 ? "font-medium text-destructive" : "text-amber-500"}>{n.meta?.days_remaining} day{n.meta?.days_remaining !== 1 ? "s" : ""} left</span>
                         </div>
-                        <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">{n.description}</p>
-                        {(n.meta?.days_remaining ?? 0) > 0 && (
-                          <div className="mt-1 flex items-center gap-3 text-[11px]">
-                            {n.meta?.docket_number && (
-                              <span className="font-mono text-muted-foreground">{n.meta.docket_number}</span>
-                            )}
-                            <span className={(n.meta?.days_remaining ?? 0) <= 3 ? "text-destructive font-medium" : "text-amber-500"}>
-                              {n.meta?.days_remaining} day{n.meta?.days_remaining !== 1 ? "s" : ""} left
-                            </span>
-                          </div>
-                        )}
-                        {(n.meta?.days_overdue ?? 0) > 0 && (
-                          <div className="mt-1 text-[11px] text-destructive font-medium">
-                            {n.meta?.days_overdue} day{n.meta?.days_overdue !== 1 ? "s" : ""} overdue
-                          </div>
-                        )}
-                        <span className="text-[11px] text-muted-foreground/60 mt-1 block">{timeAgo(n.created_at)}</span>
-                      </div>
-                      <button
-                        onClick={(e) => { e.stopPropagation(); dismiss(n.id); }}
-                        className="flex-shrink-0 mt-0.5 p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
+                      )}
+                      {(n.meta?.days_overdue ?? 0) > 0 && <div className="mt-1 text-[11px] font-medium text-destructive">{n.meta?.days_overdue} day{n.meta?.days_overdue !== 1 ? "s" : ""} overdue</div>}
+                      <span className="mt-1 block text-[11px] text-muted-foreground/60">{timeAgo(n.created_at)}</span>
                     </div>
-                  );
-                })
-              )}
+                    <button onClick={(e) => { e.stopPropagation(); dismiss(n.id); }} aria-label="Dismiss"
+                      className="mt-0.5 flex-shrink-0 rounded p-1 text-muted-foreground opacity-60 hover:bg-muted hover:text-foreground group-hover:opacity-100"><X className="h-3.5 w-3.5" /></button>
+                  </div>
+                );
+              })}
             </div>
-
-            {visible < filtered.length && (
-              <button
-                onClick={() => setVisible((v) => v + 15)}
-                className="w-full py-2 text-sm text-muted-foreground hover:text-foreground border border-dashed border-border rounded-lg"
-              >
-                Load more ({filtered.length - visible} remaining)
-              </button>
-            )}
-          </>
-        )}
+          )}
+          <MiniPager page={pageNo} totalPages={Math.max(1, page.last_page)} pageSize={perPage} total={page.total}
+            onPageChange={setPageNo} onPageSizeChange={(n) => { setPerPage(n); setPageNo(1); }} sizeOptions={[10, 25, 50]} />
+        </div>
       </div>
     </AppLayout>
   );

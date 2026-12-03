@@ -19,11 +19,12 @@ export default function PortalAudit() {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [loading, setLoading] = useState(true);
+  const [perPage, setPerPage] = useState(25);
 
   useEffect(() => {
     const t = window.setTimeout(() => {
       setLoading(true);
-      const p = new URLSearchParams({ page: String(page), per_page: "30" });
+      const p = new URLSearchParams({ page: String(page), per_page: String(perPage) });
       if (userId) p.set("user_id", userId);
       if (search.trim()) p.set("search", search.trim());
       if (from) p.set("from", from);
@@ -31,7 +32,7 @@ export default function PortalAudit() {
       api.request<Data>(`/my-portal/audit?${p}`).then(setData).catch(() => setData(null)).finally(() => setLoading(false));
     }, 250);
     return () => window.clearTimeout(t);
-  }, [page, userId, search, from, to]);
+  }, [page, userId, search, from, to, perPage]);
 
   return (
     <AppLayout>
@@ -50,10 +51,16 @@ export default function PortalAudit() {
             <input type="date" value={from} onChange={(e) => { setFrom(e.target.value); setPage(1); }} className="h-8 rounded-md border border-border bg-background/70 px-1.5 text-xs" />
             <span className="text-muted-foreground">–</span>
             <input type="date" value={to} onChange={(e) => { setTo(e.target.value); setPage(1); }} className="h-8 rounded-md border border-border bg-background/70 px-1.5 text-xs" />
+            <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              Rows
+              <select value={perPage} onChange={(e) => { setPerPage(Number(e.target.value)); setPage(1); }} className="h-8 rounded-md border border-border bg-background/70 px-2 text-xs">
+                {[10, 25, 50, 100].map((size) => <option key={size} value={size}>{size}</option>)}
+              </select>
+            </label>
           </div>
           <TableCard footer={data && data.total > 0 && (
             <div className="flex items-center justify-between px-4 py-1.5 text-xs text-muted-foreground">
-              <span>{data.total.toLocaleString("en-IN")} entries</span>
+              <span>{data.total.toLocaleString("en-IN")} entries · retained 7 days</span>
               <div className="flex items-center gap-1">
                 <Button size="sm" variant="outline" className="h-7" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>Prev</Button>
                 <span className="px-1">{data.current_page}/{data.last_page}</span>

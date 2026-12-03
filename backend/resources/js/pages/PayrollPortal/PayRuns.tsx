@@ -48,6 +48,8 @@ export default function PayrollPortalPayRuns() {
   const [editReimbursements, setEditReimbursements] = useState("");
   const [editHours, setEditHours] = useState("");
   const [editTds, setEditTds] = useState("");
+  const [editConveyance, setEditConveyance] = useState("");
+  const [editFestive, setEditFestive] = useState("");
   const [breakdownSlip, setBreakdownSlip] = useState<any | null>(null);
   const [bankAdvicePreview, setBankAdvicePreview] = useState<any | null>(null);
   const [bankAdviceBusy, setBankAdviceBusy] = useState(false);
@@ -201,7 +203,9 @@ export default function PayrollPortalPayRuns() {
   async function saveSlipEdit() {
     if (!editSlip || !selectedRun) return;
     await run(async () => {
-      await api.updatePayslip(editSlip.id, { reimbursements: Number(editReimbursements || 0), hours_logged: editHours || undefined, tds: Number(editSlip.gross_salary || 0) * Number(editTds || 0) / 100 });
+      await api.updatePayslip(editSlip.id, { reimbursements: Number(editReimbursements || 0), hours_logged: editHours || undefined, tds: Number(editSlip.gross_salary || 0) * Number(editTds || 0) / 100,
+        // One-off earnings: sent only when the box holds a number, otherwise the payslip keeps what it has.
+        ...(editConveyance !== "" ? { conveyance_allowance: Number(editConveyance) } : {}), ...(editFestive !== "" ? { festive_bonus: Number(editFestive) } : {}) });
       const data = await api.getPayrollRun(selectedRun.id);
       setSlips(data.payslips || []);
     }, "Draft payslip updated.");
@@ -406,7 +410,7 @@ export default function PayrollPortalPayRuns() {
                                 </td>
                                 {canEditSelectedRun && (
                                   <td className="px-3 py-2.5">
-                                    <Button size="sm" variant="outline" className="h-6 text-[10px] mr-1" disabled={busy} onClick={() => { setEditSlip(s); setEditReimbursements(String(s.reimbursements || 0)); setEditHours(s.hours_logged_minutes == null ? "" : hoursFmt(s.hours_logged_minutes)); setEditTds(String((Number(s.tds || 0) / Math.max(1, Number(s.gross_salary || 0)) * 100).toFixed(2))); }}><Pencil className="h-3 w-3 mr-1" />Edit</Button>
+                                    <Button size="sm" variant="outline" className="h-6 text-[10px] mr-1" disabled={busy} onClick={() => { setEditSlip(s); setEditConveyance(String((s.components || []).find((c: any) => c.code === "CONVEYANCE")?.amount ?? 0)); setEditFestive(String((s.components || []).find((c: any) => c.code === "FESTIVE_BONUS")?.amount ?? 0)); setEditReimbursements(String(s.reimbursements || 0)); setEditHours(s.hours_logged_minutes == null ? "" : hoursFmt(s.hours_logged_minutes)); setEditTds(String((Number(s.tds || 0) / Math.max(1, Number(s.gross_salary || 0)) * 100).toFixed(2))); }}><Pencil className="h-3 w-3 mr-1" />Edit</Button>
                                     {isPublishable && <Button size="sm" variant="outline" className="h-6 text-[10px] mr-1 text-green-700 border-green-300" disabled={busy} onClick={() => setSignTarget({ kind: "slip", slip: s })}><BadgeCheck className="h-3 w-3 mr-1" />Sign</Button>}
                                     {s.employee_id && <button onClick={() => api.downloadSalaryCertificate(s.employee_id).catch((e) => flash(e.message))} className="inline-flex h-6 items-center rounded border border-border px-2 text-[10px]">Certificate</button>}
                                     {isDraft && (s.withheld ? (
@@ -482,6 +486,10 @@ export default function PayrollPortalPayRuns() {
             <div className="flex items-center justify-between"><h2 className="font-display text-lg font-semibold">Edit draft payslip</h2><button onClick={() => setEditSlip(null)}><X className="h-5 w-5 text-muted-foreground" /></button></div>
             <p className="text-xs text-muted-foreground">{editSlip.employee_name}. Enter hours as <code>[hh]:[mm]</code>. Monthly shortages are carried into the annual April reconciliation; overtime is not paid.</p>
             <label className="block text-xs">Reimbursement (₹)<input type="number" min="0" step="0.01" value={editReimbursements} onChange={e => setEditReimbursements(e.target.value)} className="mt-1 w-full h-8 rounded border border-border bg-background px-2 text-xs" /></label>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block text-xs">Conveyance allowance (₹)<input type="number" min="0" step="0.01" value={editConveyance} onChange={e => setEditConveyance(e.target.value)} className="mt-1 w-full h-8 rounded border border-border bg-background px-2 text-xs" /></label>
+              <label className="block text-xs">Festive bonus (₹)<input type="number" min="0" step="0.01" value={editFestive} onChange={e => setEditFestive(e.target.value)} className="mt-1 w-full h-8 rounded border border-border bg-background px-2 text-xs" /></label>
+            </div>
             <label className="block text-xs">Hours logged<input placeholder="181:00" value={editHours} onChange={e => setEditHours(e.target.value)} className="mt-1 w-full h-8 rounded border border-border bg-background px-2 text-xs" /></label>
             <label className="block text-xs">TDS (%)<input type="number" min="0" max="100" step="0.01" value={editTds} onChange={e => setEditTds(e.target.value)} className="mt-1 w-full h-8 rounded border border-border bg-background px-2 text-xs" /></label>
             <div className="flex gap-2"><Button className="bg-gold hover:bg-gold/90 text-black flex-1" disabled={busy} onClick={saveSlipEdit}>Save changes</Button><Button variant="outline" onClick={() => setEditSlip(null)}>Cancel</Button></div>

@@ -43,13 +43,12 @@ export default function AuditLogs() {
   const [subjectType, setSubjectType] = useState("");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
+  const [perPage, setPerPage] = useState(50);
 
-  const PER_PAGE = 50;
-
-  const load = useCallback(async (pg: number, s: string, st: string, df: string, dt: string) => {
+  const load = useCallback(async (pg: number, s: string, st: string, df: string, dt: string, size = perPage) => {
     setLoading(true);
     try {
-      const params = new URLSearchParams({ per_page: String(PER_PAGE), page: String(pg) });
+      const params = new URLSearchParams({ per_page: String(size), page: String(pg) });
       if (s) params.set("search", s);
       if (st) params.set("subject_type", st);
       if (df) params.set("date_from", df);
@@ -60,7 +59,7 @@ export default function AuditLogs() {
       setLastPage(res.last_page ?? 1);
     } catch { /* forbidden or network error */ }
     finally { setLoading(false); }
-  }, []);
+  }, [perPage]);
 
   useEffect(() => { load(1, search, subjectType, dateFrom, dateTo); }, []);
 
@@ -82,6 +81,7 @@ export default function AuditLogs() {
 
   function applyFilters() { setPage(1); load(1, search, subjectType, dateFrom, dateTo); }
   function goPage(pg: number) { setPage(pg); load(pg, search, subjectType, dateFrom, dateTo); }
+  function changePerPage(size: number) { setPerPage(size); setPage(1); load(1, search, subjectType, dateFrom, dateTo, size); }
 
   const inputCls = "h-9 rounded-md border border-border bg-background px-3 text-sm focus:outline-none focus:ring-1 focus:ring-gold";
 
@@ -137,6 +137,12 @@ export default function AuditLogs() {
             className="h-9 px-4 rounded-md border border-border text-sm text-muted-foreground hover:text-foreground transition-colors">
             Clear
           </button>
+          <label className="flex items-center gap-2 text-xs text-muted-foreground">
+            Rows
+            <select value={perPage} onChange={e => changePerPage(Number(e.target.value))} className={`${inputCls} w-20`}>
+              {[25, 50, 100].map(size => <option key={size} value={size}>{size}</option>)}
+            </select>
+          </label>
           <span className="text-xs text-muted-foreground ml-auto">{total.toLocaleString()} entries</span>
         </div>
 

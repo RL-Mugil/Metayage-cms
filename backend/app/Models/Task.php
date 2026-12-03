@@ -22,6 +22,7 @@ class Task extends Model
         'due_date',
         'actual_hours',
         'status',
+        'owner',
         'dependencies',
         'tags',
         'recurring',
@@ -61,6 +62,34 @@ class Task extends Model
     public function project(): BelongsTo
     {
         return $this->belongsTo(Project::class);
+    }
+
+    /**
+     * The task as a client may see it: what it is, whose it is and when, never the firm's internal
+     * working (assignee, reviewer, hours, notes). Client-owned tasks can be acted on; firm tasks only asked about.
+     *
+     * @return array<string, mixed>
+     */
+    public function clientView(): array
+    {
+        $docket = $this->project?->docket_number;
+        $tags = (array) ($this->tags ?? []);
+
+        return [
+            'id' => $this->id,
+            'title' => $this->title,
+            'status' => $this->status,
+            'priority' => $this->priority,
+            'due_date' => $this->due_date?->toDateString(),
+            'owner' => $this->owner === 'client' ? 'client' : 'firm',
+            'project_id' => $this->project_id,
+            'project' => $this->project ? ['id' => $this->project->id, 'docket_number' => $docket, 'project_name' => $this->project->project_name] : null,
+            'service' => \App\Support\ServiceExplainer::fromDocket($docket),
+            // A firm task that is "upload <document>" is a document the firm will add: the client can ask for it.
+            'document_label' => ! empty($tags['required_document_category']) ? ($tags['context_label'] ?? null) : null,
+            'description' => $this->owner === 'client' ? $this->description : null,
+            'documents' => $this->owner === 'client' ? $this->documents->map(fn ($d) => ['id' => $d->id, 'file_name' => $d->file_name])->values() : [],
+        ];
     }
 
     public function assignee(): BelongsTo

@@ -7,6 +7,7 @@ use App\Models\Client;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 
 /**
  * A client's own audit log (for their logins with "Audit log"): what their users did in the
@@ -44,6 +45,7 @@ class ClientAuditController extends Controller
         $members = User::whereIn('id', $client->portalUserIds() ?: [0])->get(['id', 'name', 'email']);
         $memberIds = $members->pluck('id')->all();
         $query = AuditLog::query()->with('user:id,name')
+            ->where('created_at', '>=', Carbon::now()->subDays(7))
             ->where(fn ($q) => $q->whereIn('user_id', $memberIds ?: [0])
                 // Changes to their logins and designations made by the firm.
                 ->orWhere(fn ($w) => $w->where('subject_type', 'Client')->where('subject_id', $client->id)

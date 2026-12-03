@@ -1,5 +1,7 @@
 import { Head, usePage } from "@inertiajs/react";
-import { useEffect, useState } from "react";
+import { ServiceLine } from "@/components/service-line";
+import { DataTable3D, type Column } from "@/components/modern/data-table-3d";
+import { useEffect, useMemo, useState } from "react";
 import { CheckCircle, XCircle, Clock, DollarSign, Calendar, AlertTriangle, Filter, Loader2, Plus, X, Search, Paperclip, Pencil, Undo2 } from "lucide-react";
 import AppLayout from "@/layouts/AppLayout";
 import { PageHeader } from "@/components/page-header";
@@ -63,6 +65,9 @@ export default function Approvals() {
   const [error, setError] = useState("");
   const [activeTab, setActiveTab] = useState<"pending" | "approved" | "rejected" | "cancelled">("pending");
   const [filterType, setFilterType] = useState<ApprovalType | "All">("All");
+  const [page, setPage] = useState(1);
+  const [sort, setSort] = useState<{ key: "type" | "requester" | "submitted" | "urgency"; direction: "asc" | "desc" }>({ key: "submitted", direction: "desc" });
+  const PAGE_SIZE = 10;
 
   // New/Edit approval modal (firm side) — editTarget null = creating, set = editing
   const [showNew, setShowNew] = useState(false);
@@ -93,7 +98,7 @@ export default function Approvals() {
     : ["All", "Leave", "Expense", "Client", "Colleague"];
 
   const load = () => {
-    api.getApprovals()
+    api.getApprovals(new URLSearchParams({ per_page: "500" }))
       .then((data) => setItems(data as unknown as Approval[]))
       .catch((e) => setError(e.message || "Failed to load approvals."))
       .finally(() => setLoading(false));
@@ -224,6 +229,47 @@ export default function Approvals() {
   const filtered = items.filter(
     (a) => a.status === activeTab && (filterType === "All" || a.type === filterType)
   );
+  const columns: Column<Approval>[] = [
+    { key: "type", header: "Type", sortValue: (a) => a.type, render: (a) => (
+      <>
+        <span className={`px-2 py-0.5 rounded text-xs font-medium border ${typeColors[a.type]}`}>{a.type}</span>
+        {a.kind && <span className="ml-1 px-1.5 py-0.5 rounded text-[10px] font-medium border border-border text-muted-foreground capitalize">{a.kind}</span>}
+      </>) },
+    { key: "requester", header: "Requester", sortValue: (a) => a.requester, className: "font-medium", render: (a) => a.requester },
+    { key: "details", header: "Details", render: (a) => (
+      <div className="max-w-[420px]">
+        <div>{a.description}</div>
+        {a.project && <div className="text-xs text-muted-foreground mt-0.5"><ServiceLine docket={a.project.docket_number} /></div>}
+        {a.amount && <div className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5"><DollarSign className="h-3 w-3" />{a.amount}</div>}
+        {a.from_date && <div className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5"><Calendar className="h-3 w-3" />{String(a.from_date).slice(0, 10)} → {String(a.to_date).slice(0, 10)}</div>}
+        {(a.documents?.length ?? 0) > 0 && (
+          <div className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5" title={a.documents!.map((d) => d.file_name).join(", ")}>
+            <Paperclip className="h-3 w-3" />{a.documents!.length} document{a.documents!.length > 1 ? "s" : ""}
+          </div>
+        )}
+        {a.comments && <div className="text-xs text-muted-foreground mt-0.5 italic">"{a.comments}"</div>}
+      </div>) },
+    { key: "submitted", header: "Submitted", sortValue: (a) => a.submitted, className: "text-muted-foreground text-xs", render: (a) => a.submitted },
+    { key: "urgency", header: "Urgency", sortValue: (a) => (a.urgency === "High" ? 0 : 1), render: (a) => a.urgency === "High"
+      ? <div className="flex items-center gap-1 text-red-500 text-xs font-medium"><AlertTriangle className="h-3 w-3" /> High</div>
+      : <span className="text-xs text-muted-foreground">Normal</span> },
+    { key: "actions", header: activeTab === "pending" ? "Actions" : "Resolved", render: (a) => activeTab !== "pending" ? <span className="text-xs text-muted-foreground capitalize">{a.status}</span> : (
+      <div className="flex flex-col gap-1.5 items-start">
+        {canAct(a) && (
+          <div className="flex gap-2">
+            <Button size="sm" className="h-7 px-3 bg-green-600 hover:bg-green-700 text-white text-xs" onClick={() => { setResolveTarget({ item: a, action: "Approved" }); setResolveComment(""); }}><CheckCircle className="h-3 w-3 mr-1" /> Approve</Button>
+            <Button size="sm" variant="outline" className="h-7 px-3 text-xs border-red-200 text-red-600 hover:bg-red-50" onClick={() => { setResolveTarget({ item: a, action: "Rejected" }); setResolveComment(""); }}><XCircle className="h-3 w-3 mr-1" /> Reject</Button>
+          </div>
+        )}
+        {a.can_manage && (
+          <div className="flex gap-2">
+            <Button size="sm" variant="outline" className="h-7 px-3 text-xs" onClick={() => openEditApproval(a)}><Pencil className="h-3 w-3 mr-1" /> Edit</Button>
+            <Button size="sm" variant="outline" className="h-7 px-3 text-xs border-red-200 text-red-600 hover:bg-red-50" onClick={() => setRevokeTarget(a)}><Undo2 className="h-3 w-3 mr-1" /> Revoke</Button>
+          </div>
+        )}
+        {!canAct(a) && !a.can_manage && <span className="text-xs text-muted-foreground">{a.type === "Client" && !isClientUser ? "Awaiting client" : a.type === "Colleague" ? "Awaiting colleague" : "View only"}</span>}
+      </div>) },
+  ];
 
   const pendingCount = items.filter((a) => a.status === "pending").length;
   const approvedWeek = items.filter((a) => a.status === "approved").length;
@@ -499,9 +545,9 @@ export default function Approvals() {
         <div className="flex items-center justify-between">
           <div className="flex gap-1 border border-border rounded-lg p-1 bg-muted/30">
             {(["pending", "approved", "rejected", "cancelled"] as const).map((tab) => (
-              <button
-                key={tab}
-                onClick={() => setActiveTab(tab)}
+                <button
+                  key={tab}
+                  onClick={() => { setActiveTab(tab); setPage(1); }}
                 className={`px-4 py-1.5 rounded text-sm font-medium capitalize transition-colors ${
                   activeTab === tab ? "bg-background shadow-sm text-foreground" : "text-muted-foreground hover:text-foreground"
                 }`}
@@ -516,7 +562,7 @@ export default function Approvals() {
               {filterTypes.map((t) => (
                 <button
                   key={t}
-                  onClick={() => setFilterType(t)}
+                  onClick={() => { setFilterType(t); setPage(1); }}
                   className={`px-3 py-1 rounded text-xs font-medium border transition-colors ${
                     filterType === t ? "bg-gold text-black border-gold" : "border-border text-muted-foreground hover:text-foreground"
                   }`}
@@ -529,125 +575,11 @@ export default function Approvals() {
         </div>
 
         {/* Table */}
-        <Card className="border-border">
-          <CardContent className="p-0">
-            {loading ? (
-              <div className="flex items-center justify-center py-16">
-                <Loader2 className="h-8 w-8 animate-spin text-gold" />
-              </div>
-            ) : filtered.length === 0 ? (
-              <div className="py-16 text-center text-muted-foreground text-sm">No {activeTab} approvals</div>
-            ) : (
-              <table className="w-full text-sm">
-                <thead className="bg-muted/40 text-xs uppercase tracking-wider text-muted-foreground">
-                  <tr>
-                    <th className="px-4 py-3 text-left">Type</th>
-                    <th className="px-4 py-3 text-left">Requester</th>
-                    <th className="px-4 py-3 text-left">Details</th>
-                    <th className="px-4 py-3 text-left">Submitted</th>
-                    <th className="px-4 py-3 text-left">Urgency</th>
-                    {activeTab === "pending" ? (
-                      <th className="px-4 py-3 text-left">Actions</th>
-                    ) : (
-                      <th className="px-4 py-3 text-left">Resolved</th>
-                    )}
-                  </tr>
-                </thead>
-                <tbody className="table-rows-3d">
-                  {filtered.map((a) => (
-                    <tr key={`${a.type}-${a.id}`} className="border-t border-border hover:bg-muted/30">
-                      <td className="px-4 py-3">
-                        <span className={`px-2 py-0.5 rounded text-xs font-medium border ${typeColors[a.type]}`}>
-                          {a.type}
-                        </span>
-                        {a.kind && (
-                          <span className="ml-1 px-1.5 py-0.5 rounded text-[10px] font-medium border border-border text-muted-foreground capitalize">
-                            {a.kind}
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 font-medium">{a.requester}</td>
-                      <td className="px-4 py-3">
-                        <div>{a.description}</div>
-                        {a.project && (
-                          <div className="text-xs text-muted-foreground font-mono mt-0.5">
-                            {a.project.docket_number}
-                          </div>
-                        )}
-                        {a.amount && (
-                          <div className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
-                            <DollarSign className="h-3 w-3" />{a.amount}
-                          </div>
-                        )}
-                        {a.from_date && (
-                          <div className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
-                            <Calendar className="h-3 w-3" />{String(a.from_date).slice(0, 10)} → {String(a.to_date).slice(0, 10)}
-                          </div>
-                        )}
-                        {(a.documents?.length ?? 0) > 0 && (
-                          <div className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5"
-                            title={a.documents!.map((d) => d.file_name).join(", ")}>
-                            <Paperclip className="h-3 w-3" />{a.documents!.length} document{a.documents!.length > 1 ? "s" : ""}
-                          </div>
-                        )}
-                        {a.comments && (
-                          <div className="text-xs text-muted-foreground mt-0.5 italic">"{a.comments}"</div>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-muted-foreground text-xs">{a.submitted}</td>
-                      <td className="px-4 py-3">
-                        {a.urgency === "High" ? (
-                          <div className="flex items-center gap-1 text-red-500 text-xs font-medium">
-                            <AlertTriangle className="h-3 w-3" /> High
-                          </div>
-                        ) : (
-                          <span className="text-xs text-muted-foreground">Normal</span>
-                        )}
-                      </td>
-                      {activeTab === "pending" ? (
-                        <td className="px-4 py-3">
-                          <div className="flex flex-col gap-1.5 items-start">
-                            {canAct(a) && (
-                              <div className="flex gap-2">
-                                <Button size="sm" className="h-7 px-3 bg-green-600 hover:bg-green-700 text-white text-xs" onClick={() => { setResolveTarget({ item: a, action: "Approved" }); setResolveComment(""); }}>
-                                  <CheckCircle className="h-3 w-3 mr-1" /> Approve
-                                </Button>
-                                <Button size="sm" variant="outline" className="h-7 px-3 text-xs border-red-200 text-red-600 hover:bg-red-50" onClick={() => { setResolveTarget({ item: a, action: "Rejected" }); setResolveComment(""); }}>
-                                  <XCircle className="h-3 w-3 mr-1" /> Reject
-                                </Button>
-                              </div>
-                            )}
-                            {a.can_manage && (
-                              <div className="flex gap-2">
-                                <Button size="sm" variant="outline" className="h-7 px-3 text-xs" onClick={() => openEditApproval(a)}>
-                                  <Pencil className="h-3 w-3 mr-1" /> Edit
-                                </Button>
-                                <Button size="sm" variant="outline" className="h-7 px-3 text-xs border-red-200 text-red-600 hover:bg-red-50" onClick={() => setRevokeTarget(a)}>
-                                  <Undo2 className="h-3 w-3 mr-1" /> Revoke
-                                </Button>
-                              </div>
-                            )}
-                            {!canAct(a) && !a.can_manage && (
-                              <span className="text-xs text-muted-foreground">
-                                {a.type === "Client" && !isClientUser ? "Awaiting client"
-                                  : a.type === "Colleague" ? "Awaiting colleague"
-                                  : "View only"}
-                              </span>
-                            )}
-                          </div>
-                        </td>
-                      ) : (
-                        <td className="px-4 py-3 text-xs text-muted-foreground capitalize">
-                          {a.status}
-                        </td>
-                      )}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </CardContent>
-        </Card>
+        <DataTable3D<Approval> mode="client" className="h-[calc(100dvh-22rem)] min-h-[360px]" rows={filtered} loading={loading} densityKey="approvals"
+          rowKey={(a) => `${a.type}-${a.id}`} initialSort={{ sortBy: "submitted", sortDir: "desc" }} initialPerPage={10}
+          searchPlaceholder="Search requester, details…"
+          searchText={(a) => [a.requester, a.description, a.type, a.kind, a.project?.docket_number, a.comments].filter(Boolean).join(" ")}
+          empty={`No ${activeTab} approvals`} columns={columns} />
       </div>
     </AppLayout>
   );

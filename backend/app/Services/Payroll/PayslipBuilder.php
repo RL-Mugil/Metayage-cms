@@ -16,6 +16,7 @@ use App\Models\SalaryComponent;
 use App\Models\SalaryRevision;
 use App\Services\PayrollService;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Builds one employee's payslip for a period — shared by the monthly run
@@ -39,14 +40,10 @@ class PayslipBuilder
 
         return [
             'components' => SalaryComponent::activeOrdered(),
-            // LOP days per employee for this period from approved LOP leave requests.
-            'lop' => $only(LeaveRequest::where('status', 'Approved')
-                ->whereIn('leave_type', ['LOP', 'Loss of Pay'])
-                ->whereYear('from_date', $period->year)
-                ->whereMonth('from_date', $period->month))
-                ->selectRaw('employee_id, SUM(total_days) as lop_total')
-                ->groupBy('employee_id')
-                ->pluck('lop_total', 'employee_id'),
+            // LOP days per employee for this period. A leave crossing a month is
+            // split by business days so payroll never charges the whole request to
+            // the month containing from_date.
+            'lop' => $this->lopDaysForPeriod($period, $employeeId),
             // Approved claims not yet paid in any payslip.
             'claims' => $only(ExpenseClaim::where('status', 'Approved')->whereNull('payslip_id'))->get()->groupBy('employee_id'),
             // Excludes a loan already deducted for this exact period (a retried run).
@@ -60,27 +57,50 @@ class PayslipBuilder
         ];
     }
 
+    /** @return \Illuminate\Support\Collection<int, float> */
+    private function lopDaysForPeriod(Carbon $period, ?int $employeeId = null): \Illuminate\Support\Collection
+    {
+        $start = $period->copy()->startOfMonth();
+        $end = $period->copy()->endOfMonth();
+        $holidays = DB::table('public_holidays')->where('country', 'IN')->whereBetween('date', [$start->toDateString(), $end->toDateString()])
+            ->pluck('date')->map(fn ($date) => Carbon::parse($date)->toDateString())->flip();
+        $leaves = LeaveRequest::where('status', 'Approved')->whereIn('leave_type', ['LOP', 'Loss of Pay'])
+            ->whereDate('from_date', '<=', $end->toDateString())->whereDate('to_date', '>=', $start->toDateString())
+            ->when($employeeId, fn ($q) => $q->where('employee_id', $employeeId))->get();
+        $totals = collect();
+        foreach ($leaves as $leave) {
+            $day = Carbon::parse($leave->from_date)->max($start)->startOfDay();
+            $last = Carbon::parse($leave->to_date)->min($end)->startOfDay();
+            $days = 0;
+            for (; $day->lte($last); $day->addDay()) {
+                if (! $day->isWeekend() && ! $holidays->has($day->toDateString())) {
+                    $days++;
+                }
+            }
+            if ($days > 0) {
+                $totals[$leave->employee_id] = (float) ($totals[$leave->employee_id] ?? 0) + $days;
+            }
+        }
+
+        return $totals->map(fn ($days) => round($days, 1));
+    }
+
     /**
      * Computes the payslip without saving anything.
      *
      * @param  array<string, mixed>  $ctx  from context()
-     * @param  array{lop_days?: float|null, tds?: float|null, health_insurance?: float|null, other_deductions?: float|null}  $overrides
+     * @param  array{lop_days?: float|null, tds?: float|null, health_insurance?: float|null, other_deductions?: float|null, conveyance_allowance?: float|null, festive_bonus?: float|null}  $overrides
      * @return array{fields: array<string, mixed>, components: array<int, array<string, mixed>>, claims: \Illuminate\Support\Collection, loans: \Illuminate\Support\Collection, lop_adjustments: \Illuminate\Support\Collection}
      */
     public function compute(Employee $emp, Carbon $period, int $daysInMonth, array $ctx, array $overrides = []): array
     {
         // Approved revisions apply only from their effective month.
-        $revision = SalaryRevision::where('employee_id', $emp->id)
-            ->where('status', SalaryRevision::STATUS_APPROVED)
-            ->whereDate('effective_period', '<=', $period->toDateString())
-            ->orderByDesc('effective_period')->first();
+        $effective = SalaryRevision::effectiveFor($emp, $period);
         $payrollEmployee = clone $emp;
-        if ($revision) {
+        if ($effective['revision']) {
             $raw = $payrollEmployee->getAttributes();
-            $raw['base_pay_monthly'] = (string) $revision->new_base_pay;
-            if ($revision->new_hra !== null) {
-                $raw['hra_monthly'] = (string) $revision->new_hra;
-            }
+            $raw['base_pay_monthly'] = (string) $effective['base_pay'];
+            $raw['hra_monthly'] = (string) $effective['hra'];
             $payrollEmployee->setRawAttributes($raw);
         }
         $lopDays = isset($overrides['lop_days']) ? (float) $overrides['lop_days'] : (float) ($ctx['lop'][$emp->id] ?? 0);
@@ -93,7 +113,8 @@ class PayslipBuilder
         $otherDeductions = round($loanInstallments->sum('amount') + (float) ($overrides['other_deductions'] ?? 0), 2);
 
         $amounts = $this->payroll->computeSlip($payrollEmployee, $lopDays, (float) ($overrides['tds'] ?? 0), $daysInMonth, $period->month,
-            $ctx['components'], (bool) $emp->professional_tax_exempt, (float) ($overrides['health_insurance'] ?? 0), $otherDeductions);
+            $ctx['components'], (bool) $emp->professional_tax_exempt, (float) ($overrides['health_insurance'] ?? 0), $otherDeductions,
+            (float) ($overrides['conveyance_allowance'] ?? 0), (float) ($overrides['festive_bonus'] ?? 0));
         $hours = PayrollHour::where('employee_id', $emp->id)->whereDate('period', $period->toDateString())->value('minutes');
 
         // The April run settles the completed April–March hours year; a missing month leaves it unresolved.

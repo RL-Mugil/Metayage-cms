@@ -12,21 +12,29 @@ import { DocumentPicker, type PickedDocument } from "@/components/document-picke
 import { api, downloadCSV } from "@/lib/api-client";
 import { statusColor } from "@/lib/utils";
 import { fmtDate } from "@/lib/date-utils";
+import { ClientTaskPanel, TaskOwnerBadge, type ClientTask } from "@/components/client/client-task-panel";
+import { DataTable3D, type Column, type TableQuery } from "@/components/modern/data-table-3d";
+import { ServiceLine } from "@/components/service-line";
 
 const PRIORITIES = ["Low", "Normal", "High", "Critical"];
 const STATUSES_EDIT = ["Pending", "In Progress", "Review", "Completed"];
-const blankForm = { project_id: "", title: "", description: "", assignee_id: "", priority: "Normal", due_date: "", status: "Pending" };
+const blankForm = { project_id: "", title: "", description: "", assignee_id: "", priority: "Normal", due_date: "", status: "Pending", owner: "firm" };
 
 export default function Tasks() {
   const { props: pageProps } = usePage() as any;
   const currentUserRole = pageProps.auth?.user?.role ?? "";
-  const isClientUser = ["client", "client_admin"].includes(currentUserRole);
+  // Client logins (any designation) and inventors get the client view: every task on their cases, actions only on their own.
+  const isClientUser = ["client", "client_admin", "client_finance"].includes(currentUserRole) || Array.isArray(pageProps.auth?.user?.client_access);
+  const [clientTask, setClientTask] = useState<ClientTask | null>(null);
 
-  const [tasks, setTasks]     = useState<any[]>([]);
+  const [tasks, setTasks]     = useState<any[]>([]);   // the current page only
+  const [total, setTotal]     = useState(0);
+  const [query, setQuery]     = useState<TableQuery>({ page: 1, perPage: 25, sortBy: "due_date", sortDir: "asc", search: "" });
+  const [tick, setTick]       = useState(0);
+  const reload = () => setTick((t) => t + 1);
   const [projects, setProjects] = useState<any[]>([]);
   const [users, setUsers]     = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [search, setSearch]   = useState("");
   const [filterStatus, setFilterStatus] = useState("All");
 
   // Modal state — shared for create & edit
@@ -41,33 +49,37 @@ export default function Tasks() {
   const [delTarget, setDelTarget] = useState<any>(null);
   const [deleting, setDeleting]   = useState(false);
 
+  const params = (extra: Record<string, string> = {}) => {
+    const q = new URLSearchParams({ page: String(query.page), per_page: String(query.perPage), sort_dir: query.sortDir, ...extra });
+    if (query.sortBy) q.set("sort_by", query.sortBy);
+    if (query.search.trim()) q.set("search", query.search.trim());
+    if (filterStatus !== "All") q.set("status", filterStatus);
+    return q;
+  };
+
+  // The projects (for the case picker) and the people, once; then a deep link ?open=<id> fetches that task by id,
+  // so it opens even when it is not on the first page.
   useEffect(() => {
     const userCall = isClientUser ? Promise.resolve([] as any[]) : api.getUsers();
-    Promise.all([api.getTasks(), api.getProjects(), userCall])
-      .then(([t, p, u]) => {
-        setTasks(t); setProjects(p); setUsers(u as any[]);
-        const params = new URLSearchParams(window.location.search);
-        const openId = params.get("open");
-        if (openId) {
-          const target = (t as any[]).find((task: any) => String(task.id) === openId);
-          if (target) openEdit(target);
-          params.delete("open");
-          window.history.replaceState({}, "", window.location.pathname + (params.toString() ? "?" + params.toString() : ""));
-        }
-      })
-      .catch(() => {})
-      .finally(() => setLoading(false));
+    Promise.all([api.getProjects(), userCall]).then(([p, u]) => { setProjects(p); setUsers(u as any[]); }).catch(() => {});
+    const qs = new URLSearchParams(window.location.search);
+    const openId = qs.get("open");
+    if (openId && /^\d+$/.test(openId)) {
+      api.request<any>(`/tasks/${openId}`).then((task) => openEdit(task)).catch(() => {});
+      qs.delete("open");
+      window.history.replaceState({}, "", window.location.pathname + (qs.toString() ? "?" + qs.toString() : ""));
+    }
   }, []);
 
-  const filtered = tasks.filter(t => {
-    const q = search.toLowerCase();
-    const matchSearch = !search ||
-      t.title?.toLowerCase().includes(q) ||
-      t.project?.project_code?.toLowerCase().includes(q) ||
-      t.project?.docket_number?.toLowerCase().includes(q);
-    const matchStatus = filterStatus === "All" || t.status === filterStatus;
-    return matchSearch && matchStatus;
-  });
+  useEffect(() => {
+    let live = true;
+    setLoading(true);
+    api.getTasksPaged(params())
+      .then((res) => { if (live) { setTasks((res.data ?? []) as any[]); setTotal(res.total ?? 0); } })
+      .catch(() => { if (live) { setTasks([]); setTotal(0); } })
+      .finally(() => { if (live) setLoading(false); });
+    return () => { live = false; };
+  }, [query, filterStatus, tick]);
 
   function openCreate() {
     setEditTask(null);
@@ -78,6 +90,8 @@ export default function Tasks() {
   }
 
   function openEdit(t: any) {
+    // A client never gets the staff edit dialog: their own tasks have actions, ours can only be asked about.
+    if (isClientUser) { setClientTask(t); return; }
     setEditTask(t);
     setForm({
       project_id:  t.project_id  ? String(t.project_id)  : "",
@@ -87,6 +101,7 @@ export default function Tasks() {
       priority:    t.priority    ?? "Normal",
       due_date:    t.due_date    ? t.due_date.split("T")[0] : "",
       status:      t.status      ?? "Pending",
+      owner:       t.owner       ?? "firm",
     });
     setDocs((t.documents ?? []).map((d: any) => ({ id: d.id, name: d.file_name })));
     setSaveError("");
@@ -103,20 +118,9 @@ export default function Tasks() {
         assignee_id:  form.assignee_id ? parseInt(form.assignee_id) : undefined,
         document_ids: docs.map(d => d.id),
       };
-      if (editTask) {
-        const updated = await api.updateTask(editTask.id, payload as any);
-        setTasks(prev => prev.map(t => {
-          if (t.id !== editTask.id) return t;
-          const proj = projects.find(p => p.id === parseInt(form.project_id));
-          const user = users.find(u => u.id === (form.assignee_id ? parseInt(form.assignee_id) : -1));
-          return { ...t, ...updated, project: proj ?? t.project, assignee: user ?? t.assignee };
-        }));
-      } else {
-        const created = await api.createTask({ ...payload, status: "Pending" } as any);
-        const proj = projects.find(p => p.id === parseInt(form.project_id));
-        const user = users.find(u => u.id === (form.assignee_id ? parseInt(form.assignee_id) : -1));
-        setTasks(prev => [{ ...created, project: proj ?? null, assignee: user ?? null }, ...prev]);
-      }
+      if (editTask) await api.updateTask(editTask.id, payload as any);
+      else await api.createTask({ ...payload, status: "Pending" } as any);
+      reload();
       setShowModal(false);
     } catch (e: any) { setSaveError(e.message || "Failed to save task."); }
     finally { setSaving(false); }
@@ -127,21 +131,49 @@ export default function Tasks() {
     setDeleting(true);
     try {
       await api.deleteTask(delTarget.id);
-      setTasks(prev => prev.filter(t => t.id !== delTarget.id));
+      reload();
       setDelTarget(null);
     } catch (e: any) { alert(e.message || "Delete failed."); }
     finally { setDeleting(false); }
   }
 
-  function handleExport() {
-    const rows = filtered.map(t => ({
-      Title: t.title, Project: t.project?.project_code, Assignee: t.assignee?.name,
+  async function handleExport() {
+    const res = await api.getTasksPaged(params({ page: "1", per_page: "2000" }));
+    const rows = ((res.data ?? []) as any[]).map(t => ({
+      Title: t.title, Case: t.project?.docket_number ?? t.project?.project_code, Assignee: t.assignee?.name,
       Priority: t.priority, Status: t.status, Due: fmtDate(t.due_date),
     }));
     downloadCSV(`tasks-${new Date().toISOString().slice(0,10)}.csv`, rows);
   }
 
   const statuses = ["All", "Pending", "In Progress", "Review", "Completed"];
+
+  const taskColumns: Column<any>[] = [
+    { key: "title", header: "Task", sortKey: "title", render: (t) => (
+      <div className="min-w-0 max-w-[420px]">
+        <div className="flex items-center gap-1.5 font-medium"><span className="truncate">{t.title}</span>
+          {t.documents?.length > 0 && <span className="flex shrink-0 items-center gap-0.5 text-muted-foreground" title={t.documents.map((d: any) => d.file_name).join(", ")}><Paperclip className="h-3 w-3" /><span className="text-[10px]">{t.documents.length}</span></span>}
+        </div>
+        {t.description && <div className="truncate text-xs text-muted-foreground">{t.description}</div>}
+      </div>) },
+    { key: "project", header: "Case", sortKey: "project", className: "text-xs text-muted-foreground", render: (t) =>
+      isClientUser ? <ServiceLine docket={t.project?.docket_number} service={t.service} /> : <span className="font-mono">{t.project?.docket_number ?? t.project?.project_code ?? "—"}</span> },
+    isClientUser
+      ? { key: "owner", header: "With", sortKey: "owner", render: (t) => <TaskOwnerBadge task={t} /> }
+      : { key: "assignee", header: "Assignee", sortKey: "assignee", hideBelow: "md", className: "text-muted-foreground", render: (t) => t.assignee?.name || "Unassigned" },
+    { key: "priority", header: "Priority", sortKey: "priority", hideBelow: "sm", render: (t) => <Badge variant={t.priority === "High" || t.priority === "Critical" ? "destructive" : "outline"}>{t.priority}</Badge> },
+    { key: "status", header: "Status", sortKey: "status", render: (t) => <Badge variant={statusColor(t.status)}>{t.status}</Badge> },
+    { key: "due_date", header: "Due", sortKey: "due_date", className: "font-mono text-xs text-muted-foreground", render: (t) => fmtDate(t.due_date) },
+    { key: "actions", header: "Actions", render: (t) => isClientUser ? (
+      t.owner === "client" && t.status !== "Completed"
+        ? <Button size="sm" className="h-7 bg-gold px-2 text-[11px] text-black hover:bg-gold/90" onClick={(e) => { e.stopPropagation(); setClientTask(t); }}>Do this</Button>
+        : <Button size="sm" variant="outline" className="h-7 px-2 text-[11px]" onClick={(e) => { e.stopPropagation(); setClientTask(t); }}>{t.owner === "client" ? "View" : "Ask us"}</Button>
+    ) : (
+      <div className="flex gap-1">
+        <Button size="sm" variant="outline" className="h-7 w-7 p-0" title="Edit" onClick={(e) => { e.stopPropagation(); openEdit(t); }}><Pencil className="h-3 w-3" /></Button>
+        <Button size="sm" variant="outline" title="Delete" className="h-7 w-7 p-0 text-destructive border-destructive/30 hover:bg-destructive/10" onClick={(e) => { e.stopPropagation(); setDelTarget(t); }}><Trash2 className="h-3 w-3" /></Button>
+      </div>) },
+  ];
 
   // Compact, dense field style for the wide Add/Edit Task modal — same pattern
   // as the Indian Patent Invoice/Quotation form in Financial.tsx.
@@ -163,7 +195,7 @@ export default function Tasks() {
       <PageHeader
         eyebrow="Work"
         title="Tasks"
-        description={`${tasks.length} tasks`}
+        description={`${total.toLocaleString("en-IN")} tasks`}
         actions={
           <>
             <Button variant="outline" onClick={handleExport}><Download className="h-4 w-4 mr-2" />Export CSV</Button>
@@ -221,6 +253,12 @@ export default function Tasks() {
                     <FLbl>Due Date</FLbl>
                     <input type="date" value={form.due_date} onChange={e => setForm(p => ({ ...p, due_date: e.target.value }))} className={fInp} />
                   </div>
+                  <div className="col-span-2">
+                    <label className="flex items-start gap-2 text-sm">
+                      <input type="checkbox" checked={form.owner === "client"} onChange={e => setForm(p => ({ ...p, owner: e.target.checked ? "client" : "firm" }))} className="mt-0.5" />
+                      <span><span className="font-medium">Needs client action</span><span className="block text-xs text-muted-foreground">The client sees an action button (upload / mark done). Leave off for our own work: they can only ask about it.</span></span>
+                    </label>
+                  </div>
                   {editTask && (
                     <div>
                       <FLbl>Status</FLbl>
@@ -264,6 +302,8 @@ export default function Tasks() {
       )}
 
       {/* ── Delete Confirm ─────────────────────────────────────────────────── */}
+      {clientTask && <ClientTaskPanel task={clientTask} onClose={() => setClientTask(null)}
+        onChanged={() => reload()} />}
       {delTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
           <div className="bg-background/95 border border-[var(--glass-border)] rounded-2xl shadow-3d-lg backdrop-blur-xl w-full max-w-sm p-6 m-4">
@@ -289,99 +329,17 @@ export default function Tasks() {
       )}
 
       {/* ── Table ─────────────────────────────────────────────────────────── */}
-      <div className="px-4 py-4 sm:px-8 sm:py-5 space-y-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="relative max-w-sm flex-1">
-            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-            <Input placeholder="Search tasks, docket, code…" value={search} onChange={(e) => setSearch(e.target.value)} className="pl-9" />
-          </div>
-          <div className="flex items-center gap-2">
-            {statuses.map(s => (
-              <button key={s} onClick={() => setFilterStatus(s)}
-                className={`px-3 py-1 rounded text-xs font-medium border transition-colors ${filterStatus === s ? "bg-gold text-black border-gold" : "border-border text-muted-foreground hover:text-foreground"}`}>
-                {s}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {loading ? (
-          <div className="flex items-center justify-center py-20">
-            <Loader2 className="h-8 w-8 animate-spin text-gold" />
-          </div>
-        ) : (
-          <Card className="border-border">
-            <CardContent className="p-0">
-              <table className="w-full text-sm">
-                <thead className="bg-muted/40 text-xs uppercase tracking-wider text-muted-foreground">
-                  <tr>
-                    <th className="px-4 py-3 text-left">Task</th>
-                    <th className="px-4 py-3 text-left">Case</th>
-                    <th className="px-4 py-3 text-left">Assignee</th>
-                    <th className="px-4 py-3 text-left">Priority</th>
-                    <th className="px-4 py-3 text-left">Status</th>
-                    <th className="px-4 py-3 text-left">Due Date</th>
-                    {!isClientUser && <th className="px-4 py-3 text-left">Actions</th>}
-                  </tr>
-                </thead>
-                <tbody className="table-rows-3d">
-                  {filtered.map((t) => (
-                    <tr key={t.id} className="border-t border-border hover:bg-muted/30">
-                      <td className="px-4 py-3">
-                        <div className="font-medium flex items-center gap-1.5">
-                          {t.title}
-                          {t.documents?.length > 0 && (
-                            <span className="flex items-center gap-0.5 text-muted-foreground" title={t.documents.map((d: any) => d.file_name).join(", ")}>
-                              <Paperclip className="h-3 w-3" />
-                              <span className="text-[10px]">{t.documents.length}</span>
-                            </span>
-                          )}
-                        </div>
-                        {t.description && (
-                          <div className="text-xs text-muted-foreground truncate max-w-xs">{t.description}</div>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 font-mono text-xs text-muted-foreground">
-                        {t.project?.docket_number ?? t.project?.project_code ?? "—"}
-                      </td>
-                      <td className="px-4 py-3 text-muted-foreground">{t.assignee?.name || "Unassigned"}</td>
-                      <td className="px-4 py-3">
-                        <Badge variant={t.priority === "High" || t.priority === "Critical" ? "destructive" : "outline"}>
-                          {t.priority}
-                        </Badge>
-                      </td>
-                      <td className="px-4 py-3">
-                        <Badge variant={statusColor(t.status)}>{t.status}</Badge>
-                      </td>
-                      <td className="px-4 py-3 text-muted-foreground font-mono text-xs">{fmtDate(t.due_date)}</td>
-                      {!isClientUser && (
-                        <td className="px-4 py-3">
-                          <div className="flex gap-1">
-                            <Button size="sm" variant="outline" className="h-7 w-7 p-0" title="Edit" onClick={() => openEdit(t)}>
-                              <Pencil className="h-3 w-3" />
-                            </Button>
-                            <Button size="sm" variant="outline" title="Delete"
-                              className="h-7 w-7 p-0 text-destructive border-destructive/30 hover:bg-destructive/10"
-                              onClick={() => setDelTarget(t)}>
-                              <Trash2 className="h-3 w-3" />
-                            </Button>
-                          </div>
-                        </td>
-                      )}
-                    </tr>
-                  ))}
-                  {filtered.length === 0 && (
-                    <tr>
-                      <td colSpan={isClientUser ? 6 : 7} className="px-4 py-12 text-center text-muted-foreground">
-                        {tasks.length === 0 ? "No tasks yet. Create your first task." : "No tasks match your filter."}
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </CardContent>
-          </Card>
-        )}
+      <div className="flex h-[calc(100dvh-13rem)] min-h-[440px] flex-col px-4 py-4 sm:px-8 sm:py-5">
+        <DataTable3D<any> mode="server" className="min-h-0 flex-1" rows={tasks} total={total} query={query} loading={loading}
+          onQuery={(next) => setQuery((q) => ({ ...q, ...next }))} densityKey="tasks"
+          rowKey={(t) => t.id} onRowClick={(t) => openEdit(t)}
+          searchPlaceholder="Search tasks, docket, code…"
+          toolbar={<div className="flex items-center gap-1.5">{statuses.map((st) => (
+            <button key={st} onClick={() => { setFilterStatus(st); setQuery((q) => ({ ...q, page: 1 })); }}
+              className={`shrink-0 rounded border px-3 py-1 text-xs font-medium transition-colors ${filterStatus === st ? "border-gold bg-gold text-black" : "border-border text-muted-foreground hover:text-foreground"}`}>{st}</button>
+          ))}</div>}
+          empty={total === 0 && !query.search && filterStatus === "All" ? "No tasks yet." : "No tasks match your filter."}
+          columns={taskColumns} />
       </div>
     </AppLayout>
   );

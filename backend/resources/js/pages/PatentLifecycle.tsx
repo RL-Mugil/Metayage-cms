@@ -8,6 +8,7 @@ import { api } from "@/lib/api-client";
 import { AnalystRoleFilter, useAnalystRoleFilter } from "@/components/analyst-role-filter";
 import { IndianPatentLifecycle } from "@/components/IndianPatentLifecycle";
 import { UsPatentLifecycle } from "@/components/UsPatentLifecycle";
+import { DataTable3D, type Column } from "@/components/modern/data-table-3d";
 
 type LifecycleTab = "india" | "us" | "abroad";
 
@@ -77,7 +78,7 @@ export default function PatentLifecycle() {
     try {
       const params = new URLSearchParams({
         service_code: serviceCodes.join(","),
-        per_page: "200",
+        per_page: "2000",
       });
       const office = TAB_OFFICE[activeTab];
       if (office) params.set("patent_office_code", office);
@@ -91,6 +92,20 @@ export default function PatentLifecycle() {
   }
 
   const totalActive = Object.values(counts).reduce((a, b) => a + b, 0);
+
+  const caseColumns: Column<any>[] = [
+    { key: "docket", header: "Docket / UIN", sortValue: (p) => p.docket_number ?? p.project_code, render: (p) => (
+      <a href={`/projects/${p.id}`} onClick={(e) => e.stopPropagation()} className="group flex items-center gap-1.5 font-mono font-medium text-foreground hover:text-gold transition-colors">
+        {p.docket_number ?? p.project_code}<ExternalLink className="h-3 w-3 opacity-0 transition-opacity group-hover:opacity-100" />
+      </a>) },
+    { key: "name", header: "Case Name", sortValue: (p) => p.project_name, className: "max-w-[260px]", render: (p) => <span className="block truncate" title={p.project_name}>{p.project_name}</span> },
+    { key: "client", header: "Client", hideBelow: "md", sortValue: (p) => p.client?.company_name ?? p.client?.legal_name, className: "text-xs text-muted-foreground", render: (p) => p.client?.company_name ?? p.client?.legal_name ?? "—" },
+    { key: "service", header: "Service", sortValue: (p) => `${p.patent_office_code ?? ""} ${p.service_code ?? ""}`, render: (p) => (
+      <span className="flex items-center gap-1 font-mono text-xs text-muted-foreground"><MapPin className="h-3 w-3" />{p.patent_office_code ?? "—"} · {p.service_code ?? "—"}</span>) },
+    { key: "status", header: "Status", sortValue: (p) => p.status, render: (p) => <Badge variant="outline" className="text-[10px]">{p.status}</Badge> },
+    { key: "deadline", header: "Hard Deadline", sortValue: (p) => p.hard_deadline ?? "9999", className: "font-mono text-xs text-muted-foreground",
+      render: (p) => (p.hard_deadline ? new Date(p.hard_deadline).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "—") },
+  ];
 
   return (
     <AppLayout>
@@ -213,48 +228,10 @@ export default function PatentLifecycle() {
                   <p className="text-sm">No cases for {openNode.serviceCodes.join(" / ")} right now.</p>
                 </div>
               ) : (
-                <table className="w-full text-sm">
-                  <thead className="sticky top-0 bg-muted/70 backdrop-blur text-xs uppercase tracking-wider text-muted-foreground">
-                    <tr>
-                      <th className="px-5 py-3 text-left">Docket / UIN</th>
-                      <th className="px-5 py-3 text-left">Case Name</th>
-                      <th className="px-5 py-3 text-left">Client</th>
-                      <th className="px-5 py-3 text-left">Service</th>
-                      <th className="px-5 py-3 text-left">Status</th>
-                      <th className="px-5 py-3 text-left">Hard Deadline</th>
-                    </tr>
-                  </thead>
-                  <tbody className="table-rows-3d">
-                    {projects.map((p: any) => (
-                      <tr key={p.id} className="border-t border-border hover:bg-muted/20 transition-colors group">
-                        <td className="px-5 py-3">
-                          <a href={`/projects/${p.id}`} className="flex items-center gap-1.5 font-mono font-medium text-foreground group-hover:text-gold transition-colors">
-                            {p.docket_number ?? p.project_code}
-                            <ExternalLink className="h-3 w-3 opacity-0 group-hover:opacity-100 transition-opacity" />
-                          </a>
-                        </td>
-                        <td className="px-5 py-3 max-w-[240px] truncate" title={p.project_name}>{p.project_name}</td>
-                        <td className="px-5 py-3 text-muted-foreground text-xs">
-                          {p.client?.company_name ?? p.client?.legal_name ?? "—"}
-                        </td>
-                        <td className="px-5 py-3">
-                          <span className="font-mono text-xs text-muted-foreground flex items-center gap-1">
-                            <MapPin className="h-3 w-3" />
-                            {p.patent_office_code ?? "—"} · {p.service_code ?? "—"}
-                          </span>
-                        </td>
-                        <td className="px-5 py-3">
-                          <Badge variant="outline" className="text-[10px]">{p.status}</Badge>
-                        </td>
-                        <td className="px-5 py-3 text-xs font-mono text-muted-foreground">
-                          {p.hard_deadline
-                            ? new Date(p.hard_deadline).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })
-                            : "—"}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <DataTable3D<any> mode="client" className="h-full rounded-none border-0" rows={projects} densityKey="lifecycle-cases" rowKey={(p) => p.id}
+                  initialPerPage={25} searchPlaceholder="Search docket, case, client…"
+                  searchText={(p) => [p.docket_number, p.project_code, p.project_name, p.client?.company_name, p.client?.legal_name, p.status, p.service_code].filter(Boolean).join(" ")}
+                  onRowClick={(p) => { window.location.href = `/projects/${p.id}`; }} columns={caseColumns} />
               )}
             </div>
           </div>

@@ -1,6 +1,6 @@
 import { Link } from "@inertiajs/react";
-import { useEffect, useState } from "react";
-import { Loader2, ArrowUpRight, Clock, X, CheckCircle2 } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { Loader2, ArrowUpRight, ChevronRight, Clock, X, CheckCircle2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api-client";
@@ -22,6 +22,13 @@ export interface ActionItem {
   current_stage?: string | null;
   is_renewal: boolean;
   owner?: "client" | "internal" | null;
+  /** Who acts next, in the reader's words: "you" (the client) or "us" (the firm). */
+  waiting_on?: "you" | "us" | null;
+  /** What the service is and why it is being done, in plain words (the docket alone means nothing to a client). */
+  service_label?: string | null;
+  service_what?: string | null;
+  service_why?: string | null;
+  office_name?: string | null;
   finance_relevant?: boolean;
   /** One plain sentence for clients: where the case is and who acts next. */
   plain_status?: string | null;
@@ -87,8 +94,8 @@ export function RenewalApproveModal({ item, feeRates, canApprove, onClose, onApp
       <div className="bg-background border border-border rounded-xl shadow-2xl w-full max-w-lg max-h-[88vh] overflow-y-auto">
         <div className="flex items-center justify-between px-6 py-4 border-b border-border">
           <div>
-            <h2 className="font-display text-lg font-semibold">Renew {item.docket_number}</h2>
-            {item.project_name && <p className="text-xs text-muted-foreground mt-0.5">{item.project_name}</p>}
+            <h2 className="font-display text-lg font-semibold">Renewal fee{item.project_name ? ` — ${item.project_name}` : ""}</h2>
+            <p className="text-xs text-muted-foreground mt-0.5">A yearly fee that keeps this patent in force; if it is missed the patent can lapse. <span className="font-mono text-gold/80">{item.docket_number}</span></p>
           </div>
           <button onClick={onClose}><X className="h-5 w-5 text-muted-foreground" /></button>
         </div>
@@ -163,37 +170,34 @@ export function RenewalApproveModal({ item, feeRates, canApprove, onClose, onApp
 }
 
 /**
- * A single action-item row shared across dashboards. Renewal items open the
- * RenewalApproveModal (via onRenewClick) for case + fee detail; everything
- * else links straight to the case overview.
+ * A single action-item row shared across dashboards. Collapsed it is the compact row (UIN, title, what to do, status).
+ * The chevron on the left expands only this row to say, in plain words, what the service is and why it is being done;
+ * `expandedExtra` adds buttons there (e.g. Ask for update). Touching the UIN or title opens the case overview
+ * (renewals open the renewal modal for case + fee detail).
  */
-export function ActionItemRow({ item, onRenewClick, showOwnerBadge }: {
+export function ActionItemRow({ item, onRenewClick, expandedExtra }: {
   item: ActionItem;
   onRenewClick?: (item: ActionItem) => void;
-  /** Internal-dashboard "more intelligence" flag — show a waiting-on-client vs waiting-on-us badge. */
-  showOwnerBadge?: boolean;
+  expandedExtra?: ReactNode;
 }) {
+  const [open, setOpen] = useState(false);
   const overdue = item.hard_deadline && new Date(item.hard_deadline) < new Date();
-  const content = (
+  const hasExplanation = !!(item.service_what || item.service_label);
+  const body = (
     <>
-      <div className="min-w-0">
-        <div className="flex items-center gap-2">
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2">
           <span className="font-mono text-xs font-semibold text-gold">{item.docket_number}</span>
           {item.is_renewal && <Badge className="bg-red-500/15 text-red-600 border-red-500/30 text-[10px]">Renewal</Badge>}
           {item.urgency && item.urgency !== "Normal" && (
             <Badge variant={urgencyBadgeVariant(item.urgency)} className="text-[10px]">{item.urgency}</Badge>
-          )}
-          {showOwnerBadge && item.owner && (
-            <Badge variant="outline" className="text-[10px]">
-              {item.owner === "client" ? "Waiting on client" : "Waiting on us"}
-            </Badge>
           )}
         </div>
         {item.project_name && <div className="mt-0.5 text-sm font-medium truncate">{item.project_name}</div>}
         <div className="mt-1 text-xs text-muted-foreground"><GlossaryText text={item.pending_action} /></div>
         {item.plain_status && <div className="mt-0.5 text-[11px] italic text-foreground/70">{item.plain_status}</div>}
       </div>
-      <div className="flex flex-shrink-0 items-center gap-3">
+      <div className="flex flex-shrink-0 items-center gap-2">
         {item.hard_deadline && (
           <span className={`flex items-center gap-1 text-xs font-mono ${overdue ? "text-destructive font-semibold" : "text-muted-foreground"}`}>
             <Clock className="h-3 w-3" />{fmtDate(item.hard_deadline)}
@@ -203,20 +207,32 @@ export function ActionItemRow({ item, onRenewClick, showOwnerBadge }: {
       </div>
     </>
   );
-
-  if (item.is_renewal && onRenewClick) {
-    return (
-      <button onClick={() => onRenewClick(item)}
-        className="flex w-full items-center justify-between gap-4 rounded-md border border-border px-4 py-3 hover:bg-muted/30 transition-colors text-left">
-        {content}
-      </button>
-    );
-  }
+  const bodyClass = "flex min-w-0 flex-1 items-center justify-between gap-3 py-2.5 pr-3 text-left";
 
   return (
-    <Link href={`/projects/${item.id}`}
-      className="flex items-center justify-between gap-4 rounded-md border border-border px-4 py-3 hover:bg-muted/30 transition-colors">
-      {content}
-    </Link>
+    <div className="rounded-md border border-border transition-colors hover:bg-muted/30">
+      <div className="flex items-stretch">
+        <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-label={open ? "Hide the explanation" : "What is this for?"} title={open ? "Hide" : "What is this for?"}
+          className="grid w-9 shrink-0 place-items-center text-muted-foreground hover:text-foreground">
+          <ChevronRight className={`h-4 w-4 transition-transform ${open ? "rotate-90" : ""}`} />
+        </button>
+        {item.is_renewal && onRenewClick ? (
+          <button type="button" onClick={() => onRenewClick(item)} className={bodyClass}>{body}</button>
+        ) : (
+          <Link href={`/projects/${item.id}`} className={bodyClass}>{body}</Link>
+        )}
+      </div>
+      {open && (
+        <div className="space-y-1.5 border-t border-border/60 px-4 py-2.5 text-[11px] text-muted-foreground">
+          {hasExplanation ? (
+            <>
+              {item.service_label && <p className="text-xs font-semibold text-foreground">{item.service_label}{item.office_name ? <span className="font-normal text-muted-foreground"> · {item.office_name}</span> : null}</p>}
+              {item.service_what && <p>{item.service_what}{item.service_why ? ` ${item.service_why}` : ""}</p>}
+            </>
+          ) : <p>No further detail for this item.</p>}
+          {expandedExtra}
+        </div>
+      )}
+    </div>
   );
 }

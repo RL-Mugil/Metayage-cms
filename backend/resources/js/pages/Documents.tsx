@@ -20,6 +20,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api-client";
 import { SearchCombobox } from "@/components/search-combobox";
+import { DataTable3D, type Column, type TableQuery } from "@/components/modern/data-table-3d";
 
 interface DocFile {
   name: string;
@@ -76,12 +77,16 @@ function FileIcon({ name }: { name: string }) {
 export default function Documents() {
   const { props: pageProps } = usePage() as any;
   const role = pageProps.auth?.user?.role;
-  const isClientUser = ["client", "client_admin"].includes(role);
+  const isClientUser = ["client", "client_admin", "client_finance"].includes(role);
   const canDelete = ["super_admin", "partner", "manager", "galvanizer"].includes(role);
 
   const [activeFolder, setActiveFolder] = useState("All Documents");
   const [search, setSearch] = useState("");
-  const [files, setFiles] = useState<DocFile[]>([]);
+  const [files, setFiles] = useState<DocFile[]>([]);   // the current page
+  const [total, setTotal] = useState(0);
+  const [folderCounts, setFolderCounts] = useState<Record<string, number>>({});
+  const [query, setQuery] = useState<TableQuery>({ page: 1, perPage: 25, sortBy: "modified", sortDir: "desc", search: "" });
+  const [tick, setTick] = useState(0);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [banner, setBanner] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
@@ -122,25 +127,44 @@ export default function Documents() {
     setTimeout(() => setBanner(null), 3500);
   }
 
-  function refresh() {
-    api.getDocuments()
-      .then((data) => setFiles(data as unknown as DocFile[]))
-      .catch((e) => showBanner("err", e.message || "Failed to load documents"))
-      .finally(() => setLoading(false));
-  }
+  const refresh = () => setTick((t) => t + 1);
 
-  useEffect(refresh, []);
-
-  const filtered = files.filter((f) => {
-    const matchFolder = activeFolder === "All Documents" || f.folder === activeFolder;
-    const matchSearch = f.name.toLowerCase().includes(search.toLowerCase());
-    return matchFolder && matchSearch;
-  });
+  // One page at a time from the server (search, sort and the folder are applied there).
+  useEffect(() => {
+    let live = true;
+    setLoading(true);
+    const q = new URLSearchParams({ page: String(query.page), per_page: String(query.perPage), sort_dir: query.sortDir });
+    if (query.sortBy) q.set("sort_by", query.sortBy);
+    if (query.search.trim()) q.set("search", query.search.trim());
+    if (activeFolder !== "All Documents") q.set("folder", activeFolder);
+    api.getDocumentsPaged(q)
+      .then((res) => { if (live) { setFiles(res.data as unknown as DocFile[]); setTotal(res.total ?? 0); setFolderCounts(res.folder_counts ?? {}); } })
+      .catch((e) => { if (live) showBanner("err", e.message || "Failed to load documents"); })
+      .finally(() => { if (live) setLoading(false); });
+    return () => { live = false; };
+  }, [query, activeFolder, tick]);
 
   function folderCount(folder: string): number {
-    if (folder === "All Documents") return files.length;
-    return files.filter((f) => f.folder === folder).length;
+    if (folder === "All Documents") return Object.values(folderCounts).reduce((sum, n) => sum + Number(n), 0);
+    return Number(folderCounts[folder] ?? 0);
   }
+
+  const docColumns: Column<DocFile>[] = [
+    { key: "name", header: "Name", sortKey: "name", render: (file) => (
+      <div className="flex items-center gap-2">
+        <FileIcon name={file.name} />
+        <span className="max-w-[320px] truncate font-medium" title={file.name}>{file.name}</span>
+        <Badge variant="outline" className="ml-1 flex-shrink-0 font-mono text-[10px]">{ext(file.name).toUpperCase()}</Badge>
+      </div>) },
+    { key: "folder", header: "Folder", sortKey: "folder", hideBelow: "sm", className: "text-muted-foreground", render: (file) => file.folder },
+    { key: "modified", header: "Modified", sortKey: "modified", className: "font-mono text-xs text-muted-foreground", render: (file) => fmtModified(file.modified) },
+    { key: "size", header: "Size", sortKey: "size", hideBelow: "sm", className: "font-mono text-xs text-muted-foreground", render: (file) => fmtSize(file.size) },
+    { key: "actions", header: "Actions", align: "right", render: (file) => (
+      <div className="flex items-center justify-end gap-1">
+        <Button variant="ghost" size="sm" className="h-8 w-8 p-0" title="Download" onClick={(e) => { e.stopPropagation(); handleDownload(file); }}><Download className="h-4 w-4 text-muted-foreground" /></Button>
+        {canDelete && <Button variant="ghost" size="sm" className="h-8 w-8 p-0" title="Delete" onClick={(e) => { e.stopPropagation(); handleDelete(file); }}><Trash2 className="h-4 w-4 text-red-400" /></Button>}
+      </div>) },
+  ];
 
   const ALLOWED_TYPES = new Set(["pdf","docx","doc","xlsx","xls","pptx","ppt","txt","csv","png","jpg","jpeg","gif","zip"]);
   const MAX_BYTES = 50 * 1024 * 1024; // 50 MB
@@ -207,11 +231,9 @@ export default function Documents() {
         description="IP specifications, filings, contracts, and correspondence"
         actions={
           <>
-            {!isClientUser && (
-              <Button onClick={openUploadModal}>
-                <Upload className="h-4 w-4 mr-2" /> Upload File
-              </Button>
-            )}
+            <Button onClick={openUploadModal}>
+              <Upload className="h-4 w-4 mr-2" /> Upload File
+            </Button>
           </>
         }
       />
@@ -355,93 +377,12 @@ export default function Documents() {
         </aside>
 
         {/* Main area */}
-        <div className="flex-1 min-w-0 space-y-4">
-          <div className="flex items-center gap-3">
-            <div className="relative flex-1 max-w-sm">
-              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                placeholder="Search files…"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="pl-9"
-              />
-            </div>
-            <span className="text-sm text-muted-foreground">
-              {filtered.length} file{filtered.length !== 1 ? "s" : ""}
-            </span>
-          </div>
-
-          <Card className="border-border">
-            <CardContent className="p-0">
-              {loading ? (
-                <div className="flex items-center justify-center py-20">
-                  <Loader2 className="h-8 w-8 animate-spin text-gold" />
-                </div>
-              ) : filtered.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-20 text-center">
-                  <FolderOpen className="h-12 w-12 text-muted-foreground mb-4" />
-                  <p className="text-muted-foreground text-sm">No documents found in this folder</p>
-                  <p className="text-xs text-muted-foreground mt-1">Upload a file or choose another folder</p>
-                </div>
-              ) : (
-                <table className="w-full text-sm">
-                  <thead className="bg-muted/40 text-xs uppercase tracking-wider text-muted-foreground">
-                    <tr>
-                      <th className="px-4 py-3 text-left">Name</th>
-                      <th className="px-4 py-3 text-left">Folder</th>
-                      <th className="px-4 py-3 text-left">Modified</th>
-                      <th className="px-4 py-3 text-left">Size</th>
-                      <th className="px-4 py-3 text-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="table-rows-3d">
-                    {filtered.map((file) => (
-                      <tr key={file.path} className="border-t border-border hover:bg-muted/30">
-                        <td className="px-4 py-3">
-                          <div className="flex items-center gap-2">
-                            <FileIcon name={file.name} />
-                            <span className="font-medium truncate max-w-[280px]" title={file.name}>
-                              {file.name}
-                            </span>
-                            <Badge variant="outline" className="text-[10px] font-mono ml-1 flex-shrink-0">
-                              {ext(file.name).toUpperCase()}
-                            </Badge>
-                          </div>
-                        </td>
-                        <td className="px-4 py-3 text-muted-foreground">{file.folder}</td>
-                        <td className="px-4 py-3 text-muted-foreground font-mono text-xs">{fmtModified(file.modified)}</td>
-                        <td className="px-4 py-3 text-muted-foreground font-mono text-xs">{fmtSize(file.size)}</td>
-                        <td className="px-4 py-3">
-                          <div className="flex items-center justify-end gap-1">
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="h-8 w-8 p-0"
-                              title="Download"
-                              onClick={() => handleDownload(file)}
-                            >
-                              <Download className="h-4 w-4 text-muted-foreground" />
-                            </Button>
-                            {canDelete && (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                className="h-8 w-8 p-0"
-                                title="Delete"
-                                onClick={() => handleDelete(file)}
-                              >
-                                <Trash2 className="h-4 w-4 text-red-400" />
-                              </Button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </CardContent>
-          </Card>
+        <div className="min-w-0 flex-1">
+          <DataTable3D<DocFile> mode="server" className="h-[calc(100dvh-14rem)] min-h-[420px]" rows={files} total={total} query={query} loading={loading} densityKey="documents"
+            onQuery={(next) => setQuery((q) => ({ ...q, ...next }))} rowKey={(f) => f.path}
+            searchPlaceholder="Search files…"
+            empty={<div className="flex flex-col items-center py-6"><FolderOpen className="mb-3 h-10 w-10 text-muted-foreground" /><p className="text-sm text-muted-foreground">No documents found in this folder</p><p className="mt-1 text-xs text-muted-foreground">Upload a file or choose another folder</p></div>}
+            columns={docColumns} />
         </div>
       </div>
     </AppLayout>

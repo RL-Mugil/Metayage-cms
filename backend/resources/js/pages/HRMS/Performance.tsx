@@ -11,6 +11,12 @@ import { api } from "@/lib/api-client";
 type ReviewTab = "reviews" | "goals" | "360";
 type PerfKpiKey = "completed" | "pending" | "avg";
 
+interface ReviewEmployee {
+  id: number;
+  full_name: string;
+  employment_status?: string | null;
+}
+
 function PerformanceKpiModal({ kpiKey, reviews, onClose }: { kpiKey: PerfKpiKey; reviews: any[]; onClose: () => void }) {
   const [search, setSearch] = useState("");
 
@@ -113,13 +119,31 @@ export default function HRMSPerformance() {
   const [newGoal, setNewGoal] = useState({ title: "", description: "", target_date: "", category: "" });
   const [goalSaving, setGoalSaving] = useState(false);
   const [deletingGoal, setDeletingGoal] = useState<number | null>(null);
+  const [showStartReview, setShowStartReview] = useState(false);
+  const [reviewEmployees, setReviewEmployees] = useState<ReviewEmployee[]>([]);
+  const [newReview, setNewReview] = useState({ employee_id: "", period: "" });
 
   const load = () => api.getPerformance()
     .then((d) => { setReviews(d.reviews); setGoals(d.goals); setFeedback360(d.feedback360); })
     .catch(() => {})
     .finally(() => setLoading(false));
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    load();
+    api.getEmployees({ active_only: true }).then((rows) => setReviewEmployees(rows as ReviewEmployee[])).catch(() => {});
+  }, []);
+
+  async function startReview() {
+    if (!newReview.employee_id || !newReview.period.trim()) return;
+    setSaving(true);
+    try {
+      await api.createPerformanceReview({ employee_id: Number(newReview.employee_id), period: newReview.period.trim() });
+      setNewReview({ employee_id: "", period: "" });
+      setShowStartReview(false);
+      load();
+    } catch { /* keep the form open */ }
+    finally { setSaving(false); }
+  }
 
   async function addGoal() {
     if (!newGoal.title.trim()) return;
@@ -170,10 +194,28 @@ export default function HRMSPerformance() {
       <Head title="Performance Reviews" />
       <PageHeader eyebrow="HRMS" title="Performance Reviews"
         description="Q2 2026 review cycle — closes June 30, 2026"
-        actions={<Button className="bg-gold hover:bg-gold/90 text-black"><Plus className="h-4 w-4 mr-2" />Start Review</Button>}
+        actions={<Button className="bg-gold hover:bg-gold/90 text-black" onClick={() => setShowStartReview(true)}><Plus className="h-4 w-4 mr-2" />Start Review</Button>}
       />
       <div className="px-4 py-4 sm:px-8 sm:py-5 space-y-5">
         {kpiModal && <PerformanceKpiModal kpiKey={kpiModal} reviews={reviews} onClose={() => setKpiModal(null)} />}
+        {showStartReview && (
+          <Card className="border-gold/30 bg-gold/5">
+            <CardContent className="p-4 space-y-3">
+              <div className="font-semibold text-sm">Start a performance review</div>
+              <div className="grid grid-cols-2 gap-3 max-w-xl">
+                <select value={newReview.employee_id} onChange={(e) => setNewReview((p) => ({ ...p, employee_id: e.target.value }))} className="h-9 rounded border border-border bg-background px-2 text-sm">
+                  <option value="">Select employee</option>
+                  {reviewEmployees.map((employee) => <option key={employee.id} value={employee.id}>{employee.full_name} ({employee.employment_status ?? "Active"})</option>)}
+                </select>
+                <input value={newReview.period} onChange={(e) => setNewReview((p) => ({ ...p, period: e.target.value }))} placeholder="e.g. Q1 2027" className="h-9 rounded border border-border bg-background px-2 text-sm" />
+              </div>
+              <div className="flex gap-2">
+                <Button size="sm" disabled={saving || !newReview.employee_id || !newReview.period.trim()} onClick={startReview} className="bg-gold hover:bg-gold/90 text-black">{saving ? <Loader2 className="h-3 w-3 animate-spin" /> : "Create Review"}</Button>
+                <Button size="sm" variant="outline" onClick={() => setShowStartReview(false)}>Cancel</Button>
+              </div>
+            </CardContent>
+          </Card>
+        )}
         {/* Cycle banner */}
         <Card className="border-gold/30 bg-gold/5">
           <CardContent className="p-4 flex items-center gap-4">

@@ -2,7 +2,7 @@
 # deploy-rebuild.sh — Deploy Inertia rebuild to production server
 # Run from the local MYPL-CMS directory
 
-SERVER="root@139.59.85.216"
+SERVER="${DEPLOY_SERVER:-root@139.59.85.216}"
 DEPLOY_PATH="/var/www/mypl-cms"
 KEY="${DEPLOY_KEY:-$HOME/.ssh/id_ed25519}"
 

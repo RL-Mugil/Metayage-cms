@@ -67,7 +67,7 @@ class PaymentReportData
         } else {
             \App\Support\DataAccess::scopeFinance($quoteQuery, $user);
         }
-        $quotes = $quoteQuery->when($clientId, fn ($q) => $q->where('client_id', $clientId))->get()
+        $openQuotes = $quoteQuery->when($clientId, fn ($q) => $q->where('client_id', $clientId))->get()
             ->filter(fn ($q) => (! $from && ! $to) || $inRange($q->invoice_date))
             ->map(function (PatentInvoiceIn $q) use ($today, $clientName) {
                 $state = \App\Services\QuoteFirst::paidState($q);
@@ -83,7 +83,9 @@ class PaymentReportData
                     'status' => $state['fully_paid'] ? 'Quote · paid, to invoice' : ($state['received'] > 0 ? 'Quote · part paid' : 'Quote · unpaid'),
                     'follow_up' => $q->status_note, 'settlement' => null,
                 ];
-            })->filter(fn ($r) => $r['balance'] > 0.009)->values();
+            })->values();
+        // Quotes already paid in full (waiting to be invoiced) are not follow-ups, but they count in the collection rate.
+        $quotes = $openQuotes->filter(fn ($r) => $r['balance'] > 0.009)->values();
 
         // Follow-up: unpaid invoices and unpaid quotes together, most overdue first.
         $pending = $rows->filter(fn ($r) => $r['balance'] > 0.009)->concat($quotes)->sortByDesc('days_overdue')->values();
@@ -150,10 +152,16 @@ class PaymentReportData
         $byClient = $byClient->sortByDesc('total_due')->values();
         $balanceCredit = round((float) collect($credits)->sum('amount'), 2);
 
+        $numbered = static fn (array $items): array => collect($items)->values()->map(
+            fn ($item, $index) => ['serial_no' => $index + 1] + (array) $item
+        )->all();
+
         $billed = (float) $rows->sum('billed');
         $outstanding = (float) $rows->sum('balance');
         $waived = (float) $rows->sum('waived');
         $received = (float) $rows->sum('received');
+        // Paid (invoices + quotes) against invoices billed + open quotes, the same rule as the dashboard.
+        $collection = FinanceFigures::collectionRate($billed, $received, (float) $openQuotes->sum('billed'), (float) $openQuotes->sum(fn ($r) => min($r['billed'], $r['received'])));
         $clientRow = $clientId ? Client::find($clientId, ['id', 'legal_name', 'company_name', 'client_code']) : null;
 
         return [
@@ -164,7 +172,7 @@ class PaymentReportData
             ],
             'summary' => [
                 'billed' => round($billed, 2), 'received' => round($received, 2), 'outstanding' => round($outstanding, 2),
-                'waived' => round($waived, 2), 'collection_rate' => $billed > 0 ? round($received / $billed * 100, 1) : 0.0,
+                'waived' => round($waived, 2), 'collection_rate' => $collection['rate'], 'quoted_total' => $collection['quoted'], 'quoted_received' => $collection['paid_quotes'],
                 'invoices' => $rows->count(), 'pending_invoices' => $pending->count(),
                 'overdue_invoices' => $pending->where('days_overdue', '>', 0)->count(),
                 'overdue_amount' => round((float) $pending->where('days_overdue', '>', 0)->sum('balance'), 2),
@@ -177,12 +185,12 @@ class PaymentReportData
             ],
             'ageing_totals' => collect($bands)->map(fn ($label, $key) => ['band' => $label, 'amount' => round((float) $pending->where('age', $key)->sum('balance'), 2), 'count' => $pending->where('age', $key)->count(),
                 'invoices' => round((float) $pending->where('age', $key)->where('type', 'Invoice')->sum('balance'), 2), 'quotes' => round((float) $pending->where('age', $key)->where('type', 'Quote')->sum('balance'), 2)])->values()->all(),
-            'pending' => $pending->all(),
-            'payments' => $payments->all(),
-            'waivers' => $waivers->all(),
-            'invoices' => $rows->concat($quotes)->sortByDesc('invoice_date')->values()->all(),
-            'ageing' => $ageing->all(),
-            'by_client' => $byClient->all(),
+            'pending' => $numbered($pending->all()),
+            'payments' => $numbered($payments->all()),
+            'waivers' => $numbered($waivers->all()),
+            'invoices' => $numbered($rows->concat($quotes)->sortByDesc('invoice_date')->values()->all()),
+            'ageing' => $numbered($ageing->all()),
+            'by_client' => $numbered($byClient->all()),
             'monthly' => $this->figures->monthly($user, $clientId),
         ];
     }

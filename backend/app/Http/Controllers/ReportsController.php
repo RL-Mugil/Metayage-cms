@@ -6,7 +6,9 @@ use App\Models\AuditLog;
 use App\Models\Client;
 use App\Models\Employee;
 use App\Models\Invoice;
+use App\Models\PatentInvoiceIn;
 use App\Models\Project;
+use App\Models\RegisterPayment;
 use App\Models\ReportExport;
 use App\Models\TimeEntry;
 use App\Models\Task;
@@ -16,8 +18,10 @@ use App\Models\DocketDeadline;
 use App\Models\RenewalSchedule;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -31,7 +35,7 @@ class ReportsController extends Controller
      * Reports a client's own logins may run (with the "Reports" access box), always about their
      * own client only; the finance ones also need "Invoices, payments & statement".
      */
-    private const CLIENT_REPORTS = ['matter-status', 'ip-deadline', 'deadline-forecast', 'overdue-cases', 'financial-summary', 'payment-collection'];
+    private const CLIENT_REPORTS = ['matter-status', 'ip-deadline', 'deadline-forecast', 'overdue-cases', 'financial-summary', 'payment-collection', 'dashboard-summary'];
 
     /** Columns about the firm's internal staffing, left out of a client's reports. */
     private const INTERNAL_COLUMN = '/manager|assignee|engineer|attorney|pcm|scm|owner|staff|internal|hours|rate/i';
@@ -49,7 +53,7 @@ class ReportsController extends Controller
     }
 
     /** Finance reports also need finance access (all finance, circle, or CM / SCM cases). */
-    private const FINANCE_REPORTS = ['financial-summary', 'payment-collection', 'zoho-summary'];
+    private const FINANCE_REPORTS = ['financial-summary', 'payment-collection', 'zoho-summary', 'finance-uin'];
 
     private const REPORT_ACCESS = [
         'client-portfolio' => self::STAFF,
@@ -63,6 +67,9 @@ class ReportsController extends Controller
         'deadline-forecast' => self::STAFF,
         'payment-collection' => self::STAFF,
         'zoho-summary' => self::STAFF,
+        'finance-uin' => self::STAFF,
+        // The dashboard as a report: each section is limited to what the user may see (finance, cases, tasks).
+        'dashboard-summary' => self::STAFF,
         // Payroll/salary data — director (partner), accountant (finance), and
         // system admin only. See User::PAYROLL_ACCESS_ROLES.
         'payroll-cost-summary' => \App\Models\User::PAYROLL_ACCESS_ROLES,
@@ -81,6 +88,8 @@ class ReportsController extends Controller
         'deadline-forecast' => 'Deadline Forecast',
         'payment-collection' => 'Payment Collection',
         'zoho-summary' => 'Zoho Books Summary',
+        'finance-uin' => 'Finance UIN Statement',
+        'dashboard-summary' => 'Dashboard Report',
         'payroll-cost-summary' => 'Payroll Cost Summary',
         'tds-pf-esi-summary' => 'TDS / PF / ESI Summary',
     ];
@@ -238,6 +247,17 @@ class ReportsController extends Controller
                 ? array_filter($row, fn ($key) => ! preg_match(self::INTERNAL_COLUMN, (string) $key), ARRAY_FILTER_USE_KEY) : $row)->values()->all();
         }
 
+        // Every paginated report row has a stable serial number. The offset keeps the
+        // number continuous when the user moves between pages and when a full export
+        // is assembled from multiple API pages.
+        if (! empty($payload['rows'])) {
+            $offset = max(0, (((int) ($payload['current_page'] ?? 1)) - 1) * ((int) ($payload['per_page'] ?? $perPage)));
+            $payload['rows'] = collect($payload['rows'])->values()->map(function ($row, $index) use ($offset) {
+                $row = (array) $row;
+                return ['serial_no' => $offset + $index + 1] + $row;
+            })->all();
+        }
+
         return $payload;
     }
 
@@ -255,6 +275,7 @@ class ReportsController extends Controller
             'deadline-forecast' => $this->deadlineForecast($user, $perPage, $page, $from, $to, $clientCode),
             'payment-collection' => $this->paymentCollection($user, $perPage, $page, $from, $to, $clientCode),
             'zoho-summary' => $this->zohoSummary($user, $perPage, $page, $from, $to, $clientCode),
+            'finance-uin' => $this->financeUinStatement($user, $perPage, $page, $from, $to, $clientCode),
             'payroll-cost-summary' => $this->payrollCostSummary($perPage, $page, $from, $to),
             'tds-pf-esi-summary' => $this->tdsPfEsiSummary($perPage, $page, $from, $to),
             default => [
@@ -268,9 +289,9 @@ class ReportsController extends Controller
             ],
         };
 
-        $payload['rows'] = collect($payload['rows'])->map(function ($row) {
+        $payload['rows'] = collect($payload['rows'])->map(function ($row) use ($type) {
             $row = (array) $row;
-            if (! array_key_exists('Application Number', $row) && ! array_key_exists('application_number', $row)) {
+            if ($type !== 'finance-uin' && ! array_key_exists('Application Number', $row) && ! array_key_exists('application_number', $row)) {
                 $row['Application Number'] = '';
             }
             $row['Notes'] = (string) ($row['Notes'] ?? '');
@@ -407,6 +428,97 @@ class ReportsController extends Controller
         ]);
 
         return $this->paginatedResponse('zoho-summary', $rows, $paginator, $perPage);
+    }
+
+    /**
+     * Finance-only statement grouped at the invoice/UIN level. This intentionally does
+     * not use the credit/debit ledger presentation: finance users get one row per UIN,
+     * with the related application number shown underneath it in the same column.
+     */
+    private function financeUinStatement($user, int $perPage, int $page, ?Carbon $from, ?Carbon $to, ?string $clientCode): array
+    {
+        $clientId = $this->clientIdFor($clientCode);
+        $query = app(\App\Services\FinanceFigures::class)
+            ->registerInvoices($user, $this->clientIdFor($clientCode))
+            ->with('project:id,application_number', 'client:id,client_code')
+            ->orderBy('invoice_date')
+            ->orderBy('id');
+        $this->applyDateRange($query, 'invoice_date', $from, $to);
+
+        $invoices = $query->get();
+        $quoteQuery = PatentInvoiceIn::query()
+            ->openQuotes()
+            ->with('project:id,application_number', 'client:id,client_code');
+        if ($user->isClientRole()) {
+            $quoteQuery->whereIn('client_id', Client::query()->visibleToUser($user)->select('id'));
+        } else {
+            \App\Support\DataAccess::scopeFinance($quoteQuery, $user);
+        }
+        $quoteQuery->when($clientId, fn ($q) => $q->where('client_id', $clientId));
+        $quotes = $quoteQuery->get()->filter(function (PatentInvoiceIn $quote) use ($from, $to) {
+            return (! $from && ! $to)
+                || (! $from || $quote->invoice_date?->gte($from->copy()->startOfDay()))
+                && (! $to || $quote->invoice_date?->lte($to->copy()->endOfDay()));
+        })->values();
+
+        $allIds = $invoices->pluck('id')->merge($quotes->pluck('id'))->unique()->values()->all();
+        $settlements = RegisterPayment::query()
+            ->whereIn('patent_invoice_in_id', $allIds ?: [0])
+            ->whereNull('voided_at')
+            ->selectRaw("patent_invoice_in_id,
+                COALESCE(SUM(CASE WHEN kind = 'cash' THEN COALESCE(amount_bcy, amount * COALESCE(exchange_rate, 1)) ELSE 0 END), 0) AS received,
+                COALESCE(SUM(CASE WHEN kind = 'tds' THEN COALESCE(amount_bcy, amount * COALESCE(exchange_rate, 1)) ELSE 0 END), 0) AS tds")
+            ->groupBy('patent_invoice_in_id')
+            ->get()
+            ->keyBy('patent_invoice_in_id');
+
+        $financeFigures = app(\App\Services\FinanceFigures::class);
+        $invoiceRows = $invoices->map(function (PatentInvoiceIn $invoice) use ($settlements, $financeFigures) {
+            $total = (float) ($invoice->total_bcy ?? $invoice->invoice_amount ?? 0);
+            $settlement = $settlements->get($invoice->id);
+            $received = round((float) ($settlement?->received ?? 0), 2);
+            $tds = round((float) ($settlement?->tds ?? 0), 2);
+            $application = $invoice->project?->application_number ?: $invoice->patent_office_application_number;
+            $uin = (string) ($invoice->invoice_uin ?: $invoice->zoho_number ?: $invoice->docket_number ?: '—');
+
+            return [
+                'document_type' => 'Invoice',
+                'UIN' => $uin,
+                'Application Number' => (string) ($application ?: ''),
+                'total_amount' => round($total, 2),
+                'amount_received' => $received,
+                'tds' => $tds,
+                // Keep this report aligned with the dashboard and Financial Suite:
+                // balance_due is the register authority, not a second settlement calculation.
+                'balance' => $financeFigures->registerInvoiceBalance($invoice),
+            ];
+        });
+
+        $quoteRows = $quotes->map(function (PatentInvoiceIn $quote) use ($settlements) {
+            $state = \App\Services\QuoteFirst::paidState($quote);
+            $settlement = $settlements->get($quote->id);
+            $tds = round((float) ($settlement?->tds ?? 0), 2);
+            $application = $quote->project?->application_number ?: $quote->patent_office_application_number;
+            $uin = (string) ($quote->invoice_uin ?: $quote->zoho_number ?: $quote->docket_number ?: '—');
+            $total = round((float) $state['total'], 2);
+            $received = round((float) $state['received'], 2);
+
+            return [
+                'document_type' => 'Open Quote',
+                'UIN' => $uin,
+                'Application Number' => (string) ($application ?: ''),
+                'total_amount' => $total,
+                'amount_received' => $received,
+                'tds' => $tds,
+                // Open quotes are receivables before invoicing; their due amount is total minus
+                // recorded quote receipts, matching FinanceFigures::openQuoteReceivables().
+                'balance' => round(max(0, (float) $state['due']), 2),
+            ];
+        });
+
+        $rows = $invoiceRows->concat($quoteRows)->values();
+
+        return $this->collectionPaginatedResponse('finance-uin', $rows, $perPage, $page);
     }
 
     private function hrmsReport($user, int $perPage, int $page, ?Carbon $from, ?Carbon $to): array
@@ -823,26 +935,117 @@ class ReportsController extends Controller
         @ini_set('memory_limit', '512M');
         [$type, $user, , , $from, $to, $clientCode] = $this->resolveContext($request);
         $file = (string) $request->input('file');
-        if (in_array($type, self::SIGNED_TYPES, true)) {
-            $data = $reportData->build($user, $from, $to, $this->clientIdFor($clientCode));
-            $rowCount = count($data['pending']) + count($data['payments']) + count($data['invoices']);
-        } else {
-            $data = array_values($this->buildCompleteReportPayload($type, $user, $from, $to, $clientCode)['rows']);
-            $rowCount = count($data);
+        $filters = ['from_date' => $from?->toDateString(), 'to_date' => $to?->toDateString(), 'client_code' => $clientCode] + $extraFilters;
+        $buildData = function () use ($type, $user, $from, $to, $clientCode, $reportData): array {
+            if ($type === 'dashboard-summary') {
+                // The dashboard as at now: finance, deadline risk (us / client), actions, portfolio and tasks, each only where permitted.
+                $data = app(\App\Services\Reports\DashboardReportData::class)->build($user, $this->clientIdFor($clientCode));
+                $rowCount = collect(\App\Services\Reports\DashboardReportData::tables($data['dashboard']))->sum(fn ($t) => count($t['rows']));
+            } elseif (in_array($type, self::SIGNED_TYPES, true)) {
+                $data = $reportData->build($user, $from, $to, $this->clientIdFor($clientCode));
+                $rowCount = count($data['pending']) + count($data['payments']) + count($data['invoices']);
+            } else {
+                $data = array_values($this->buildCompleteReportPayload($type, $user, $from, $to, $clientCode)['rows']);
+                $rowCount = count($data);
+            }
+
+            return ['data' => $data, 'row_count' => $rowCount];
+        };
+
+        $create = function () use ($buildData, $request, $user, $type, $file, $filters, $signer): array {
+            $built = $buildData();
+            $data = (array) $built['data'];
+            $rowCount = (int) $built['row_count'];
+            $export = ReportExport::create([
+                'generated_by_id' => $user->id, 'report_type' => $type, 'report_name' => self::REPORT_NAMES[$type] ?? $type,
+                'format' => $file === 'xlsx' ? 'EXCEL' : strtoupper($file), 'filters' => $filters,
+                'row_count' => $rowCount, 'snapshot' => $data,
+            ]);
+            if ($request->filled('pin')) {
+                $signer->sign($export, $data, $user, (string) $request->input('pin'));
+            }
+
+            return [$export, $data];
+        };
+
+        $idempotencyKey = trim((string) $request->header('Idempotency-Key'));
+        if ($idempotencyKey === '') {
+            return $create();
+        }
+        abort_if(strlen($idempotencyKey) > 128 || ! preg_match('/^[A-Za-z0-9._:-]{8,128}$/', $idempotencyKey), 422, 'Invalid Idempotency-Key.');
+        $requestHash = hash('sha256', serialize([
+            'type' => $type, 'file' => $file, 'filters' => $filters, 'signed' => $request->filled('pin'),
+        ]));
+
+        return $this->withIdempotency($user, $idempotencyKey, $requestHash, $create);
+    }
+
+    /**
+     * Reuse the export created for a retried request and serialize concurrent submissions.
+     *
+     * @param callable(): array{0: ReportExport, 1: array} $producer
+     * @return array{0: ReportExport, 1: array}
+     */
+    private function withIdempotency(\App\Models\User $user, string $idempotencyKey, string $requestHash, callable $producer): array
+    {
+        $cacheKey = 'reports:idempotency:'.$user->id.':'.hash('sha256', $idempotencyKey);
+        $recentKey = 'reports:recent:'.$user->id.':'.$requestHash;
+        $recentExportId = Cache::get($recentKey);
+        if ($recentExportId) {
+            $export = ReportExport::where('generated_by_id', $user->id)->find((int) $recentExportId);
+            if ($export) {
+                return [$export, (array) ($export->snapshot ?? [])];
+            }
+            Cache::forget($recentKey);
+        }
+        $cached = Cache::get($cacheKey);
+        if (is_array($cached) && isset($cached['export_id'], $cached['request_hash'])) {
+            abort_if(! hash_equals((string) $cached['request_hash'], $requestHash), 409, 'This Idempotency-Key was already used for a different report request.');
+            $export = ReportExport::where('generated_by_id', $user->id)->find((int) $cached['export_id']);
+            if ($export) {
+                return [$export, (array) ($export->snapshot ?? [])];
+            }
+            Cache::forget($cacheKey);
         }
 
-        $export = ReportExport::create([
-            'generated_by_id' => $user->id, 'report_type' => $type, 'report_name' => self::REPORT_NAMES[$type] ?? $type,
-            'format' => $file === 'xlsx' ? 'EXCEL' : strtoupper($file),
-            'filters' => ['from_date' => $from?->toDateString(), 'to_date' => $to?->toDateString(), 'client_code' => $clientCode] + $extraFilters,
-            'row_count' => $rowCount,
-            'snapshot' => $data,
-        ]);
-        if ($request->filled('pin')) {
-            $signer->sign($export, $data, $user, (string) $request->input('pin'));
+        // Lock the normalized request, not only the browser's key: two tabs that start the
+        // same report with different keys must still not build two identical exports together.
+        $lock = Cache::lock($recentKey.':lock', 120);
+        if (! $lock->get()) {
+            throw new HttpResponseException(response()->json([
+                'message' => 'This report request is already being processed. Please wait a moment.',
+                'retry_after' => 2,
+            ], 409, ['Retry-After' => '2']));
         }
 
-        return [$export, $data];
+        try {
+            $recentExportId = Cache::get($recentKey);
+            if ($recentExportId) {
+                $export = ReportExport::where('generated_by_id', $user->id)->find((int) $recentExportId);
+                if ($export) {
+                    Cache::put($cacheKey, ['export_id' => $export->id, 'request_hash' => $requestHash], now()->addMinutes(10));
+
+                    return [$export, (array) ($export->snapshot ?? [])];
+                }
+                Cache::forget($recentKey);
+            }
+            $cached = Cache::get($cacheKey);
+            if (is_array($cached) && isset($cached['export_id'], $cached['request_hash'])) {
+                abort_if(! hash_equals((string) $cached['request_hash'], $requestHash), 409, 'This Idempotency-Key was already used for a different report request.');
+                $export = ReportExport::where('generated_by_id', $user->id)->find((int) $cached['export_id']);
+                if ($export) {
+                    return [$export, (array) ($export->snapshot ?? [])];
+                }
+            }
+
+            [$export, $data] = $producer();
+            Cache::put($cacheKey, ['export_id' => $export->id, 'request_hash' => $requestHash], now()->addMinutes(10));
+            Cache::put($recentKey, $export->id, now()->addSeconds(30));
+
+            return [$export, $data];
+        } finally {
+            $lock->release();
+        }
     }
 
     /** The report types and names a user may run (Claude connector: list_reports). @return array<string, string> */
@@ -859,18 +1062,30 @@ class ReportsController extends Controller
         $user = $request->user();
         $export = ReportExport::where('generated_by_id', $user->id)->findOrFail($id);
         abort_unless(self::allowedFor($user, (string) $export->report_type), 403, 'Forbidden');
-        $data = (array) ($export->snapshot ?? []);
-        if (in_array($export->report_type, self::SIGNED_TYPES, true) && ! isset($data['summary'])) {
-            // Saved before the register-based version: rebuild from the same filters (no signature on it yet).
-            $f = $export->filters ?? [];
-            $data = $reportData->build($user, ! empty($f['from_date']) ? Carbon::parse($f['from_date'])->startOfDay() : null,
-                ! empty($f['to_date']) ? Carbon::parse($f['to_date'])->endOfDay() : null, $this->clientIdFor($f['client_code'] ?? null));
-            if (! $this->signatureFor($export)) {
-                $export->update(['snapshot' => $data]);
+        $prepare = function () use ($request, $user, $export, $reportData, $signer): array {
+            $data = (array) ($export->snapshot ?? []);
+            if (in_array($export->report_type, self::SIGNED_TYPES, true) && ! isset($data['summary'])) {
+                // Saved before the register-based version: rebuild from the same filters (no signature on it yet).
+                $f = $export->filters ?? [];
+                $data = $reportData->build($user, ! empty($f['from_date']) ? Carbon::parse($f['from_date'])->startOfDay() : null,
+                    ! empty($f['to_date']) ? Carbon::parse($f['to_date'])->endOfDay() : null, $this->clientIdFor($f['client_code'] ?? null));
+                if (! $this->signatureFor($export)) {
+                    $export->update(['snapshot' => $data]);
+                }
             }
-        }
-        if ($request->filled('pin') && ! $signer->find((string) $this->signatureFor($export)?->verification_code)) {
-            $signer->sign($export, $data, $request->user(), (string) $request->input('pin'));
+            if ($request->filled('pin') && ! $signer->find((string) $this->signatureFor($export)?->verification_code)) {
+                $signer->sign($export, $data, $request->user(), (string) $request->input('pin'));
+            }
+
+            return [$export, $data];
+        };
+        $idempotencyKey = trim((string) $request->header('Idempotency-Key'));
+        if ($idempotencyKey !== '') {
+            abort_if(strlen($idempotencyKey) > 128 || ! preg_match('/^[A-Za-z0-9._:-]{8,128}$/', $idempotencyKey), 422, 'Invalid Idempotency-Key.');
+            $requestHash = hash('sha256', serialize(['history_id' => $id, 'file' => $request->input('file'), 'signed' => $request->filled('pin')]));
+            [$export, $data] = $this->withIdempotency($user, $idempotencyKey, $requestHash, $prepare);
+        } else {
+            [$export, $data] = $prepare();
         }
 
         return $this->renderExport($request, $export, $data, (string) $request->input('file'));
@@ -882,8 +1097,14 @@ class ReportsController extends Controller
             ->where('document_type', \App\Services\Reports\ReportSigner::DOCUMENT_TYPE)->where('document_id', $export->id)->first();
     }
 
-    /** Render one export (PDF / Excel / CSV) with its signature, if any. */
+    /** Render one export and remember the fingerprint of the exact file when it is signed (for the public file check). */
     private function renderExport(Request $request, ReportExport $export, array $data, string $file)
+    {
+        return app(\App\Services\IssuedFileRegistry::class)->capture($this->renderExportFile($request, $export, $data, $file), $this->signatureFor($export), $file);
+    }
+
+    /** Render one export (PDF / Excel / CSV) with its signature, if any. */
+    private function renderExportFile(Request $request, ReportExport $export, array $data, string $file)
     {
         $user = $request->user();
         $signed = $this->signatureFor($export);
@@ -891,7 +1112,7 @@ class ReportsController extends Controller
         $signature = $signed ? [
             'name' => app(\App\Services\Reports\ReportSigner::class)->signerName($signed) ?? $user->name, 'role' => ucwords(str_replace('_', ' ', (string) $signed->signer_role)),
             'at' => $signed->signed_at?->timezone('Asia/Kolkata')->format('d M Y, H:i').' IST', 'code' => $signed->verification_code,
-            'url' => rtrim((string) config('app.url'), '/').'/reports?verify='.$signed->verification_code,
+            'url' => rtrim((string) config('app.url'), '/').'/verify/'.$signed->verification_code,
         ] : null;
         AuditLog::create(['user_id' => $user->id, 'action' => 'report_download', 'subject_type' => 'ReportExport', 'subject_id' => $export->id,
             'metadata' => ['type' => $export->report_type, 'file' => $file, 'signed' => (bool) $signature, 'filters' => $export->filters],
@@ -903,6 +1124,9 @@ class ReportsController extends Controller
         $name = trim(preg_replace('/[^A-Za-z0-9]+/', '-', $title), '-').'-'.$export->created_at->format('Y-m-d').($clientCode ? "-{$clientCode}" : '');
         $sealUri = $seal->dataUri((bool) $signature);
 
+        if (isset($data['dashboard'])) {
+            return $this->renderDashboard($data['dashboard'], $file, $name, $title, $head, $signature, $seal);
+        }
         if (! isset($data['summary'])) {
             return $this->renderGeneric($export, array_values($data), $file, $name, $title, $head, $signature, $seal);
         }
@@ -933,15 +1157,51 @@ class ReportsController extends Controller
         return response()->streamDownload(function () use ($data, $signature, $head) {
             $out = fopen('php://output', 'w');
             fwrite($out, "\xEF\xBB\xBF");   // Excel reads UTF-8 (₹, names) correctly
-            fputcsv($out, ['Row type', 'Date', 'Invoice', 'Client', 'Client code', 'Contact', 'Email', 'Phone', 'Due date', 'Days overdue', 'Status', 'Billed', 'Received', 'Waived', 'Balance', 'Payment amount', 'Mode / reason', 'Note'], ',', '"', '');
+            fputcsv($out, ['S.No.', 'Row type', 'Date', 'Invoice', 'Client', 'Client code', 'Contact', 'Email', 'Phone', 'Due date', 'Days overdue', 'Status', 'Billed', 'Received', 'Waived', 'Balance', 'Payment amount', 'Mode / reason', 'Note'], ',', '"', '');
             foreach ($data['pending'] as $r) {
-                fputcsv($out, ['Pending', $r['invoice_date'], $r['invoice'], $r['client'], $r['client_code'], $r['contact'], $r['email'], $r['phone'], $r['due_date'], $r['days_overdue'], $r['status'], $r['billed'], $r['received'], $r['waived'], $r['balance'], '', '', $r['follow_up']], ',', '"', '');
+                fputcsv($out, [$r['serial_no'] ?? '', 'Pending', $r['invoice_date'], $r['invoice'], $r['client'], $r['client_code'], $r['contact'], $r['email'], $r['phone'], $r['due_date'], $r['days_overdue'], $r['status'], $r['billed'], $r['received'], $r['waived'], $r['balance'], '', '', $r['follow_up']], ',', '"', '');
             }
             foreach ($data['payments'] as $p) {
-                fputcsv($out, ['Payment', $p['date'], $p['invoice'], $p['client'], $p['client_code'], '', '', '', '', '', '', '', '', '', '', $p['amount'], $p['mode'], $p['source']], ',', '"', '');
+                fputcsv($out, [$p['serial_no'] ?? '', 'Payment', $p['date'], $p['invoice'], $p['client'], $p['client_code'], '', '', '', '', '', '', '', '', '', '', $p['amount'], $p['mode'], $p['source']], ',', '"', '');
             }
             foreach ($data['waivers'] as $w) {
-                fputcsv($out, ['Waiver', $w['date'], $w['invoice'], $w['client'], $w['client_code'], '', '', '', '', '', '', '', '', $w['amount'], '', '', $w['reason'], $w['approved_by']], ',', '"', '');
+                fputcsv($out, [$w['serial_no'] ?? '', 'Waiver', $w['date'], $w['invoice'], $w['client'], $w['client_code'], '', '', '', '', '', '', '', '', $w['amount'], '', '', $w['reason'], $w['approved_by']], ',', '"', '');
+            }
+            fputcsv($out, [], ',', '"', '');
+            fputcsv($out, [$signature ? "Digitally signed by {$signature['name']} ({$signature['role']}) on {$signature['at']} - verification code {$signature['code']} - {$signature['url']}" : 'UNSIGNED DRAFT'], ',', '"', '');
+            fputcsv($out, [$head['company_name'].' - '.$head['address'].' - '.$head['phone'].' - '.$head['web']], ',', '"', '');
+            fclose($out);
+        }, "{$name}.csv", ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    /** The dashboard report: letterhead PDF (key figures, charts, tables), Excel (Summary with charts + one sheet per table) or CSV (stacked tables), with the seal. */
+    private function renderDashboard(array $d, string $file, string $name, string $title, array $head, ?array $signature, \App\Services\Reports\SignatureSeal $seal)
+    {
+        if ($file === 'pdf') {
+            $pdf = \Barryvdh\DomPDF\Facade\Pdf::setOptions(['isRemoteEnabled' => false, 'isFontSubsettingEnabled' => true])
+                ->loadView('pdf.dashboard-report', ['title' => $title, 'd' => $d, 'letterhead' => $head, 'signature' => $signature, 'seal' => $seal->dataUri((bool) $signature)])
+                ->setPaper('a4', 'landscape');
+
+            return $pdf->download("{$name}.pdf");
+        }
+        if ($file === 'xlsx') {
+            return response(app(\App\Services\Reports\DashboardExcel::class)->render($title, $d, $head, $signature, $seal->png((bool) $signature)), 200, [
+                'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                'Content-Disposition' => "attachment; filename=\"{$name}.xlsx\"",
+            ]);
+        }
+
+        return response()->streamDownload(function () use ($d, $signature, $head, $title) {
+            $out = fopen('php://output', 'w');
+            fwrite($out, "\xEF\xBB\xBF");
+            fputcsv($out, [$title, 'Client: '.$d['client'], 'As at '.now()->format('d M Y H:i')], ',', '"', '');
+            foreach (\App\Services\Reports\DashboardReportData::tables($d) as $t) {
+                fputcsv($out, [], ',', '"', '');
+                fputcsv($out, [$t['name']], ',', '"', '');
+                fputcsv($out, $t['columns'], ',', '"', '');
+                foreach ($t['rows'] as $row) {
+                    fputcsv($out, array_map(fn ($v) => is_scalar($v) || $v === null ? $v : json_encode($v), $row), ',', '"', '');
+                }
             }
             fputcsv($out, [], ',', '"', '');
             fputcsv($out, [$signature ? "Digitally signed by {$signature['name']} ({$signature['role']}) on {$signature['at']} - verification code {$signature['code']} - {$signature['url']}" : 'UNSIGNED DRAFT'], ',', '"', '');

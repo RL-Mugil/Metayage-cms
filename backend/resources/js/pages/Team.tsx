@@ -7,6 +7,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api-client";
+import { DataTable3D, type Column } from "@/components/modern/data-table-3d";
 
 const DEPTS = ["Legal", "Operations", "HR", "Finance", "Engineering", "Business Development", "Administration"];
 const ROLES = ["Director", "HR", "Patent Attorney", "Patent Analyst", "Patent Engineer", "Finance Manager", "Paralegal", "Consultant", "System Admin"];
@@ -159,7 +160,8 @@ function ClientTeamView() {
 export default function Team() {
   const { props: pageProps } = usePage() as any;
   const role = pageProps.auth?.user?.role;
-  if (["client", "client_admin"].includes(role)) return <ClientTeamView />;
+  const isFinance = role === "finance";
+  if (["client", "client_admin", "client_finance", "inventor"].includes(role)) return <ClientTeamView />;
 
   const [employees, setEmployees] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -322,6 +324,40 @@ export default function Team() {
     );
   }
 
+  const teamColumns: Column<any>[] = [
+    { key: "name", header: "Name", sortValue: (emp) => emp.user?.name ?? emp.full_name ?? "", render: (emp) => {
+      const name = emp.user?.name ?? emp.full_name ?? "Unknown";
+      return (
+        <div className="flex items-center gap-3">
+          {emp.user?.avatar_url
+            ? <img src={emp.user.avatar_url} alt={name} className="h-8 w-8 flex-shrink-0 rounded-full object-cover" />
+            : <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-gold text-xs font-semibold text-background">{getInitials(name)}</div>}
+          <span className="font-medium">{name}</span>
+          {!emp.user && <span className="ml-1.5 rounded-full border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[9px] font-medium text-amber-700">No portal login</span>}
+        </div>);
+    } },
+    { key: "role", header: "Role", hideBelow: "md", sortValue: (emp) => emp.designation?.title, className: "text-muted-foreground", render: (emp) => emp.designation?.title ?? "—" },
+    { key: "dept", header: "Department", hideBelow: "md", sortValue: (emp) => emp.department?.name, render: (emp) => <Badge variant="secondary" className="text-[10px]">{emp.department?.name ?? "—"}</Badge> },
+    { key: "email", header: "Email", hideBelow: "lg", sortValue: (emp) => emp.user?.email ?? emp.work_email, className: "text-xs text-muted-foreground", render: (emp) => emp.user?.email ?? emp.work_email ?? "" },
+    { key: "status", header: "Status", sortValue: (emp) => emp.employment_status ?? "Active", render: (emp) => {
+      const status = emp.employment_status ?? "Active";
+      return <Badge variant={status.toLowerCase() === "active" ? "default" : "outline"} className="text-[10px]">{status}</Badge>;
+    } },
+    { key: "workload", header: "Workload", sortValue: (emp) => getWorkloadForEmp(emp).total, render: (emp) => {
+      const { total, pct } = getWorkloadForEmp(emp);
+      return (
+        <div className="flex items-center gap-2">
+          <div className="h-1.5 w-24 rounded-full bg-muted"><div className="h-full rounded-full bg-gold" style={{ width: `${pct}%` }} /></div>
+          <span className="text-xs text-muted-foreground">{total} ({pct}%)</span>
+        </div>);
+    } },
+    { key: "actions", header: "Actions", render: (emp) => (
+      <div className="flex items-center gap-2">
+        <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => openAssignedProjects(emp)}><FolderOpen className="mr-1 h-3 w-3" />Projects</Button>
+        <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => openClientManagerModal(emp)}><Building2 className="mr-1 h-3 w-3" />Clients</Button>
+      </div>) },
+  ];
+
   return (
     <AppLayout>
       <Head title="Team" />
@@ -330,7 +366,7 @@ export default function Team() {
         title="Team"
         description="Manage your team members, roles, and workloads across all departments."
         actions={
-          <>
+          isFinance ? undefined : <>
             <Button variant="outline" onClick={() => { setShowInviteModal(true); setSaveError(""); }}>
               <Mail className="h-4 w-4 mr-2" />Invite Member
             </Button>
@@ -719,91 +755,9 @@ export default function Team() {
 
         {/* List View */}
         {viewMode === "list" && (
-          <Card className="border-border">
-            <CardContent className="p-0">
-              <table className="w-full text-sm">
-                <thead className="bg-muted/40 text-xs uppercase tracking-wider text-muted-foreground">
-                  <tr>
-                    <th className="px-4 py-3 text-left">Name</th>
-                    <th className="px-4 py-3 text-left">Role</th>
-                    <th className="px-4 py-3 text-left">Department</th>
-                    <th className="px-4 py-3 text-left">Email</th>
-                    <th className="px-4 py-3 text-left">Status</th>
-                    <th className="px-4 py-3 text-left">Workload</th>
-                    <th className="px-4 py-3 text-left">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="table-rows-3d">
-                  {filtered.map((emp) => {
-                    const name = emp.user?.name ?? emp.full_name ?? "Unknown";
-                    const email = emp.user?.email ?? emp.work_email ?? "";
-                    const role = emp.designation?.title ?? "—";
-                    const dept = emp.department?.name ?? "—";
-                    const status = emp.employment_status ?? "Active";
-                    const { total, pct } = getWorkloadForEmp(emp);
-
-                    return (
-                      <tr key={emp.id} className="border-t border-border hover:bg-muted/30">
-                        <td className="px-4 py-3">
-                          <div className="flex items-center gap-3">
-                            {emp.user?.avatar_url ? (
-                              <img src={emp.user.avatar_url} alt={name} className="h-8 w-8 rounded-full object-cover flex-shrink-0" />
-                            ) : (
-                              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-gold text-background text-xs font-semibold flex-shrink-0">
-                                {getInitials(name)}
-                              </div>
-                            )}
-                            <span className="font-medium">{name}</span>{!emp.user && <span className="ml-1.5 rounded-full border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[9px] font-medium text-amber-700">No login</span>}
-                          </div>
-                        </td>
-                        <td className="px-4 py-3 text-muted-foreground">{role}</td>
-                        <td className="px-4 py-3">
-                          <Badge variant="secondary" className="text-[10px]">
-                            {dept}
-                          </Badge>
-                        </td>
-                        <td className="px-4 py-3 text-muted-foreground text-xs">{email}</td>
-                        <td className="px-4 py-3">
-                          <Badge
-                            variant={status.toLowerCase() === "active" ? "default" : "outline"}
-                            className="text-[10px]"
-                          >
-                            {status}
-                          </Badge>
-                        </td>
-                        <td className="px-4 py-3">
-                          <div className="flex items-center gap-2">
-                            <div className="w-24 h-1.5 bg-muted rounded-full">
-                              <div
-                                className="h-full bg-gold rounded-full"
-                                style={{ width: `${pct}%` }}
-                              />
-                            </div>
-                            <span className="text-xs text-muted-foreground">{total} ({pct}%)</span>
-                          </div>
-                        </td>
-                        <td className="px-4 py-3">
-                          <div className="flex items-center gap-2">
-                            <Button size="sm" variant="outline" className="text-xs h-7" onClick={() => openAssignedProjects(emp)}>
-                              <FolderOpen className="h-3 w-3 mr-1" />Projects
-                            </Button>
-                            <Button size="sm" variant="outline" className="text-xs h-7" onClick={() => openClientManagerModal(emp)}>
-                              <Building2 className="h-3 w-3 mr-1" />Clients
-                            </Button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-              {filtered.length === 0 && (
-                <div className="py-12 text-center text-muted-foreground text-sm">
-                  No team members match your search.
-                </div>
-              )}
-            </CardContent>
-          </Card>
+          <DataTable3D<any> mode="client" className="h-[calc(100dvh-24rem)] min-h-[380px]" rows={filtered} densityKey="team" rowKey={(emp) => emp.id}
+            initialSort={{ sortBy: "name", sortDir: "asc" }} initialPerPage={25} empty="No team members match your search."
+            columns={teamColumns} />
         )}
       </div>
     </AppLayout>

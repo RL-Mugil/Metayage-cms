@@ -37,7 +37,8 @@ class ClientBillingController extends Controller
 
         $today = now()->startOfDay();
         $unpaid = PatentInvoiceIn::where('client_id', $client->id)->where('type', 'invoice')->whereNotIn('status', ['Draft', 'Cancelled'])
-            ->where('payment_status', '!=', 'Confirmed')->where(fn ($q) => $q->whereNull('balance_due')->orWhere('balance_due', '>', 0))
+            ->where(fn ($q) => $q->whereNull('payment_status')->orWhere('payment_status', '!=', 'Confirmed'))
+            ->where(fn ($q) => $q->whereNull('balance_due')->orWhere('balance_due', '>', 0))
             ->orderByRaw('due_date ASC NULLS LAST')->limit(200)
             ->get(['id', 'invoice_uin', 'docket_number', 'invention_title', 'invoice_date', 'due_date', 'invoice_amount', 'balance_due', 'currency', 'exchange_rate', 'payment_status'])
             ->map(fn ($i) => ['id' => $i->id, 'number' => $i->invoice_uin, 'docket' => $i->docket_number, 'title' => $i->invention_title,
@@ -45,7 +46,7 @@ class ClientBillingController extends Controller
                 'days_overdue' => $i->due_date && $i->due_date->lt($today) ? (int) $i->due_date->diffInDays($today) : 0,
                 'amount' => (float) $i->invoice_amount, 'balance' => (float) ($i->balance_due ?? $i->invoice_amount), 'currency' => $i->currency ?: 'INR',
                 'balance_inr' => round((float) ($i->balance_due ?? $i->invoice_amount) * ((float) ($i->exchange_rate ?? 1) ?: 1), 2),
-                'status' => $i->payment_status]);
+                'status' => $i->payment_status, 'service' => \App\Support\ServiceExplainer::fromDocket($i->docket_number ?: $i->invoice_uin)]);
 
         return [
             'client_id' => $client->id, 'client_code' => $client->client_code,

@@ -2,6 +2,7 @@ import { Head, Link, usePage } from "@inertiajs/react";
 import { useEffect, useState } from "react";
 import { Loader2, Landmark, Wallet, Scale, AlertTriangle, Clock, Upload } from "lucide-react";
 import AppLayout from "@/layouts/AppLayout";
+import { FitPage } from "@/components/modern/fit-page";
 import { PageHeader } from "@/components/page-header";
 import { StatCard } from "@/components/stat-card";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -12,6 +13,7 @@ import { fmtDate } from "@/lib/date-utils";
 import { ActionItem, ActionItemRow, RenewalApproveModal, formatCurrency } from "@/components/action-item-row";
 import { ClientHub } from "@/components/client/client-hub";
 import { ClientBillingPanel } from "@/components/client/client-billing-panel";
+import { ClientDashTabBody, useClientDashTabs } from "@/components/client/client-dashboard-tabs";
 
 /**
  * Billing-only dashboard for the client_finance role — no drafting/technical
@@ -26,6 +28,7 @@ export function ClientFinanceDashboard() {
   const [metrics, setMetrics] = useState<Record<string, any> | null>(null);
   const [loading, setLoading] = useState(true);
   const [renewalItem, setRenewalItem] = useState<ActionItem | null>(null);
+  const { tab, tabBar, showRenewals } = useClientDashTabs();
 
   const feeRates = props.systemSettings?.renewal_fee_rates ?? { government_fee: 0, professional_fee: 0, currency: "INR" };
   // Renewal approval stays a client_admin action; client_finance sees fee detail read-only.
@@ -60,16 +63,8 @@ export function ClientFinanceDashboard() {
   return (
     <AppLayout>
       <Head title="Billing" />
-      <PageHeader
-        eyebrow="Billing"
-        title="Your Billing"
-        description="Invoices to pay, payments made, and upcoming renewal fees."
-        actions={
-          <Link href="/pending-payments" className="inline-flex h-9 items-center gap-2 rounded-md bg-gold px-4 text-sm font-medium text-black hover:bg-gold/90">
-            <Upload className="h-4 w-4" />Make a payment
-          </Link>
-        }
-      />
+      <FitPage eyebrow="Billing" title="Your Billing" summary="Invoices to pay, payments made, and upcoming renewal fees."
+        actions={<>{tabBar}<Link href="/pending-payments" className="inline-flex h-9 items-center gap-2 rounded-md bg-gold px-4 text-sm font-medium text-black hover:bg-gold/90"><Upload className="h-4 w-4" />Make a payment</Link></>}>
 
       {renewalItem && (
         <RenewalApproveModal
@@ -81,7 +76,7 @@ export function ClientFinanceDashboard() {
         />
       )}
 
-      <div className="px-4 py-4 sm:px-8 sm:py-6 space-y-6">
+      {tab !== "overview" ? <ClientDashTabBody tab={tab} showRenewals={showRenewals} /> : <div className="space-y-6">
         <Card className="card-3d border-gold/30">
           <CardHeader className="pb-2">
             <CardTitle className="font-display">Waiting on you</CardTitle>
@@ -121,7 +116,8 @@ export function ClientFinanceDashboard() {
           </CardContent>
         </Card>
 
-      </div>
+      </div>}
+      </FitPage>
     </AppLayout>
   );
 }

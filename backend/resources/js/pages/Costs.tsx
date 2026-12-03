@@ -12,6 +12,7 @@ import { api } from "@/lib/api-client";
 import { fmtDate } from "@/lib/date-utils";
 import { TieCaseDialog } from "@/components/finance/tie-case-dialog";
 import { Bars3D, inrShort } from "@/components/three/chart-3d";
+import { Chart3DToggle } from "@/components/modern/collapsible-3d";
 
 interface Cost {
   id: number; kind: "official_fee" | "associate" | "other"; kind_label: string; vendor_name: string | null; vendor_reference: string | null; description: string | null;
@@ -34,7 +35,7 @@ export default function Costs() {
   const [loading, setLoading] = useState(true);
   const [edit, setEdit] = useState<Cost | "new" | null>(null);
   const [tie, setTie] = useState<Cost | null>(null);
-  const [showChart, setShowChart] = useState(true);
+  const [showChart, setShowChart] = useState(false);
 
   const load = () => {
     setLoading(true);
@@ -92,7 +93,7 @@ export default function Costs() {
             <select value={kind} onChange={(e) => setKind(e.target.value)} className="h-8 rounded-md border border-border bg-background/70 px-2 text-xs">
               <option value="">All kinds</option>{KINDS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
             </select>
-            <button className="text-[11px] text-muted-foreground hover:text-foreground" onClick={() => setShowChart((v) => !v)}>{showChart ? "Hide" : "Show"} 3D chart</button>
+            <Chart3DToggle className="h-8 w-8" open={showChart} onToggle={() => setShowChart((v) => !v)} />
           </div>
           {showChart && data?.monthly && (
             <div className="shrink-0">

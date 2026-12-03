@@ -60,7 +60,7 @@
 
 <table class="tiles"><tr>
   <td class="tile"><b>{{ $inr($s['billed']) }}</b><span>Billed · {{ $s['invoices'] }} invoices</span></td>
-  <td class="tile"><b style="color:#047857">{{ $inr($s['received']) }}</b><span>Received · {{ $s['collection_rate'] }}%</span></td>
+  <td class="tile"><b style="color:#047857">{{ $inr($s['received']) }}</b><span>Received · {{ $s['collection_rate'] }}% of invoices + quotes</span></td>
   <td class="tile"><b style="color:#b45309">{{ $inr($s['outstanding']) }}</b><span>Outstanding · {{ $s['pending_invoices'] }} invoices</span></td>
   <td class="tile"><b style="color:#b91c1c">{{ $inr($s['overdue_amount']) }}</b><span>Overdue · {{ $s['overdue_invoices'] }} invoices</span></td>
   <td class="tile"><b style="color:#6d28d9">{{ $inr($s['waived']) }}</b><span>Waived</span></td>
@@ -108,30 +108,30 @@
 
 <h2>Follow-up — unpaid invoices and quotes ({{ count($data['pending']) }})</h2>
 <table class="data">
-  <tr><th>Type</th><th>Invoice / quote</th><th>Client</th><th>Contact</th><th>Due</th><th class="r">Days</th><th>Status</th><th class="r">Billed / quoted</th><th class="r">Balance</th></tr>
+  <tr><th>S.No.</th><th>Type</th><th>Invoice / quote</th><th>Client</th><th>Contact</th><th>Due</th><th class="r">Days</th><th>Status</th><th class="r">Billed / quoted</th><th class="r">Balance</th></tr>
   @forelse ($data['pending'] as $r)
-    <tr><td>{{ $r['type'] ?? 'Invoice' }}</td><td>{{ $r['invoice'] }}</td><td>{{ $r['client'] }}</td><td>{{ $r['contact'] }}{{ $r['phone'] ? ' · '.$r['phone'] : '' }}</td>
+    <tr><td>{{ $r['serial_no'] ?? '' }}</td><td>{{ $r['type'] ?? 'Invoice' }}</td><td>{{ $r['invoice'] }}</td><td>{{ $r['client'] }}</td><td>{{ $r['contact'] }}{{ $r['phone'] ? ' · '.$r['phone'] : '' }}</td>
         <td>{{ $r['due_date'] }}</td><td class="r">{{ $r['days_overdue'] ?: '' }}</td><td><span class="pill {{ $pill($r['status']) }}">{{ $r['status'] }}</span></td>
         <td class="r">{{ $inr($r['billed']) }}</td><td class="r"><b>{{ $inr($r['balance']) }}</b></td></tr>
-  @empty <tr><td colspan="9" class="muted">Nothing pending.</td></tr> @endforelse
+  @empty <tr><td colspan="10" class="muted">Nothing pending.</td></tr> @endforelse
 </table>
 @if (($cut['pending'] ?? 0) > 0)<div class="more">{{ $cut['pending'] }} more pending invoices — see the Excel export.</div>@endif
 
 <h2>Payments received ({{ count($data['payments']) }})</h2>
 <table class="data">
-  <tr><th>Date</th><th>Invoice</th><th>Client</th><th>Mode</th><th>Recorded</th><th class="r">Amount</th></tr>
+  <tr><th>S.No.</th><th>Date</th><th>Invoice</th><th>Client</th><th>Mode</th><th>Recorded</th><th class="r">Amount</th></tr>
   @forelse ($data['payments'] as $p)
-    <tr><td>{{ $p['date'] }}</td><td>{{ $p['invoice'] }}</td><td>{{ $p['client'] }}</td><td>{{ $p['mode'] }}</td><td>{{ $p['source'] }}</td><td class="r">{{ $inr($p['amount']) }}</td></tr>
-  @empty <tr><td colspan="6" class="muted">No payments in this period.</td></tr> @endforelse
+    <tr><td>{{ $p['serial_no'] ?? '' }}</td><td>{{ $p['date'] }}</td><td>{{ $p['invoice'] }}</td><td>{{ $p['client'] }}</td><td>{{ $p['mode'] }}</td><td>{{ $p['source'] }}</td><td class="r">{{ $inr($p['amount']) }}</td></tr>
+  @empty <tr><td colspan="7" class="muted">No payments in this period.</td></tr> @endforelse
 </table>
 @if (($cut['payments'] ?? 0) > 0)<div class="more">{{ $cut['payments'] }} more payments — see the Excel export.</div>@endif
 
 @if (count($data['waivers']))
 <h2>Waivers ({{ count($data['waivers']) }})</h2>
 <table class="data">
-  <tr><th>Date</th><th>Invoice</th><th>Client</th><th>Reason</th><th>Approved by</th><th class="r">Amount</th></tr>
+  <tr><th>S.No.</th><th>Date</th><th>Invoice</th><th>Client</th><th>Reason</th><th>Approved by</th><th class="r">Amount</th></tr>
   @foreach ($data['waivers'] as $w)
-    <tr><td>{{ $w['date'] }}</td><td>{{ $w['invoice'] }}</td><td>{{ $w['client'] }}</td><td>{{ $w['reason'] }}</td><td>{{ $w['approved_by'] }}</td><td class="r">{{ $inr($w['amount']) }}</td></tr>
+    <tr><td>{{ $w['serial_no'] ?? '' }}</td><td>{{ $w['date'] }}</td><td>{{ $w['invoice'] }}</td><td>{{ $w['client'] }}</td><td>{{ $w['reason'] }}</td><td>{{ $w['approved_by'] }}</td><td class="r">{{ $inr($w['amount']) }}</td></tr>
   @endforeach
 </table>
 @if (($cut['waivers'] ?? 0) > 0)<div class="more">{{ $cut['waivers'] }} more waivers — see the Excel export.</div>@endif
@@ -140,9 +140,9 @@
 @if ($financialSummary ?? false)
 <h2>Invoices and unpaid quotes</h2>
 <table class="data">
-  <tr><th>Type</th><th>Invoice / quote</th><th>Client</th><th>Date</th><th>Status</th><th class="r">Billed</th><th class="r">Received</th><th class="r">Waived</th><th class="r">Balance</th></tr>
+  <tr><th>S.No.</th><th>Type</th><th>Invoice / quote</th><th>Client</th><th>Date</th><th>Status</th><th class="r">Billed</th><th class="r">Received</th><th class="r">Waived</th><th class="r">Balance</th></tr>
   @foreach ($data['invoices'] as $i)
-    <tr><td>{{ $i['type'] ?? 'Invoice' }}</td><td>{{ $i['invoice'] }}</td><td>{{ $i['client'] }}</td><td>{{ $i['invoice_date'] }}</td><td><span class="pill {{ $pill($i['status']) }}">{{ $i['status'] }}</span></td>
+    <tr><td>{{ $i['serial_no'] ?? '' }}</td><td>{{ $i['type'] ?? 'Invoice' }}</td><td>{{ $i['invoice'] }}</td><td>{{ $i['client'] }}</td><td>{{ $i['invoice_date'] }}</td><td><span class="pill {{ $pill($i['status']) }}">{{ $i['status'] }}</span></td>
         <td class="r">{{ $inr($i['billed']) }}</td><td class="r">{{ $inr($i['received']) }}</td><td class="r">{{ $inr($i['waived']) }}</td><td class="r">{{ $inr($i['balance']) }}</td></tr>
   @endforeach
 </table>
@@ -151,9 +151,9 @@
 
 <h2>By client</h2>
 <table class="data">
-  <tr><th>Client</th><th class="r">Invoices</th><th class="r">Billed</th><th class="r">Received</th><th class="r">Waived</th><th class="r">Outstanding</th><th class="r">Proformas due</th><th class="r">Balance credit</th><th class="r">Total due</th></tr>
+  <tr><th>S.No.</th><th>Client</th><th class="r">Invoices</th><th class="r">Billed</th><th class="r">Received</th><th class="r">Waived</th><th class="r">Outstanding</th><th class="r">Proformas due</th><th class="r">Balance credit</th><th class="r">Total due</th></tr>
   @foreach ($data['by_client'] as $c)
-    <tr><td>{{ $c['client'] }} <span class="muted">{{ $c['client_code'] }}</span></td><td class="r">{{ $c['invoices'] }}</td><td class="r">{{ $inr($c['billed']) }}</td>
+    <tr><td>{{ $c['serial_no'] ?? '' }}</td><td>{{ $c['client'] }} <span class="muted">{{ $c['client_code'] }}</span></td><td class="r">{{ $c['invoices'] }}</td><td class="r">{{ $inr($c['billed']) }}</td>
         <td class="r">{{ $inr($c['received']) }}</td><td class="r">{{ $inr($c['waived']) }}</td><td class="r">{{ $inr($c['outstanding']) }}</td>
         <td class="r">{{ $inr($c['quotes_due'] ?? 0) }}</td><td class="r" style="color:#047857">{{ ($c['balance_credit'] ?? 0) > 0 ? $inr($c['balance_credit']) : '—' }}</td>
         @php $td = (float) ($c['total_due'] ?? $c['outstanding']); @endphp

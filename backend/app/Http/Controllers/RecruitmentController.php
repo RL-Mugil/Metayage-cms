@@ -4,7 +4,16 @@ namespace App\Http\Controllers;
 
 use App\Models\JobCandidate;
 use App\Models\JobPosting;
+use App\Models\Department;
+use App\Models\Designation;
+use App\Models\Employee;
+use App\Models\LeaveBalance;
+use App\Models\User;
+use App\Models\AuditLog;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 
 class RecruitmentController extends Controller
 {
@@ -41,6 +50,7 @@ class RecruitmentController extends Controller
                 'name' => $c->name,
                 'role' => $c->role,
                 'date' => $c->applied_label,
+                'employee_id' => $c->employee_id,
             ]),
         ]);
 
@@ -140,13 +150,44 @@ class RecruitmentController extends Controller
     {
         if ($deny = $this->gate($request, self::WRITE_ROLES)) return $deny;
 
-        $candidate = JobCandidate::findOrFail($id);
+        $candidate = JobCandidate::with('jobPosting')->findOrFail($id);
         $validated = $request->validate([
             'stage' => 'required|in:Applied,Screening,Interview,Offer,Hired,Rejected',
         ]);
 
-        $candidate->update(['stage' => $validated['stage']]);
+        $employeeId = $candidate->employee_id;
+        if ($validated['stage'] === 'Hired' && ! $candidate->employee_id) {
+            if (! $candidate->email) {
+                return response()->json(['message' => 'A candidate email is required before marking them Hired so the employee login can be linked.'], 422);
+            }
+            $employeeId = DB::transaction(function () use ($candidate) {
+                $existing = Employee::where('work_email', $candidate->email)->first();
+                if ($existing) {
+                    return $existing->id;
+                }
+                $user = User::where('email', $candidate->email)->first();
+                if ($user && ($user->isClientRole() || $user->isInventor())) {
+                    abort(422, 'The candidate email belongs to a client or inventor account. Use a dedicated staff email.');
+                }
+                $user ??= User::create(['name' => $candidate->name, 'email' => $candidate->email,
+                    'password' => Hash::make(Str::random(32)), 'role' => 'associate', 'status' => 'Active']);
+                $department = $candidate->jobPosting?->dept ? Department::firstOrCreate(['name' => trim($candidate->jobPosting->dept)]) : null;
+                $designation = ($candidate->role ?: $candidate->jobPosting?->title) ? Designation::firstOrCreate(['title' => trim($candidate->role ?: $candidate->jobPosting->title)]) : null;
+                $year = now()->year;
+                $last = Employee::where('employee_code', 'like', "EMP-{$year}-%")->orderBy('employee_code', 'desc')->lockForUpdate()->value('employee_code');
+                $code = sprintf('EMP-%s-%04d', $year, $last ? ((int) substr($last, -4)) + 1 : 1);
+                $employee = Employee::create(['employee_code' => $code, 'user_id' => $user->id, 'full_name' => $candidate->name,
+                    'work_email' => $candidate->email, 'phone' => $candidate->phone, 'date_of_joining' => now()->toDateString(),
+                    'employment_type' => $candidate->jobPosting?->employment_type ?: 'Full-time', 'employment_status' => 'Active',
+                    'department_id' => $department?->id, 'designation_id' => $designation?->id]);
+                LeaveBalance::firstOrCreate(['employee_id' => $employee->id, 'year' => $year], ['earned_leave' => 15, 'casual_leave' => 8, 'sick_leave' => 7]);
+                AuditLog::create(['user_id' => auth()->id(), 'action' => 'onboard_hired_candidate', 'subject_type' => 'Employee', 'subject_id' => $employee->id,
+                    'metadata' => ['candidate_id' => $candidate->id, 'user_id' => $user->id], 'ip_address' => request()->ip(), 'user_agent' => request()->userAgent()]);
+                return $employee->id;
+            });
+        }
+        $candidate->update(['stage' => $validated['stage'], 'employee_id' => $employeeId]);
 
-        return response()->json(['ok' => true, 'stage' => $candidate->stage]);
+        return response()->json(['ok' => true, 'stage' => $candidate->stage, 'employee_id' => $employeeId]);
     }
 }

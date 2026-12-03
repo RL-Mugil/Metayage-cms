@@ -7,12 +7,13 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { api, type ClientHubData } from "@/lib/api-client"
 import { GlossaryText } from "@/components/glossary-text"
+import { ServiceLine } from "@/components/service-line"
 
 const money = (v: number, currency = "INR") => (currency === "INR" ? `₹${Math.round(v).toLocaleString("en-IN")}` : `${currency} ${Math.round(v).toLocaleString("en-IN")}`)
 const fmt = (d?: string | null) => (d ? new Date(`${d}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "—")
 
 type Invoice = ClientHubData["invoices"][number]
-type Ask = { kind: "invoice" | "deadline" | "stage" | "renewal" | "quote" | "case"; ref: string; projectId?: number | null }
+export type Ask = { kind: "invoice" | "deadline" | "stage" | "renewal" | "quote" | "case" | "task" | "update" | "document" | "deadline_request"; ref: string; projectId?: number | null; heading?: string; preset?: string }
 
 /**
  * Client hub: one inbox of what is waiting on the client — approvals, quotes, renewal
@@ -60,7 +61,7 @@ export function ClientHub({ clientId }: { clientId?: number | null }) {
               <div key={`a${a.id}`} className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3 first:border-0">
                 <div className="min-w-0">
                   <p className="text-sm font-medium">{a.title}</p>
-                  <p className="text-xs text-muted-foreground">{a.docket_number ? <span className="font-mono">{a.docket_number}</span> : null}{a.description ? ` · ${a.description}` : ""} · sent {fmt(a.submitted)}</p>
+                  <p className="text-xs text-muted-foreground">{a.docket_number ? <ServiceLine docket={a.docket_number} service={a.service} /> : null}{a.description ? ` · ${a.description}` : ""} · sent {fmt(a.submitted)}</p>
                 </div>
                 <div className="flex items-center gap-2">
                   {AskButton({ kind: "case", ref: a.title, projectId: a.project_id })}
@@ -74,8 +75,8 @@ export function ClientHub({ clientId }: { clientId?: number | null }) {
             {data.quotes.map((q) => (
               <div key={`q${q.id}`} className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3 first:border-0">
                 <div>
-                  <p className="text-sm font-medium">Quote <span className="font-mono text-gold">{q.number}</span> · {money(q.amount, q.currency)}</p>
-                  <p className="text-xs text-muted-foreground">Sent {fmt(q.date)} · approving lets us start the work</p>
+                  <p className="text-sm font-medium">Quote for <ServiceLine docket={q.number} service={q.service} /> · {money(q.amount, q.currency)}</p>
+                  <p className="text-xs text-muted-foreground">{q.title ? `${q.title} · ` : ""}Sent {fmt(q.date)} · approving lets us start this work</p>
                 </div>
                 <div className="flex items-center gap-2">
                   {AskButton({ kind: "quote", ref: q.number ?? String(q.id), projectId: q.project_id })}
@@ -100,7 +101,7 @@ export function ClientHub({ clientId }: { clientId?: number | null }) {
               <div key={r.renewal_id} className={`rounded-md border p-3 ${r.days < 0 ? "border-red-500/40 bg-red-500/5" : "border-border"}`}>
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="font-mono text-xs font-semibold text-gold">{r.docket_number ?? r.application_number}</p>
+                    <p className="text-xs"><ServiceLine docket={r.docket_number ?? r.application_number} service={r.service} /></p>
                     <p className="truncate text-xs text-muted-foreground" title={r.title ?? ""}>{r.title ?? r.project_name ?? ""}</p>
                   </div>
                   <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold ${r.days < 0 ? "bg-red-500/15 text-red-600" : r.days <= 30 ? "bg-amber-500/15 text-amber-600" : "bg-muted text-muted-foreground"}`}>
@@ -146,7 +147,7 @@ export function ClientHub({ clientId }: { clientId?: number | null }) {
             {data.invoices.map((i) => (
               <div key={i.id} className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3 first:border-0">
                 <div>
-                  <p className="text-sm"><span className="font-mono text-gold">{i.number}</span> · <span className="font-medium">{money(i.outstanding, i.currency)}</span></p>
+                  <p className="text-sm">Invoice for <ServiceLine docket={i.number} service={i.service} /> · <span className="font-medium">{money(i.outstanding, i.currency)}</span></p>
                   <p className={`text-xs ${i.overdue ? "text-red-600" : "text-muted-foreground"}`}>{i.due_date ? `${i.overdue ? "Was due" : "Due"} ${fmt(i.due_date)}` : "No due date"}{i.payment_status === "Proof Submitted" ? " · proof sent, we are checking it" : ""}</p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -236,8 +237,9 @@ function PayDialog({ invoice, details, onClose, onDone }: { invoice: Invoice; de
   )
 }
 
-function AskDialog({ ask, clientId, onClose }: { ask: Ask; clientId?: number | null; onClose: () => void }) {
-  const [message, setMessage] = useState("")
+/** Ask us a question or make a request (update, a document, a deadline). Opens a discussion and notifies the firm. */
+export function AskDialog({ ask, clientId, onClose }: { ask: Ask; clientId?: number | null; onClose: () => void }) {
+  const [message, setMessage] = useState(ask.preset ?? "")
   const [busy, setBusy] = useState(false)
   const send = async () => {
     setBusy(true)
@@ -250,7 +252,7 @@ function AskDialog({ ask, clientId, onClose }: { ask: Ask; clientId?: number | n
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-w-md">
-        <DialogHeader><DialogTitle className="flex items-center gap-2"><HelpCircle className="h-4 w-4 text-gold" /> Ask about {ask.kind} {ask.ref}</DialogTitle></DialogHeader>
+        <DialogHeader><DialogTitle className="flex items-center gap-2"><HelpCircle className="h-4 w-4 text-gold" /> {ask.heading ?? `Ask about ${ask.kind} ${ask.ref}`}</DialogTitle></DialogHeader>
         <textarea value={message} onChange={(e) => setMessage(e.target.value)} rows={4} autoFocus placeholder="Your question…"
           className="w-full rounded-md border border-border bg-background p-2 text-sm focus:outline-none focus:ring-1 focus:ring-gold" />
         <div className="flex justify-end gap-2">

@@ -43,6 +43,29 @@ export function getCsrfToken(): string {
   return match ? decodeURIComponent(match[1]) : ''
 }
 
+export class ReportDownloadError extends Error {
+  readonly status: number
+  readonly retryAfter: number | null
+
+  constructor(message: string, status: number, retryAfter: number | null = null) {
+    super(message)
+    this.name = "ReportDownloadError"
+    this.status = status
+    this.retryAfter = retryAfter
+  }
+}
+
+async function reportDownloadError(response: Response, fallback: string): Promise<ReportDownloadError> {
+  const body = await response.json().catch(() => ({})) as { message?: unknown; retry_after?: unknown }
+  const headerSeconds = Number(response.headers.get("Retry-After") ?? 0)
+  const bodySeconds = Number(body.retry_after ?? 0)
+  const retryAfter = Number.isFinite(bodySeconds) && bodySeconds > 0
+    ? Math.ceil(bodySeconds)
+    : Number.isFinite(headerSeconds) && headerSeconds > 0 ? Math.ceil(headerSeconds) : null
+  const message = typeof body.message === "string" ? body.message : fallback
+  return new ReportDownloadError(message, response.status, retryAfter)
+}
+
 /** POSTs to an IPO form generator and saves the returned DOCX under the server's filename. */
 async function downloadIpoForm(endpoint: string, body: unknown, fallbackName: string): Promise<void> {
   const response = await fetch(`/api${endpoint}`, {
@@ -278,7 +301,9 @@ export interface DashboardFinance {
   billed: number
   collected: number
   outstanding: number
+  /** Paid (invoices + open quotes) against invoices billed + open quotes. */
   rate: number
+  rate_detail?: { invoiced: number; quoted: number; base: number; paid_invoices: number; paid_quotes: number; paid: number; rate: number }
   ageing: Array<{ key: string; label: string; amount: number; count: number }>
   monthly: Array<{ month: string; key: string; billed: number; collected: number; prev_billed: number }>
   recent: Array<{ id: number; source: string; number: string | null; client: string | null; client_id: number | null; date: string | null; due_date: string | null; amount: number; outstanding: number; state: string; overdue: boolean }>
@@ -308,18 +333,24 @@ export interface PortfolioInsights {
 export interface PaymentDetails {
   account_name: string | null; bank_name: string | null; account_number: string | null; ifsc: string | null
   swift: string | null; branch: string | null; upi_id: string | null; note: string | null
+  upi_qr_url: string | null; razorpay_enabled: boolean; razorpay_mode: 'test' | 'live'
+  razorpay_key_id: string | null; razorpay_key_secret?: string | null; razorpay_webhook_secret?: string | null
+  razorpay_configured: boolean; razorpay_fee_notice: string
 }
+/** What a service code means, in plain words (App\Support\ServiceExplainer). */
+export interface ServiceInfo { code: string; label: string; what: string; why: string | null; office: string | null }
+
 export interface ClientHubData {
   client: { id: number; name: string; client_code: string | null }
-  approvals: Array<{ id: number; kind: string | null; title: string; description: string | null; project_id: number | null; docket_number: string | null; submitted: string | null }>
-  quotes: Array<{ id: number; number: string | null; project_id: number | null; date: string | null; amount: number; currency: string }>
+  approvals: Array<{ id: number; kind: string | null; title: string; description: string | null; project_id: number | null; docket_number: string | null; submitted: string | null; service?: ServiceInfo | null }>
+  quotes: Array<{ id: number; number: string | null; project_id: number | null; date: string | null; amount: number; currency: string; title?: string | null; service?: ServiceInfo | null }>
   renewals: Array<{
     id: number | null; renewal_id: number; docket_number: string | null; project_name: string | null; application_number: string | null
     patent_office_code: string | null; label: string; renewal_year: number; due_date: string; days: number
     estimate: { amount: number; currency: string } | null; grace_ends_on: string | null; title: string | null; years_left: number | null
-    decision: "renew" | "lapse" | "ask" | null; decision_note: string | null; decided_at: string | null
+    decision: "renew" | "lapse" | "ask" | null; decision_note: string | null; decided_at: string | null; service?: ServiceInfo | null
   }>
-  invoices: Array<{ id: number; number: string | null; project_id: number | null; outstanding: number; due_date: string | null; overdue: boolean; status: string; currency: string; payment_status: string | null }>
+  invoices: Array<{ id: number; number: string | null; project_id: number | null; outstanding: number; due_date: string | null; overdue: boolean; status: string; currency: string; payment_status: string | null; service?: ServiceInfo | null }>
   counts: { approvals: number; quotes: number; renewals: number; invoices: number }
   payment_details: PaymentDetails
   can_decide: boolean
@@ -362,12 +393,27 @@ export interface ServiceChangePreview {
   lands_on: string | null
 }
 
+export interface SalarySheetRow {
+  id: number; code: string; name: string; designation: string | null
+  base_pay: number; hra: number
+  pending: { id: number; new_base_pay: number; new_hra: number | null; effective_period: string } | null
+  amounts: Record<string, number>; gross: number; ctc: number
+}
+export interface SalarySheet { month: string; columns: { code: string; name: string; category: string }[]; rows: SalarySheetRow[] }
+export interface EmployeeSalary {
+  base_pay: number; hra: number; as_of: string
+  revisions: { id: number; previous_base_pay: number; new_base_pay: number; new_hra: number | null; effective_period: string; status: string; reason: string | null; requested_by: string | null; approved_by: string | null }[]
+}
+
 export interface ManualPayslipInput {
   period: string
   lop_days?: number | null
   tds?: number | null
   health_insurance?: number | null
   other_deductions?: number | null
+  /** One-off earnings paid on this payslip; they count in gross. */
+  conveyance_allowance?: number | null
+  festive_bonus?: number | null
 }
 
 export interface ManualPayslipPreview {
@@ -427,8 +473,8 @@ export const api = {
     return this.request('/dashboard/finance')
   },
   /** Open docket deadlines in a dashboard risk bucket. */
-  async getDashboardDeadlines(bucket: 'overdue' | 'next_7_days' | 'unreviewed' | 'critical' | 'day', date?: string): Promise<any[]> {
-    return this.request(`/dashboard/deadlines?bucket=${bucket}${date ? `&date=${date}` : ''}`)
+  async getDashboardDeadlines(bucket: 'overdue' | 'next_7_days' | 'unreviewed' | 'critical' | 'day', date?: string, owner?: 'us' | 'client'): Promise<any[]> {
+    return this.request(`/dashboard/deadlines?bucket=${bucket}${date ? `&date=${date}` : ''}${owner ? `&owner=${owner}` : ''}`)
   },
   async getTeamInsights(): Promise<TeamInsights> { return this.request('/dashboard/team') },
   async getTeamCases(userId: number): Promise<Array<{ id: number; docket_number: string | null; project_name: string | null; client: string | null; status: string; hard_deadline: string | null; as: string }>> {
@@ -489,6 +535,21 @@ export const api = {
   async getPaymentDetails(): Promise<PaymentDetails> { return this.request('/settings/payment-details') },
   async updatePaymentDetails(data: PaymentDetails): Promise<PaymentDetails> {
     return this.request('/settings/payment-details', { method: 'PUT', body: JSON.stringify(data) })
+  },
+  async uploadPaymentQr(file: File): Promise<PaymentDetails> {
+    const formData = new FormData(); formData.append('qr', file)
+    const response = await fetch('/api/settings/payment-details/qr', { method: 'POST', headers: { 'X-XSRF-TOKEN': getCsrfToken(), Accept: 'application/json' }, credentials: 'same-origin', body: formData })
+    if (!response.ok) { const body = await response.json().catch(() => ({})) as { message?: string }; throw new Error(body.message || 'QR upload failed') }
+    return response.json() as Promise<PaymentDetails>
+  },
+  async getRazorpayConfig(): Promise<PaymentDetails & { razorpay: { enabled: boolean; mode: 'test' | 'live'; key_id: string | null; fee_notice: string } }> {
+    return this.request('/payments/razorpay/config')
+  },
+  async createRazorpayOrder(invoiceId: number): Promise<{ order_id: string; amount_paise: number; currency: string; key_id: string; name: string; description: string; fee_notice: string; invoice_amount: number; fee_amount: number; checkout_amount: number }> {
+    return this.request('/payments/razorpay/orders/' + invoiceId, { method: 'POST' })
+  },
+  async verifyRazorpayPayment(data: { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string }): Promise<{ ok: boolean; message: string }> {
+    return this.request('/payments/razorpay/verify', { method: 'POST', body: JSON.stringify(data) })
   },
   async getPortfolioInsights(params: Record<string, string | number | undefined> = {}): Promise<PortfolioInsights> {
     const q = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== undefined && v !== '').map(([k, v]) => [k, String(v)]))
@@ -825,15 +886,17 @@ export const api = {
     return this.request(`/pending-payments/${id}/zoho-retry`, { method: 'POST' })
   },
   /** Signed letterhead export (Excel / CSV / PDF) of Payment Collection or Financial Summary; downloads the file. */
-  async downloadPaymentReport(data: { type: string; file: 'xlsx' | 'csv' | 'pdf'; client_code?: string; date?: string; from_date?: string; to_date?: string; pin?: string }): Promise<void> {
+  async downloadPaymentReport(data: { type: string; file: 'xlsx' | 'csv' | 'pdf'; client_code?: string; date?: string; from_date?: string; to_date?: string; pin?: string; idempotencyKey?: string }): Promise<void> {
     const response = await fetch('/api/reports/download', {
       method: 'POST', credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-XSRF-TOKEN': getCsrfToken() },
+      headers: {
+        'Content-Type': 'application/json', Accept: 'application/json', 'X-XSRF-TOKEN': getCsrfToken(),
+        ...(data.idempotencyKey ? { 'Idempotency-Key': data.idempotencyKey } : {}),
+      },
       body: JSON.stringify(data),
     })
     if (!response.ok) {
-      const err = await response.json().catch(() => ({}))
-      throw new Error((err as { message?: string }).message || 'Export failed')
+      throw await reportDownloadError(response, 'Export failed')
     }
     const name = /filename="?([^";]+)"?/.exec(response.headers.get('content-disposition') ?? '')?.[1] ?? `report.${data.file}`
     const url = URL.createObjectURL(await response.blob())
@@ -844,15 +907,17 @@ export const api = {
     URL.revokeObjectURL(url)
   },
   /** Download a saved Payment Collection / Financial Summary again (server-rendered; keeps its signature, or signs it now with a PIN). */
-  async downloadReportHistory(id: number, file: 'xlsx' | 'csv' | 'pdf', pin?: string): Promise<void> {
+  async downloadReportHistory(id: number, file: 'xlsx' | 'csv' | 'pdf', pin?: string, idempotencyKey?: string): Promise<void> {
     const response = await fetch(`/api/reports/history/${id}/download`, {
       method: 'POST', credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-XSRF-TOKEN': getCsrfToken() },
+      headers: {
+        'Content-Type': 'application/json', Accept: 'application/json', 'X-XSRF-TOKEN': getCsrfToken(),
+        ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+      },
       body: JSON.stringify({ file, pin }),
     })
     if (!response.ok) {
-      const err = await response.json().catch(() => ({}))
-      throw new Error((err as { message?: string }).message || 'Download failed')
+      throw await reportDownloadError(response, 'Download failed')
     }
     const name = /filename="?([^";]+)"?/.exec(response.headers.get('content-disposition') ?? '')?.[1] ?? `report.${file}`
     const url = URL.createObjectURL(await response.blob())
@@ -926,11 +991,16 @@ export const api = {
     return this.request(`/tasks${params ? `?${params.toString()}` : ''}`)
   },
   async getTasks(status?: string): Promise<Task[]> {
-    const res = await this.request<PaginatedResponse<Task> | Task[]>(`/tasks${status ? `?status=${encodeURIComponent(status)}` : ''}`)
+    // per_page: the server pages at 25 by default, which silently cut every caller of this to the first 25 tasks.
+    const res = await this.request<PaginatedResponse<Task> | Task[]>(`/tasks?per_page=500${status ? `&status=${encodeURIComponent(status)}` : ''}`)
     return Array.isArray(res) ? res : ((res as PaginatedResponse<Task>).data ?? [])
   },
   async createTask(data: Partial<Task>): Promise<Task> {
     return this.request('/tasks', { method: 'POST', body: JSON.stringify(data) })
+  },
+  /** A client acts on a task that is theirs: submit documents and/or mark their part done (the firm then reviews). */
+  async clientTaskAction(id: number, data: { action: 'upload' | 'done'; document_ids?: number[]; note?: string }): Promise<import('@/components/client/client-task-panel').ClientTask> {
+    return this.request(`/tasks/${id}/client-action`, { method: 'POST', body: JSON.stringify(data) })
   },
   async updateTask(id: number | string, data: Partial<Task>): Promise<Task> {
     return this.request(`/tasks/${id}`, { method: 'PUT', body: JSON.stringify(data) })
@@ -1148,8 +1218,28 @@ export const api = {
   async queryAI(query: string, provider: "claude" | "groq", history: { role: "user" | "assistant"; content: string }[] = []): Promise<AIResponse> {
     return this.request('/ai/query', { method: 'POST', body: JSON.stringify({ query, provider, history }) })
   },
+  async uploadAIIcon(file: File): Promise<{ name: string; tagline: string; icon_url: string | null }> {
+    const form = new FormData(); form.append('icon', file)
+    const res = await fetch('/api/ai/icon', { method: 'POST', headers: { 'X-XSRF-TOKEN': getCsrfToken(), Accept: 'application/json' }, credentials: 'same-origin', body: form })
+    if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error((e as { message?: string }).message || 'Upload failed') }
+    return res.json()
+  },
+  async resetAIIcon(): Promise<{ name: string; tagline: string; icon_url: string | null }> { return this.request('/ai/icon', { method: 'DELETE' }) },
+  async getAIBranding(): Promise<{ name: string; tagline: string; icon_url?: string | null }> { return this.request('/ai/branding') },
+  async updateAIBranding(data: { name: string; tagline: string }): Promise<{ name: string; tagline: string; icon_url?: string | null }> {
+    return this.request('/ai/branding', { method: 'PUT', body: JSON.stringify(data) })
+  },
   async getAIProviders(): Promise<AIProviders> {
     return this.request('/ai/providers')
+  },
+  async getPersonalAI(): Promise<{ enabled: boolean; provider: "claude" | "groq" | null; model: string | null }> {
+    return this.request('/ai/personal')
+  },
+  async savePersonalAI(data: { provider: "claude" | "groq"; model: string; api_key: string }): Promise<{ ok: boolean; enabled: boolean; provider: "claude" | "groq"; model: string }> {
+    return this.request('/ai/personal', { method: 'PUT', body: JSON.stringify(data) })
+  },
+  async clearPersonalAI(): Promise<{ ok: boolean; enabled: boolean }> {
+    return this.request('/ai/personal', { method: 'DELETE' })
   },
   /** Settings → Profile → Connected apps (Claude connector). */
   async getClaudeConnections(): Promise<ClaudeConnection[]> {
@@ -1213,6 +1303,10 @@ export const api = {
     const res = await this.request<PaginatedResponse<Record<string, unknown>> | Record<string, unknown>[]>(`/documents${query}`)
     return Array.isArray(res) ? res : ((res as PaginatedResponse<Record<string, unknown>>).data ?? [])
   },
+  /** One page of documents (search, sort, folder) with the per-folder counts for the sidebar. */
+  async getDocumentsPaged(params: URLSearchParams): Promise<{ data: Record<string, unknown>[]; total: number; folder_counts: Record<string, number> }> {
+    return this.request(`/documents?${params.toString()}`)
+  },
   async uploadDocument(file: File, folder?: string, clientId?: number | null, projectId?: number | null): Promise<Record<string, unknown>> {
     const formData = new FormData()
     formData.append('file', file)
@@ -1249,8 +1343,9 @@ export const api = {
   },
 
   // ── Approvals ──
-  async getApprovals(): Promise<Record<string, unknown>[]> {
-    const res = await this.request<PaginatedResponse<Record<string, unknown>> | Record<string, unknown>[]>('/approvals')
+  async getApprovals(params?: URLSearchParams): Promise<Record<string, unknown>[]> {
+    const query = params && params.toString() ? `?${params.toString()}` : ''
+    const res = await this.request<PaginatedResponse<Record<string, unknown>> | Record<string, unknown>[]>(`/approvals${query}`)
     return Array.isArray(res) ? res : ((res as PaginatedResponse<Record<string, unknown>>).data ?? [])
   },
   async resolveApproval(type: string, id: number, action: 'Approved' | 'Rejected', comment?: string): Promise<{ message: string }> {
@@ -1293,10 +1388,11 @@ export const api = {
   },
   async sendThreadChat(
     threadId: number | string,
-    payload: { content?: string; mentions?: number[]; attachments?: File[] },
+    payload: { content?: string; mentions?: number[]; attachments?: File[]; reply_to_id?: number },
   ): Promise<any> {
     const form = new FormData()
     if (payload.content) form.append('content', payload.content)
+    if (payload.reply_to_id) form.append('reply_to_id', String(payload.reply_to_id))
     ;(payload.mentions ?? []).forEach((id) => form.append('mentions[]', String(id)))
     ;(payload.attachments ?? []).forEach((f) => form.append('attachments[]', f))
     const response = await fetch(`/api/threads/${threadId}/chat`, {
@@ -1565,6 +1661,9 @@ export const api = {
   async getPerformance(): Promise<{ reviews: Record<string, unknown>[]; goals: Record<string, unknown>[]; feedback360: Record<string, unknown>[] }> {
     return this.request('/performance')
   },
+  async createPerformanceReview(data: { employee_id: number; period: string }): Promise<{ ok: boolean; id: number }> {
+    return this.request('/performance/reviews', { method: 'POST', body: JSON.stringify(data) })
+  },
   async submitPerformanceReview(id: number | string, data: { scores: Record<string, number>; comments?: string }): Promise<{ message: string }> {
     return this.request(`/performance/reviews/${id}/submit`, { method: 'POST', body: JSON.stringify(data) })
   },
@@ -1592,7 +1691,7 @@ export const api = {
   async toggleIntegration(slug: string): Promise<{ ok: boolean; connected: boolean; message: string }> {
     return this.request(`/integrations/${slug}/toggle`, { method: 'POST' })
   },
-  async saveIntegrationConfig(slug: string, apiKey: string, extra: { model?: string } = {}): Promise<{ ok: boolean; message: string }> {
+  async saveIntegrationConfig(slug: string, apiKey: string, extra: { model?: string; api_keys?: string[] } = {}): Promise<{ ok: boolean; message: string }> {
     return this.request(`/integrations/${slug}/config`, { method: 'POST', body: JSON.stringify({ api_key: apiKey, ...extra }) })
   },
   async saveZohoConfig(data: { client_id: string; client_secret: string; refresh_token: string; organization_id: string; region?: string }): Promise<{ ok: boolean; message: string }> {
@@ -1759,7 +1858,7 @@ export const api = {
   tdsWorksheetsUrl(runId: number | string): string {
     return `/api/payroll/runs/${runId}/tds-worksheets`
   },
-  async updatePayslip(id: number | string, data: { lop_days?: number; tds?: number; health_insurance?: number; other_deductions?: number; reimbursements?: number; hours_logged?: string }): Promise<Payslip> {
+  async updatePayslip(id: number | string, data: { lop_days?: number; tds?: number; health_insurance?: number; other_deductions?: number; conveyance_allowance?: number; festive_bonus?: number; reimbursements?: number; hours_logged?: string }): Promise<Payslip> {
     return this.request(`/payroll/payslips/${id}`, { method: 'PUT', body: JSON.stringify(data) })
   },
   /** Sign one payslip with the payroll signatory's PIN (publishes it to the employee). */
@@ -1995,6 +2094,28 @@ export const api = {
   async getEmployeePayslips(employeeId: number | string, fiscalYear?: number | string): Promise<any[]> {
     return this.request(`/payroll/employees/${employeeId}/payslips${fiscalYear ? `?fiscal_year=${fiscalYear}` : ''}`)
   },
+  // ── Salary Management sheet ──
+  async getSalarySheet(month: string): Promise<SalarySheet> { return this.request(`/salary-management/sheet?month=${encodeURIComponent(month)}`) },
+  async getEmployeeSalary(employeeId: number | string): Promise<EmployeeSalary> { return this.request(`/salary-management/employee/${employeeId}`) },
+  async saveSalaryChanges(effective_period: string, changes: { employee_id: number; new_base_pay: number; new_hra?: number | null; reason?: string }[]): Promise<{ results: { employee_id: number; ok: boolean; unchanged?: boolean; message?: string }[]; created: number; failed: number }> {
+    return this.request('/salary-management/bulk', { method: 'POST', body: JSON.stringify({ effective_period, changes }) })
+  },
+  async importSalarySheet(file: File, effective_period: string): Promise<{ created: number; unchanged: number; errors: { row: number; code: string; message: string }[] }> {
+    const form = new FormData(); form.append('file', file); form.append('effective_period', effective_period)
+    const res = await fetch('/api/salary-management/import', { method: 'POST', headers: { 'X-XSRF-TOKEN': getCsrfToken(), Accept: 'application/json' }, credentials: 'same-origin', body: form })
+    const body = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error((body as { message?: string }).message || 'Import failed')
+    return body
+  },
+  async downloadSalarySheet(month: string): Promise<void> {
+    const res = await fetch(`/api/salary-management/export?month=${encodeURIComponent(month)}`, { credentials: 'same-origin' })
+    if (!res.ok) throw new Error('Export failed')
+    const url = URL.createObjectURL(await res.blob())
+    const a = document.createElement('a'); a.href = url; a.download = `salary-sheet-${month}.xlsx`; a.click(); URL.revokeObjectURL(url)
+  },
+  async resolveSalaryRevisions(ids: number[], action: 'Approved' | 'Rejected'): Promise<{ resolved: number }> {
+    return this.request('/salary-revisions/bulk-resolve', { method: 'POST', body: JSON.stringify({ ids, action }) })
+  },
   async getSalaryRevisions(): Promise<any[]> {
     return this.request('/salary-revisions')
   },
@@ -2088,11 +2209,9 @@ export const api = {
   },
   async updatePayrollSettings(data: {
     signatory_user_id?: number | null
-    pt_nil_threshold: number
-    pt_monthly_amount: number
-    pt_february_amount: number
     pf_enabled?: boolean
     esi_enabled?: boolean
+    lop_enabled?: boolean
     company_name?: string
     company_address?: string
     company_logo_url?: string
@@ -2227,8 +2346,17 @@ export const api = {
   async deleteStaffUser(id: number): Promise<{ ok: boolean }> {
     return this.request(`/staff-users/${id}`, { method: 'DELETE' })
   },
-  async createMyPortalUser(data: { name: string; email: string; password: string; phone?: string; designation_id?: number | null; role?: "client" | "client_finance" }): Promise<any> {
+  async createMyPortalUser(data: { name: string; email: string; password: string; phone?: string; designation_id?: number | null; role?: "client" | "client_finance"; inventor?: Omit<InventorInput, 'client_id' | 'full_name' | 'email' | 'phone'> }): Promise<any> {
     return this.request('/my-portal/users', { method: 'POST', body: JSON.stringify(data) })
+  },
+  async getMyPortalInventorCases(userId: number): Promise<{ inventor: InventorRecord; cases: Array<{ id: number; project_code: string | null; docket_number: string | null; project_name: string | null; status: string | null; assigned: boolean }> }> {
+    return this.request(`/my-portal/inventor-users/${userId}/cases`)
+  },
+  async assignMyPortalInventorCases(userId: number, projectIds: number[]): Promise<{ ok: boolean }> {
+    return this.request(`/my-portal/inventor-users/${userId}/cases`, { method: 'PUT', body: JSON.stringify({ project_ids: projectIds }) })
+  },
+  async assignMyPortalDesignation(userId: number, designationId: number, inventor?: Omit<InventorInput, 'client_id' | 'full_name' | 'email' | 'phone'>): Promise<PortalUser> {
+    return this.request(`/my-portal/users/${userId}`, { method: 'PUT', body: JSON.stringify({ designation_id: designationId, ...(inventor ? { inventor } : {}) }) })
   },
   async deleteMyPortalUser(userId: number): Promise<{ ok: boolean }> {
     return this.request(`/my-portal/users/${userId}`, { method: 'DELETE' })
@@ -2362,7 +2490,7 @@ export function downloadCSV(filename: string, rows: Record<string, unknown>[]): 
       }).join(',')
     ),
   ].join('\n')
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
+  const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' })   // BOM: Excel opens UTF-8 correctly
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url

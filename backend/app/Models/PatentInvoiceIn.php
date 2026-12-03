@@ -113,8 +113,17 @@ class PatentInvoiceIn extends Model
     {
         return $query->where('patent_invoices_in.type', 'quote')->whereIn('patent_invoices_in.status', ['Sent', 'Accepted'])
             ->whereNull('patent_invoices_in.converted_invoice_id')
-            ->where(fn ($q) => $q->whereNull('patent_invoices_in.zoho_status')->orWhereRaw('LOWER(patent_invoices_in.zoho_status) <> ?', ['invoiced']))
-            ->whereNotIn('patent_invoices_in.id', \App\Models\ZohoQuoteExport::where('source_type', 'in')->whereNotNull('invoice_id')->select('source_id'));
+            // Invoiced, declined, expired or voided in Zoho: no longer open.
+            ->where(fn ($q) => $q->whereNull('patent_invoices_in.zoho_status')->orWhereRaw('LOWER(patent_invoices_in.zoho_status) NOT IN (?, ?, ?, ?)', ['invoiced', 'declined', 'expired', 'void']))
+            ->whereNotIn('patent_invoices_in.id', \App\Models\ZohoQuoteExport::where('source_type', 'in')->whereNotNull('invoice_id')->select('source_id'))
+            // Safety net when the quote was invoiced without the link being recorded: a live invoice whose number is
+            // this quote's number plus a 3-digit or /n suffix, for at least the quote's amount, is that quote's invoice.
+            // (Matching on the case docket alone proves nothing: one case has several services.)
+            ->whereRaw('NOT EXISTS (SELECT 1 FROM patent_invoices_in inv WHERE inv.type = \'invoice\' AND inv.status NOT IN (\'Draft\', \'Cancelled\')
+                AND patent_invoices_in.invoice_uin IS NOT NULL AND patent_invoices_in.invoice_uin <> \'\'
+                AND left(inv.invoice_uin, length(patent_invoices_in.invoice_uin)) = patent_invoices_in.invoice_uin
+                AND substr(inv.invoice_uin, length(patent_invoices_in.invoice_uin) + 1) ~ \'^(/[0-9]+|[0-9]{3})$\'
+                AND COALESCE(inv.total_bcy, inv.invoice_amount) + 1 >= COALESCE(patent_invoices_in.total_bcy, patent_invoices_in.invoice_amount))');
     }
 
     public function payments(): \Illuminate\Database\Eloquent\Relations\HasMany

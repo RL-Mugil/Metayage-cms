@@ -107,4 +107,18 @@ class ClientAccessTest extends TestCase
         $this->assertSame(['Approved a quote'], array_column($rows, 'action'));
         $this->assertSame('950M001/Q1', $rows[0]['what']);
     }
+
+    public function test_dashboard_financial_and_portfolio_tabs_follow_the_billing_and_cases_boxes(): void
+    {
+        $finance = User::create(['name' => 'Accounts', 'email' => 'ap2@kappa.test', 'password' => bcrypt('password'), 'role' => 'client_finance', 'status' => 'Active']);
+        $this->client->contacts()->create(['name' => 'Accounts', 'email' => 'ap2@kappa.test']);
+
+        Sanctum::actingAs($finance);                                         // Accounts Person: billing, no cases
+        $this->getJson('/api/dashboard/finance')->assertOk();
+        $this->getJson('/api/patent-portfolio/stats')->assertForbidden();
+
+        Sanctum::actingAs($this->admin);                                     // Manager: every box
+        $this->getJson('/api/dashboard/finance')->assertOk();
+        $this->getJson('/api/patent-portfolio/stats')->assertOk();
+    }
 }

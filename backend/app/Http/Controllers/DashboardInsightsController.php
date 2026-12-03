@@ -7,6 +7,7 @@ use App\Models\DocketDeadline;
 use App\Models\Project;
 use App\Models\RegisterPayment;
 use App\Models\User;
+use App\Services\DeadlineRisk;
 use App\Services\FinanceFigures;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
@@ -22,16 +23,24 @@ class DashboardInsightsController extends Controller
     /** Roles that see money on the dashboard (as DashboardController::metrics). */
     private const FINANCE_ROLES = ['super_admin', 'partner', 'manager', 'finance', 'galvanizer', 'client', 'client_admin', 'client_finance'];
 
-    public function __construct(private readonly FinanceFigures $figures) {}
+    public function __construct(private readonly FinanceFigures $figures, private readonly DeadlineRisk $risk) {}
 
-    /** Open docket deadlines in a risk bucket: overdue, next_7_days, unreviewed, critical. */
+    /**
+     * Open docket deadlines in a risk bucket: overdue, next_7_days, unreviewed, critical. `owner` narrows them
+     * to the ones on us or on the client (a case's owner is its current step's). Unpaid renewal fees are
+     * the client's and are listed with overdue / next_7_days.
+     */
     public function deadlines(Request $request): JsonResponse
     {
         $bucket = (string) $request->query('bucket', 'overdue');
         abort_unless(in_array($bucket, ['overdue', 'next_7_days', 'unreviewed', 'critical', 'day'], true), 422, 'Unknown bucket.');
+        $ownerFilter = in_array($request->query('owner'), ['us', 'client'], true) ? (string) $request->query('owner') : 'all';
+        $isClient = $request->user()->isClientRole();
 
-        $query = DocketDeadline::query()->where('status', 'Open')
-            ->whereIn('project_id', $this->activeProjects($request->user())->select('id'))
+        $projectIds = $this->activeProjects($request->user())->pluck('id');
+        $owners = $this->risk->owners($this->risk->open($projectIds)->distinct()->pluck('project_id'));
+        $scoped = $ownerFilter === 'all' ? $projectIds : $projectIds->filter(fn ($id) => ($owners[$id] ?? 'us') === $ownerFilter)->values();
+        $query = $this->risk->open($scoped)
             ->with('project:id,docket_number,project_name,client_id', 'project.client:id,legal_name,company_name,client_code');
         match ($bucket) {
             'overdue' => $query->whereDate('due_date', '<', now()->startOfDay()),
@@ -42,7 +51,7 @@ class DashboardInsightsController extends Controller
         };
         $today = now()->startOfDay();
 
-        return response()->json($query->orderBy('due_date')->limit(500)->get()->map(fn (DocketDeadline $d) => [
+        $rows = $query->orderBy('due_date')->limit(500)->get()->map(fn (DocketDeadline $d) => [
             'id' => $d->id,
             'project_id' => $d->project_id,
             'docket_number' => $d->project?->docket_number,
@@ -52,8 +61,33 @@ class DashboardInsightsController extends Controller
             'due_date' => $d->due_date ? Carbon::parse($d->due_date)->toDateString() : null,
             'days' => $d->due_date ? (int) $today->diffInDays(Carbon::parse($d->due_date)->startOfDay(), false) : null,
             'risk_level' => $d->risk_level,
-            'review_status' => $d->review_status,
-        ])->values());
+            // To a client an unreviewed date is one our team is still confirming.
+            'review_status' => $isClient && $d->review_status === 'Unreviewed' ? 'Being verified' : $d->review_status,
+            'owner' => $owners[$d->project_id] ?? 'us',
+            'kind' => 'deadline',
+            'service' => \App\Support\ServiceExplainer::fromDocket($d->project?->docket_number),
+        ]);
+
+        // Renewal fees are due from the client: list them with the overdue / next-7-days buckets.
+        if ($ownerFilter !== 'us' && in_array($bucket, ['overdue', 'next_7_days'], true)) {
+            $renewals = $this->risk->renewals($projectIds)->with('application:id,application_number,client_id', 'application.client:id,legal_name,company_name', 'application.projects:id,patent_application_id,docket_number,project_name,service_code')
+                ->when($bucket === 'overdue', fn ($q) => $q->whereDate('due_date', '<', $today), fn ($q) => $q->whereBetween('due_date', [$today, now()->addDays(7)->endOfDay()]))
+                ->orderBy('due_date')->limit(200)->get();
+            foreach ($renewals as $r) {
+                $project = $r->application?->projects?->first();
+                $rows->push([
+                    'id' => 'r'.$r->id, 'project_id' => $project?->id, 'docket_number' => $project?->docket_number ?? $r->application?->application_number,
+                    'case' => $project?->project_name, 'client' => $r->application?->client?->legal_name ?: $r->application?->client?->company_name,
+                    'title' => 'Renewal fee — '.$r->display_label, 'due_date' => $r->due_date?->toDateString(),
+                    'days' => $r->due_date ? (int) $today->diffInDays($r->due_date->copy()->startOfDay(), false) : null,
+                    'risk_level' => null, 'review_status' => null, 'owner' => 'client', 'kind' => 'renewal',
+                    'service' => \App\Support\ServiceExplainer::for('REN'),
+                ]);
+            }
+            $rows = $rows->sortBy('due_date')->values();
+        }
+
+        return response()->json($rows->values());
     }
 
     /** Quotes sent or accepted but not invoiced yet (the "Quoted, not invoiced" card). */
@@ -95,12 +129,15 @@ class DashboardInsightsController extends Controller
         $this->allowFinance($request);
         $user = $request->user();
         $summary = $this->figures->summary($user);
+        $collection = $this->figures->collection($user, null, $summary);
 
         return response()->json([
             'billed' => $summary['billed'],
             'collected' => $summary['received'],
             'outstanding' => $summary['outstanding'],
-            'rate' => $summary['billed'] > 0 ? round($summary['received'] / $summary['billed'] * 100, 1) : 0,
+            // Paid (invoices + open quotes) against invoices billed + open quotes.
+            'rate' => $collection['rate'],
+            'rate_detail' => $collection,
             'ageing' => $this->figures->ageing($user),
             'monthly' => $this->figures->monthly($user),
             'recent' => $this->figures->recent($user, 8),
@@ -141,17 +178,6 @@ class DashboardInsightsController extends Controller
     /** Active cases the user may see (same rules as the dashboard's scope). */
     private function activeProjects(User $user): Builder
     {
-        $query = Project::query()->whereIn('status', ['Open', 'In Progress']);
-        if ($user->isClientRole()) {
-            $query->whereHas('client', fn ($q) => $q->where('portal_enabled', true)->visibleToUser($user));
-        } elseif ($user->isGalvanizer()) {
-            $user->applyProjectScope($query);
-        } elseif ($user->seesOnlyOwnCases()) {
-            $query->assignedTo($user->id);
-        } elseif ($user->isInventor()) {
-            $query->whereIn('id', $user->projectsAsInventor()->pluck('projects.id'));
-        }
-
-        return $query;
+        return \App\Support\DashboardScope::activeProjects($user);
     }
 }

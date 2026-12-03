@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { api } from "@/lib/api-client";
 import { Bars3D, inrShort } from "@/components/three/chart-3d";
+import { Chart3DToggle } from "@/components/modern/collapsible-3d";
 
 type Row = Record<string, any>;
 const inr = (v: number) => `₹${Math.round(Number(v)).toLocaleString("en-IN")}`;
@@ -26,7 +27,7 @@ export default function Profitability() {
   const [data, setData] = useState<{ rows: Row[]; total: Row; rates_set: boolean } | null>(null);
   const [loading, setLoading] = useState(true);
   const [ratesOpen, setRatesOpen] = useState(false);
-  const [showChart, setShowChart] = useState(true);
+  const [showChart, setShowChart] = useState(false);
   const [focus, setFocus] = useState<string | null>(null);
 
   const query = () => { const p = new URLSearchParams({ by }); if (from) p.set("from", from); if (to) p.set("to", to); return p; };
@@ -89,7 +90,7 @@ export default function Profitability() {
             <span className="text-muted-foreground">–</span>
             <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="h-8 rounded-md border border-border bg-background/70 px-1.5" title="To" />
             <label className="flex items-center gap-1.5 text-muted-foreground"><input type="checkbox" checked={lowOnly} onChange={(e) => setLowOnly(e.target.checked)} />Margin under 20%</label>
-            <button className="text-[11px] text-muted-foreground hover:text-foreground" onClick={() => setShowChart((v) => !v)}>{showChart ? "Hide" : "Show"} 3D chart</button>
+            <Chart3DToggle className="h-8 w-8" open={showChart} onToggle={() => setShowChart((v) => !v)} />
             {focus && <button className="rounded-full border border-gold/40 bg-gold/10 px-2 py-0.5 text-[11px] text-gold" onClick={() => setFocus(null)}>Showing {focus} ✕</button>}
           </div>
           {showChart && (data?.rows.length ?? 0) > 0 && (

@@ -58,6 +58,7 @@ class UpdateEmployeeRequest extends FormRequest
             'base_pay_monthly'  => 'nullable|numeric|min:0',
             'hra_monthly'       => 'nullable|numeric|min:0',
             'reporting_manager_id' => 'nullable|exists:users,id',
+            'dotted_line_manager_id' => 'nullable|exists:users,id',
             // Statutory & bank details — see StoreEmployeeRequest's matching rules.
             'date_of_birth'        => 'nullable|date|before:today',
             'aadhaar_ssn_encrypted' => 'nullable|digits:12',

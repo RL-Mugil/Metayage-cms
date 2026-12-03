@@ -63,7 +63,7 @@ class ClientLedgerSync
                     'notes' => $invoice->waiver_reason,
                 ];
             }
-            $payments = RegisterPayment::whereIn('patent_invoice_in_id', $invoices->pluck('id'))->with('invoice:id,invoice_uin')->get();
+            $payments = RegisterPayment::whereIn('patent_invoice_in_id', $invoices->pluck('id'))->whereNull('voided_at')->with('invoice:id,invoice_uin')->get();
             foreach ($payments as $payment) {
                 $invoiceUin = $payment->invoice?->invoice_uin ?? '';
                 $line = match ($payment->kind) {
@@ -102,7 +102,7 @@ class ClientLedgerSync
             // Proformas (unpaid quotes) are never ledger lines: they are not counted in the balance and
             // are listed apart (client panel, statements). Money already received on one is real, though.
             foreach (PatentInvoiceIn::openQuotes()->where('client_id', $clientId)->get() as $quote) {
-                foreach (RegisterPayment::where('patent_invoice_in_id', $quote->id)->get() as $paid) {
+                foreach (RegisterPayment::where('patent_invoice_in_id', $quote->id)->whereNull('voided_at')->get() as $paid) {
                     $wanted["reg-pay:{$paid->id}"] = ['transaction_date' => $paid->payment_date, 'document_type' => 'Payment',
                         'document_reference' => trim(($paid->payment_number ?: 'Payment').' → '.($quote->invoice_uin ?: 'proforma')),
                         'debit' => 0, 'credit' => (float) $paid->amount_bcy, 'tds' => 0, 'notes' => 'Received against the proforma'];

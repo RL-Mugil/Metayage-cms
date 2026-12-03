@@ -39,7 +39,7 @@ function GovFieldRow({ label, current, fetched, onUse }: { label: string; curren
 
 const blankForm = {
   employee_code: "", full_name: "", work_email: "", department_name: "", designation_title: "",
-  work_location: "Coimbatore", date_of_joining: "", employment_type: "Full-time", base_pay_monthly: "", hra_monthly: "",
+  work_location: "Coimbatore", date_of_joining: "", employment_type: "Full-time",
   date_of_birth: "", aadhaar_ssn_encrypted: "", pan_tax_id: "", uan_pf_number: "", esi_number: "",
   nps_number: "", bank_account_number: "", bank_name: "", bank_ifsc_code: "",
   professional_tax_exempt: false, exclude_from_payroll: false,
@@ -116,8 +116,6 @@ export default function PayrollPortalEmployees() {
       work_location: e.work_location || "Coimbatore",
       date_of_joining: e.date_of_joining || "",
       employment_type: e.employment_type || "Full-time",
-      base_pay_monthly: e.base_pay_monthly?.toString() || "",
-      hra_monthly: e.hra_monthly?.toString() || "",
       professional_tax_exempt: !!e.professional_tax_exempt,
       exclude_from_payroll: !!e.exclude_from_payroll,
       date_of_birth: e.date_of_birth || "",
@@ -145,8 +143,6 @@ export default function PayrollPortalEmployees() {
       const blankToNull = (v: string) => (v.trim() ? v.trim() : null);
       const payload = {
         ...form,
-        base_pay_monthly: form.base_pay_monthly ? parseFloat(form.base_pay_monthly) : null,
-        hra_monthly: form.hra_monthly ? parseFloat(form.hra_monthly) : null,
         date_of_birth: blankToNull(form.date_of_birth),
         aadhaar_ssn_encrypted: blankToNull(form.aadhaar_ssn_encrypted),
         pan_tax_id: blankToNull(form.pan_tax_id),
@@ -235,8 +231,9 @@ export default function PayrollPortalEmployees() {
                       {["Full-time", "Part-time", "Contract", "Internship"].map((t) => <option key={t}>{t}</option>)}
                     </select>
                   </div>
-                  <div><FLbl>Base Pay (₹, monthly)</FLbl><input type="number" value={form.base_pay_monthly} onChange={(e) => setForm((p) => ({ ...p, base_pay_monthly: e.target.value }))} className={fInp} /></div>
-                  <div><FLbl>HRA (₹, monthly, flat)</FLbl><input type="number" value={form.hra_monthly} onChange={(e) => setForm((p) => ({ ...p, hra_monthly: e.target.value }))} className={fInp} /></div>
+                  <div className="col-span-2 rounded border border-gold/30 bg-gold/5 px-3 py-2 text-xs text-muted-foreground">
+                    Salary is managed separately in <b className="text-foreground">Payroll Portal → Salary Management</b>, where changes require an effective period and approval.
+                  </div>
                 </div>
               </section>
 

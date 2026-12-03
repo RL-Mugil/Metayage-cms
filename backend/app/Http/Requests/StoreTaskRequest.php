@@ -22,6 +22,7 @@ class StoreTaskRequest extends FormRequest
             'priority'    => 'required|string',
             'due_date'    => 'nullable|date',
             'billable'    => 'boolean',
+            'owner'       => 'nullable|in:firm,client',
             'document_ids'   => 'nullable|array',
             'document_ids.*' => 'integer|exists:documents,id',
         ];

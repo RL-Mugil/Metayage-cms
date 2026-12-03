@@ -18,6 +18,8 @@ return Application::configure(basePath: dirname(__DIR__))
         },
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        // Runs before route middleware, so an old /reports?verify=CODE link reaches the public page instead of the login.
+        $middleware->web(prepend: [\App\Http\Middleware\RedirectReportVerify::class]);
         $middleware->web(append: [
             \App\Http\Middleware\HandleInertiaRequests::class,
             \App\Http\Middleware\RestrictClientPages::class,

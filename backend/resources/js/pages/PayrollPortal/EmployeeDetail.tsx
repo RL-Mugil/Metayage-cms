@@ -9,9 +9,10 @@ import { PageHeader } from "@/components/page-header";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { api } from "@/lib/api-client";
+import { api, type EmployeeSalary } from "@/lib/api-client";
 import { ManualPayslipDialog } from "@/components/payroll/manual-payslip-dialog";
 import { statusColor } from "@/lib/utils";
+import { computeSalaryBreakdown } from "@/lib/salary-breakdown";
 
 const DEPTS = ["Legal", "Operations", "HR", "Finance", "Engineering", "Business Development", "Administration"];
 const ROLES = ["Director", "HR", "Patent Attorney", "Patent Analyst", "Patent Engineer", "Finance Manager", "Paralegal", "Consultant", "System Admin"];
@@ -35,42 +36,6 @@ function statusBadgeClass(status: string) {
   if (status === "Rejected" || status === "Failed") return "bg-red-100 text-red-700 border-red-200";
   if (status === "Finalized") return "bg-blue-100 text-blue-700 border-blue-200";
   return "bg-amber-100 text-amber-700 border-amber-200";
-}
-
-/** Mirrors PayrollService::computeComponents()'s math (employee_field / flat
- *  / percentage — earnings sum to Gross, then CTC add-ons resolve against
- *  them) — a client-side preview only, not a write path. Gross is a derived
- *  total now, not an input, so only a CTC Addon row can be "a percentage of
- *  Gross"; an Earning row can't (matches SalaryComponentValidator). */
-function computeSalaryBreakdown(components: any[], basePay: number, hra: number) {
-  const active = [...components].filter((c) => c.active).sort((a, b) => a.sequence - b.sequence);
-  const amounts: Record<string, number> = {};
-  const earningRows: { name: string; amount: number; label?: string | null }[] = [];
-  const ctcAddonRows: { name: string; amount: number; label?: string | null }[] = [];
-  let earningsTotal = 0;
-
-  const fieldLabel = (f: string) => f === "hra_monthly" ? "HRA" : "Base Pay";
-  const pctLabel = (c: any) => c.calc_type === "percentage" ? `${c.value}% of ${c.percentage_of === "_GROSS_" ? "Gross" : (active.find((x) => x.code === c.percentage_of)?.name ?? c.percentage_of)}` : c.calc_type === "employee_field" ? `Declared ${fieldLabel(c.percentage_of)}` : null;
-
-  for (const c of active.filter((c) => (c.category || "earning") === "earning")) {
-    if (c.calc_type === "remainder") { earningRows.push({ name: c.name, amount: 0 }); continue; }
-    const base = c.calc_type === "flat" ? Number(c.value || 0)
-      : c.calc_type === "employee_field" ? (c.percentage_of === "hra_monthly" ? hra : basePay)
-      : (amounts[c.percentage_of] ?? 0) * (Number(c.value || 0) / 100);
-    const amount = Math.round(base * 100) / 100;
-    amounts[c.code] = amount;
-    earningsTotal += amount;
-    earningRows.push({ name: c.name, amount, label: pctLabel(c) });
-  }
-
-  for (const c of active.filter((c) => c.category === "ctc_addon")) {
-    const of = c.percentage_of === "_GROSS_" ? earningsTotal : (amounts[c.percentage_of] ?? 0);
-    const amount = Math.round((c.calc_type === "flat" ? Number(c.value || 0) : of * (Number(c.value || 0) / 100)) * 100) / 100;
-    ctcAddonRows.push({ name: c.name, amount, label: pctLabel(c) });
-  }
-
-  const ctcAddonTotal = ctcAddonRows.reduce((s, r) => s + r.amount, 0);
-  return { earningRows, ctcAddonRows, earningsTotal, ctcAddonTotal, totalCtc: earningsTotal + ctcAddonTotal };
 }
 
 const TABS = [
@@ -153,7 +118,7 @@ export default function PayrollPortalEmployeeDetail() {
         {props.flash?.success && <div className="mb-4 rounded-md border border-green-500/40 bg-green-500/10 px-4 py-2 text-sm text-green-500">{props.flash.success}</div>}
         {props.flash?.error && <div className="mb-4 rounded-md border border-red-500/40 bg-red-500/10 px-4 py-2 text-sm text-red-400">{props.flash.error}</div>}
         {tab === "overview" && <OverviewTab employee={employee} canEdit={canEdit} onSaved={loadEmployee} />}
-        {tab === "salary" && <SalaryTab employee={employee} />}
+        {tab === "salary" && <SalaryTab employee={employee} canEdit={canEdit} />}
         {tab === "investments" && <InvestmentsTab employee={employee} canEdit={canEdit} />}
         {tab === "payslips" && <PayslipsTab employee={employee} />}
         {tab === "loans" && <LoansTab employee={employee} canEdit={canEdit} />}
@@ -213,8 +178,6 @@ function OverviewTab({ employee, canEdit, onSaved }: { employee: any; canEdit: b
       work_location: employee.work_location || "Coimbatore",
       date_of_joining: employee.date_of_joining || "",
       employment_type: employee.employment_type || "Full-time",
-      base_pay_monthly: employee.base_pay_monthly?.toString() || "",
-      hra_monthly: employee.hra_monthly?.toString() || "",
       professional_tax_exempt: !!employee.professional_tax_exempt,
       exclude_from_payroll: !!employee.exclude_from_payroll,
       date_of_birth: employee.date_of_birth || "",
@@ -242,8 +205,6 @@ function OverviewTab({ employee, canEdit, onSaved }: { employee: any; canEdit: b
       const blankToNull = (v: string) => (v?.trim() ? v.trim() : null);
       const payload = {
         ...form,
-        base_pay_monthly: form.base_pay_monthly ? parseFloat(form.base_pay_monthly) : null,
-        hra_monthly: form.hra_monthly ? parseFloat(form.hra_monthly) : null,
         date_of_birth: blankToNull(form.date_of_birth),
         father_name: blankToNull(form.father_name),
         differently_abled_type: blankToNull(form.differently_abled_type),
@@ -386,8 +347,9 @@ function OverviewTab({ employee, canEdit, onSaved }: { employee: any; canEdit: b
                   {["Full-time", "Part-time", "Contract", "Internship"].map((t) => <option key={t}>{t}</option>)}
                 </select>
               </div>
-              <div><FLbl>Base Pay (₹, monthly)</FLbl><input type="number" value={form.base_pay_monthly} onChange={(e) => setForm((p: any) => ({ ...p, base_pay_monthly: e.target.value }))} className={fInp} /></div>
-              <div><FLbl>HRA (₹, monthly, flat)</FLbl><input type="number" value={form.hra_monthly} onChange={(e) => setForm((p: any) => ({ ...p, hra_monthly: e.target.value }))} className={fInp} /></div>
+              <div className="col-span-2 rounded border border-gold/30 bg-gold/5 px-3 py-2 text-xs text-muted-foreground">
+                Salary is changed in the <b className="text-foreground">Salary Details</b> tab or in <Link href="/payroll-portal/salary-management" className="font-medium text-gold hover:underline">Payroll Portal → Salary Management</Link>; either way it needs an effective month and approval.
+              </div>
             </div>
           </section>
 
@@ -552,25 +514,53 @@ function OverviewTab({ employee, canEdit, onSaved }: { employee: any; canEdit: b
 
 /* ───────────────────────── Salary Details ───────────────────────── */
 
-function SalaryTab({ employee }: { employee: any }) {
+function SalaryTab({ employee, canEdit }: { employee: any; canEdit: boolean }) {
   const [components, setComponents] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [salary, setSalary] = useState<EmployeeSalary | null>(null);
+  const [baseText, setBaseText] = useState("");
+  const [hraText, setHraText] = useState("");
+  const [period, setPeriod] = useState(new Date().toISOString().slice(0, 7));
+  const [reason, setReason] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
+  const loadSalary = () => api.getEmployeeSalary(employee.id).then((s) => { setSalary(s); setBaseText(String(s.base_pay)); setHraText(String(s.hra)); }).catch(() => setSalary(null));
   useEffect(() => {
-    api.getSalaryComponents().then(setComponents).catch(() => setComponents([])).finally(() => setLoading(false));
-  }, []);
+    Promise.all([api.getSalaryComponents().then(setComponents).catch(() => setComponents([])), loadSalary()]).finally(() => setLoading(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [employee.id]);
 
-  const basePay = Number(employee.base_pay_monthly || 0);
-  const hra = Number(employee.hra_monthly || 0);
-  const breakdown = useMemo(() => computeSalaryBreakdown(components, basePay, hra), [components, basePay, hra]);
+  // Pay as of this month (stored values with approved revisions applied); the boxes show what you are typing.
+  const currentBase = salary ? salary.base_pay : Number(employee.base_pay_monthly || 0);
+  const currentHra = salary ? salary.hra : Number(employee.hra_monthly || 0);
+  const draftBase = baseText === "" ? 0 : Number(baseText);
+  const draftHra = hraText === "" ? 0 : Number(hraText);
+  const changed = canEdit && salary !== null && (draftBase !== currentBase || draftHra !== currentHra);
+  const breakdown = useMemo(() => computeSalaryBreakdown(components, Number.isFinite(draftBase) ? draftBase : 0, Number.isFinite(draftHra) ? draftHra : 0), [components, draftBase, draftHra]);
+
+  async function propose() {
+    if (!(draftBase > 0)) { setMsg({ ok: false, text: "Base Pay must be above 0." }); return; }
+    setSaving(true); setMsg(null);
+    try {
+      await api.proposeSalaryRevision({ employee_id: employee.id, new_base_pay: draftBase, new_hra: draftHra, effective_period: period, reason: reason || undefined });
+      setMsg({ ok: true, text: "Sent for approval. It applies from the chosen month once approved." });
+      setReason("");
+      await loadSalary();
+    } catch (e: any) { setMsg({ ok: false, text: e.message || "Could not propose the change." }); }
+    finally { setSaving(false); }
+  }
 
   if (loading) return <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-gold" /></div>;
+
+  const input = "h-9 w-full rounded-md border border-border bg-background px-2.5 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-gold/30";
+  const pending = (salary?.revisions ?? []).filter((r) => r.status === "Pending");
 
   return (
     <div className="space-y-6 max-w-3xl">
       <div className="grid grid-cols-2 gap-4">
         <Card className="border-border"><CardContent className="p-4">
-          <div className="text-xs text-muted-foreground">Monthly CTC</div>
+          <div className="text-xs text-muted-foreground">Monthly CTC{changed ? " (with your edit)" : ""}</div>
           <div className="text-2xl font-bold">{fmt(breakdown.totalCtc)}</div>
         </CardContent></Card>
         <Card className="border-border"><CardContent className="p-4">
@@ -578,6 +568,29 @@ function SalaryTab({ employee }: { employee: any }) {
           <div className="text-2xl font-bold">{fmt(breakdown.totalCtc * 12)}</div>
         </CardContent></Card>
       </div>
+
+      {canEdit && salary && (
+        <Card className="border-border">
+          <CardContent className="space-y-3 p-4">
+            <div className="flex items-baseline justify-between gap-2">
+              <h3 className="text-sm font-semibold">Base Pay and HRA</h3>
+              <span className="text-[11px] text-muted-foreground">Pay as of {salary.as_of}; the other amounts are calculated from the salary template.</span>
+            </div>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <label className="text-xs">Base Pay (₹ / month)<input inputMode="decimal" value={baseText} onChange={(e) => setBaseText(e.target.value.replace(/[^\d.]/g, ""))} className={`${input} mt-1`} /></label>
+              <label className="text-xs">HRA (₹ / month)<input inputMode="decimal" value={hraText} onChange={(e) => setHraText(e.target.value.replace(/[^\d.]/g, ""))} className={`${input} mt-1`} /></label>
+              <label className="text-xs">Effective from<input type="month" value={period} onChange={(e) => setPeriod(e.target.value)} className={`${input} mt-1`} /></label>
+              <label className="text-xs">Reason (optional)<input value={reason} onChange={(e) => setReason(e.target.value)} className={`${input} mt-1`} /></label>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button className="bg-gold text-black hover:bg-gold/90" disabled={!changed || saving} onClick={propose}>{saving ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : null}Propose change</Button>
+              {changed && <Button variant="ghost" onClick={() => { setBaseText(String(currentBase)); setHraText(String(currentHra)); setMsg(null); }}>Reset</Button>}
+              {msg && <span className={`text-xs ${msg.ok ? "text-green-600" : "text-red-500"}`}>{msg.text}</span>}
+            </div>
+            {pending.length > 0 && <p className="text-[11px] text-amber-600">Waiting for approval: {pending.map((r) => `${fmt(r.new_base_pay)}${r.new_hra !== null ? ` + HRA ${fmt(r.new_hra)}` : ""} from ${r.effective_period}`).join("; ")}. Approve in Salary Management or Approvals.</p>}
+          </CardContent>
+        </Card>
+      )}
 
       <Card className="border-border">
         <CardContent className="p-0">
@@ -615,9 +628,34 @@ function SalaryTab({ employee }: { employee: any }) {
           </table>
         </CardContent>
       </Card>
+
+      {canEdit && (salary?.revisions.length ?? 0) > 0 && (
+        <Card className="border-border">
+          <CardContent className="p-0">
+            <div className="px-4 py-2.5 text-xs font-semibold text-muted-foreground">Salary history</div>
+            <table className="w-full text-xs">
+              <thead className="bg-muted/40 text-[10px] uppercase tracking-wider text-muted-foreground">
+                <tr><th className="px-4 py-2 text-left">From</th><th className="px-4 py-2 text-right">Base Pay</th><th className="px-4 py-2 text-right">HRA</th><th className="px-4 py-2 text-left">Status</th><th className="px-4 py-2 text-left">By</th></tr>
+              </thead>
+              <tbody>
+                {salary!.revisions.map((r) => (
+                  <tr key={r.id} className="border-t border-border">
+                    <td className="px-4 py-2">{r.effective_period}</td>
+                    <td className="px-4 py-2 text-right">{fmt(r.new_base_pay)} <span className="text-muted-foreground">(was {fmt(r.previous_base_pay)})</span></td>
+                    <td className="px-4 py-2 text-right">{r.new_hra !== null ? fmt(r.new_hra) : "unchanged"}</td>
+                    <td className="px-4 py-2"><span className={`rounded-full border px-2 py-0.5 text-[10px] ${statusBadgeClass(r.status)}`}>{r.status}</span></td>
+                    <td className="px-4 py-2 text-muted-foreground">{r.requested_by ?? "-"}{r.approved_by ? ` · ${r.approved_by}` : ""}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </CardContent>
+        </Card>
+      )}
+
       <p className="text-xs text-muted-foreground">
         Salary components are configured once for all employees in <Link href="/settings" target="_blank" className="text-gold hover:underline">Settings → Payroll</Link>.
-        To change this employee's Base Pay/HRA, use Edit on the Overview tab.
+        Edit everyone at once in <Link href="/payroll-portal/salary-management" className="text-gold hover:underline">Salary Management</Link>.
       </p>
     </div>
   );

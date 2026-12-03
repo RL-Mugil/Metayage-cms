@@ -25,6 +25,7 @@ class UpdateTaskRequest extends FormRequest
             'project_id'   => 'sometimes|exists:projects,id',
             'assignee_id'  => 'nullable|exists:users,id',
             'status'       => 'sometimes|required|string',
+            'owner'        => 'sometimes|in:firm,client',
             'priority'     => 'sometimes|required|string',
             'due_date'     => 'nullable|date',
             'actual_hours' => 'nullable|numeric',

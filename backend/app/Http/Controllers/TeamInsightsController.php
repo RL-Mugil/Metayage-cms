@@ -18,7 +18,9 @@ use Illuminate\Http\Request;
  */
 class TeamInsightsController extends Controller
 {
-    private const ROLES = ['super_admin', 'partner', 'director', 'manager', 'galvanizer', 'associate', 'paralegal'];
+    private const ROLES = ['super_admin', 'partner', 'director', 'manager', 'finance', 'galvanizer', 'associate', 'paralegal'];
+    /** Finance may see the accounts/team-management group and staff assigned to visible cases. */
+    private const FINANCE_DIRECTORY_ROLES = ['super_admin', 'partner', 'director', 'finance', 'paralegal'];
 
     private const ACTIVE = ['Open', 'In Progress', 'On Hold'];
 
@@ -46,11 +48,23 @@ class TeamInsightsController extends Controller
                 unset($row);
             }
         }
-        $names = User::whereIn('id', array_keys($people))->pluck('name', 'id');
-        $workload = collect($people)->map(function ($row, $id) use ($overdueBy, $names) {
+        $staff = User::whereIn('id', array_keys($people))->get(['id', 'name', 'role'])->keyBy('id');
+        if ($user->role === 'finance') {
+            // Finance sees the fixed accounts/direction group plus anyone who is actually assigned
+            // as PCM, SCM or PR on one of the finance-visible cases. `$people` is already built
+            // only from those three assignment columns, so no other staff enter this list.
+            $fixed = User::where('status', 'Active')->whereIn('role', self::FINANCE_DIRECTORY_ROLES)
+                ->get(['id', 'name', 'role'])->keyBy('id');
+            $staff = $staff->union($fixed);
+            foreach ($fixed as $member) {
+                $people[$member->id] ??= ['pcm' => 0, 'scm' => 0, 'pr' => 0, 'overdue' => 0, 'cases' => []];
+            }
+        }
+        $workload = collect($people)->map(function ($row, $id) use ($overdueBy, $staff) {
             $cases = array_keys($row['cases']);
+            $member = $staff[$id] ?? null;
 
-            return ['user_id' => $id, 'name' => $names[$id] ?? 'Unknown', 'pcm' => $row['pcm'], 'scm' => $row['scm'], 'pr' => $row['pr'],
+            return ['user_id' => $id, 'name' => $member?->name ?? 'Unknown', 'role' => $member?->role, 'pcm' => $row['pcm'], 'scm' => $row['scm'], 'pr' => $row['pr'],
                 'total' => count($cases), 'overdue' => (int) collect($cases)->sum(fn ($c) => $overdueBy[$c] ?? 0)];
         })->sortByDesc('total')->values();
 
@@ -71,6 +85,11 @@ class TeamInsightsController extends Controller
     {
         $user = $request->user();
         abort_unless(in_array($user->role, self::ROLES, true), 403);
+        if ($user->role === 'finance') {
+            $member = User::find($userId);
+            abort_unless($member && (in_array($member->role, self::FINANCE_DIRECTORY_ROLES, true) || $this->scope($user)->whereIn('status', self::ACTIVE)
+                ->where(fn ($q) => $q->where('assigned_manager_id', $userId)->orWhere('secondary_manager_id', $userId)->orWhere('patent_engineer_id', $userId))->exists()), 403);
+        }
         $rows = $this->scope($user)->whereIn('status', self::ACTIVE)
             ->where(fn ($q) => $q->where('assigned_manager_id', $userId)->orWhere('secondary_manager_id', $userId)->orWhere('patent_engineer_id', $userId))
             ->with('client:id,legal_name,company_name')->orderBy('hard_deadline')->limit(500)

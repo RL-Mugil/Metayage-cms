@@ -11,6 +11,7 @@ use App\Models\LeaveRequest;
 use App\Models\LeaveBalance;
 use App\Models\AuditLog;
 use App\Models\User;
+use App\Models\Project;
 use App\Http\PaginationHelper;
 use App\Http\Requests\StoreEmployeeRequest;
 use App\Http\Requests\UpdateEmployeeRequest;
@@ -57,6 +58,20 @@ class HRMSController extends Controller
         $this->authorize('viewAny', \App\Models\Employee::class);
 
         $query = Employee::with(['department', 'designation', 'user:id,name,email,role,status,avatar_url,patent_agent_no']);
+
+        if ($user->role === 'finance') {
+            // Accounts can see the firm-management group and staff who are actually assigned
+            // to a case as PCM, SCM or PR. Keep this scope on the API, not only in the UI.
+            $directoryRoles = ['super_admin', 'partner', 'director', 'finance', 'paralegal'];
+            $assignedIds = Project::query()->whereNotIn('status', ['Completed', 'Archived', 'Closed'])
+                ->get(['assigned_manager_id', 'secondary_manager_id', 'patent_engineer_id'])
+                ->flatMap(fn (Project $project) => [$project->assigned_manager_id, $project->secondary_manager_id, $project->patent_engineer_id])
+                ->filter()->unique()->values()->all();
+            $query->where(function ($q) use ($directoryRoles, $assignedIds) {
+                $q->whereHas('user', fn ($userQuery) => $userQuery->whereIn('role', $directoryRoles))
+                    ->orWhereIn('user_id', $assignedIds ?: [-1]);
+            });
+        }
 
         if ($request->filled('employment_status')) {
             // A blank status is shown (and treated) as Active in the directory.
@@ -130,6 +145,11 @@ class HRMSController extends Controller
     {
         $user = $request->user();
         $validated = $request->validated();
+        $this->assertStaffManagers($validated);
+
+        // Salary is managed through Payroll Portal -> Salary Management so
+        // every change has an effective period, approval and audit trail.
+        unset($validated['base_pay_monthly'], $validated['hra_monthly']);
 
         // Reject a duplicate IN/PA number before anything is created.
         $agentNumber = ($validated['is_patent_agent'] ?? false) ? ($validated['patent_agent_no'] ?? null) : null;
@@ -187,6 +207,7 @@ class HRMSController extends Controller
                     'status'   => 'Active',
                 ]
             );
+            abort_unless(! $newUser->isClientRole() && ! $newUser->isInventor(), 422, 'The work email belongs to a client or inventor account. Use a dedicated staff login.');
 
             $employee = Employee::create([
                 'employee_code'    => $code,
@@ -202,12 +223,12 @@ class HRMSController extends Controller
                 'permanent_address' => $validated['permanent_address'] ?? null,
                 'department_id'    => $deptId,
                 'designation_id'   => $desigId,
+                'reporting_manager_id' => $validated['reporting_manager_id'] ?? null,
+                'dotted_line_manager_id' => $validated['dotted_line_manager_id'] ?? null,
                 'date_of_joining'  => $validated['date_of_joining'] ?? now()->toDateString(),
                 'employment_type'  => $validated['employment_type'] ?? 'Full-time',
                 'employment_status'=> $validated['employment_status'] ?? 'Active',
                 'work_location'    => $validated['work_location'] ?? 'Office',
-                'base_pay_monthly' => $validated['base_pay_monthly'] ?? null,
-                'hra_monthly'      => $validated['hra_monthly'] ?? null,
                 'professional_tax_exempt' => $validated['professional_tax_exempt'] ?? false,
                 'exclude_from_payroll' => $validated['exclude_from_payroll'] ?? false,
                 'date_of_birth'        => $validated['date_of_birth'] ?? null,
@@ -353,6 +374,10 @@ class HRMSController extends Controller
     {
         $employee = Employee::findOrFail($id);
         $validated = $request->validated();
+        $this->assertStaffManagers($validated);
+
+        // Do not allow the general employee editor to bypass SalaryRevision.
+        unset($validated['base_pay_monthly'], $validated['hra_monthly']);
 
         // HR may edit general employee records but never sees or sets
         // payroll-sensitive fields — silently dropped rather than rejecting
@@ -475,6 +500,8 @@ class HRMSController extends Controller
 
     public function employeeWorkload(Request $request)
     {
+        $user = $request->user();
+        $this->authorize('viewAny', \App\Models\Employee::class);
         // Open cases a person works on as Patent Engineer, Client Manager or Secondary CM
         // (each case counted once per person).
         $projectCounts = collect(\DB::select("
@@ -519,7 +546,24 @@ class HRMSController extends Controller
             $result[] = ['user_id' => $uid, 'project_count' => $pCount, 'tracker_count' => $tCount, 'total' => $pCount + $tCount];
         }
 
+        if ($user->role === 'finance') {
+            $directoryIds = User::where('status', 'Active')->whereIn('role', ['super_admin', 'partner', 'director', 'finance', 'paralegal'])->pluck('id')->map(fn ($id) => (int) $id)->all();
+            $result = array_values(array_filter($result, fn (array $row) => in_array((int) $row['user_id'], $directoryIds, true)
+                || isset($projectCounts[$row['user_id']]) || isset($trackerByUser[$row['user_id']])));
+        }
+
         return response()->json($result);
+    }
+
+    /** Managers must be active firm staff, never client/inventor logins. */
+    private function assertStaffManagers(array $validated): void
+    {
+        foreach (['reporting_manager_id', 'dotted_line_manager_id'] as $field) {
+            if (! empty($validated[$field])) {
+                abort_unless(User::whereKey($validated[$field])->where('status', 'Active')->whereIn('role', User::FIRM_STAFF_ROLES)->exists(), 422,
+                    'A reporting manager must be an active firm staff user.');
+            }
+        }
     }
 
 }

@@ -8,6 +8,7 @@ import { TableCard } from "@/components/modern/table-card";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Bars3D, inrShort } from "@/components/three/chart-3d";
+import { Chart3DToggle } from "@/components/modern/collapsible-3d";
 import { api, getCsrfToken } from "@/lib/api-client";
 import { fmtDate } from "@/lib/date-utils";
 
@@ -54,7 +55,7 @@ export default function Tds() {
   const [uploading, setUploading] = useState(false);
   const [form16a, setForm16a] = useState<Row | null>(null);
   const [view, setView] = useState<"lines" | "26as" | "deductors">("lines");
-  const [showChart, setShowChart] = useState(true);
+  const [showChart, setShowChart] = useState(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   const load = () => {
@@ -107,7 +108,7 @@ export default function Tds() {
         actions={data?.can.edit && (
           <>
             <input ref={fileRef} type="file" accept=".txt,.csv,text/plain,text/csv" className="hidden" onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
-            <Button size="sm" className="bg-gold text-black hover:bg-gold/90" disabled={uploading} onClick={() => fileRef.current?.click()}>
+            <Button size="sm" className="bg-gold text-black hover:bg-gold/90" disabled={uploading} title="Upload the Annual Tax Statement (Form 26AS) text file you download from TRACES, unedited (.txt or .csv). There is no template: it is the government file as it is." onClick={() => fileRef.current?.click()}>
               {uploading ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <FileUp className="mr-1.5 h-4 w-4" />}Upload Form 26AS
             </Button>
           </>
@@ -135,6 +136,7 @@ export default function Tds() {
               <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search payment, invoice or client…"
                 className="h-8 w-full rounded-md border border-border bg-background/70 pl-8 pr-3 text-sm focus:outline-none focus:ring-2 focus:ring-gold/25" />
             </div>
+            <Chart3DToggle className="h-8 w-8" label="3D TDS by quarter" open={showChart} onToggle={() => setShowChart((v) => !v)} />
             <select value={fy} onChange={(e) => setFy(e.target.value)} className="h-8 rounded-md border border-border bg-background/70 px-2 text-xs">
               <option value="">All years</option>{data?.fys.map((f) => <option key={f} value={f}>FY {f}</option>)}
             </select>
@@ -152,7 +154,6 @@ export default function Tds() {
               </div>
             )}
           </div>
-          <button className="shrink-0 self-start text-[11px] text-muted-foreground hover:text-foreground" onClick={() => setShowChart((v) => !v)}>{showChart ? "Hide" : "Show"} 3D TDS by quarter</button>
           {showChart && data && data.rows.length > 0 && view === "lines" && (
             <div className="shrink-0">
               <Bars3D height={180} format={inrShort}

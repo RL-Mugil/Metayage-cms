@@ -23,6 +23,8 @@ export function ManualPayslipDialog({ employee, onClose, onDone }: { employee: {
   const [tds, setTds] = useState("0")
   const [health, setHealth] = useState("0")
   const [other, setOther] = useState("0")
+  const [conveyance, setConveyance] = useState("0")
+  const [festive, setFestive] = useState("0")
   const [pin, setPin] = useState("")
   const [preview, setPreview] = useState<ManualPayslipPreview | null>(null)
   const [loading, setLoading] = useState(false)
@@ -33,7 +35,8 @@ export function ManualPayslipDialog({ employee, onClose, onDone }: { employee: {
     period,
     lop_days: lop === "" ? null : Number(lop),
     tds: Number(tds || 0), health_insurance: Number(health || 0), other_deductions: Number(other || 0),
-  }), [period, lop, tds, health, other])
+    conveyance_allowance: Number(conveyance || 0), festive_bonus: Number(festive || 0),
+  }), [period, lop, tds, health, other, conveyance, festive])
 
   useEffect(() => {
     if (!/^\d{4}-\d{2}$/.test(period)) return
@@ -86,6 +89,8 @@ export function ManualPayslipDialog({ employee, onClose, onDone }: { employee: {
           <div className="space-y-3 text-xs">
             <label className="block">Month<input type="month" value={period} onChange={(e) => { setPeriod(e.target.value); setLop("") }} className={`${field} mt-1`} /></label>
             <label className="block">LOP days<input inputMode="decimal" value={lop} onChange={(e) => setLop(e.target.value.replace(/[^\d.]/g, ""))} placeholder="From approved leave" className={`${field} mt-1`} /></label>
+            <label className="block">Conveyance allowance ₹<input inputMode="decimal" value={conveyance} onChange={(e) => setConveyance(e.target.value.replace(/[^\d.]/g, ""))} className={`${field} mt-1`} /></label>
+            <label className="block">Festive bonus ₹<input inputMode="decimal" value={festive} onChange={(e) => setFestive(e.target.value.replace(/[^\d.]/g, ""))} className={`${field} mt-1`} /></label>
             <label className="block">Income tax (TDS) ₹<input inputMode="decimal" value={tds} onChange={(e) => setTds(e.target.value.replace(/[^\d.]/g, ""))} className={`${field} mt-1`} /></label>
             <label className="block">Health insurance ₹<input inputMode="decimal" value={health} onChange={(e) => setHealth(e.target.value.replace(/[^\d.]/g, ""))} className={`${field} mt-1`} /></label>
             <label className="block">Other deductions ₹<input inputMode="decimal" value={other} onChange={(e) => setOther(e.target.value.replace(/[^\d.]/g, ""))} className={`${field} mt-1`} /></label>

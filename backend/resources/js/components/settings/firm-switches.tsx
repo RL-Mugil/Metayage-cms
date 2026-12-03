@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Button } from "@/components/ui/button"
+import { AiIcon } from "@/components/ai/ai-icon"
 import { api } from "@/lib/api-client"
 
 const SWITCHES: { key: string; label: string; desc: string }[] = [
@@ -40,6 +42,53 @@ export function FirmSwitches() {
               checked={!!values?.[s.key]} onChange={(e) => flip(s.key, e.target.checked)} />
           </label>
         ))}
+      </CardContent>
+    </Card>
+  )
+}
+
+/** Name and tagline of the floating AI chat (super admin only). */
+export function AiBrandingCard() {
+  const [brand, setBrand] = useState<{ name: string; tagline: string; icon_url?: string | null }>({ name: "", tagline: "" })
+  const [saving, setSaving] = useState(false)
+  useEffect(() => { api.getAIBranding().then(setBrand).catch(() => {}) }, [])
+  const pickIcon = async (file?: File) => {
+    if (!file) return
+    try { setBrand(await api.uploadAIIcon(file)); toast.success("Icon updated") } catch (e) { toast.error((e as Error).message) }
+  }
+  const resetIcon = async () => { try { setBrand(await api.resetAIIcon()); toast.success("Default icon restored") } catch (e) { toast.error((e as Error).message) } }
+  const saveBrand = async () => {
+    setSaving(true)
+    try { setBrand(await api.updateAIBranding(brand)); toast.success("Saved. The chat shows it after the next page load.") }
+    catch (e) { toast.error((e as Error).message) }
+    finally { setSaving(false) }
+  }
+
+  return (
+    <Card className="mt-6 border-border">
+      <CardHeader><CardTitle className="font-display">AI Assistant chat</CardTitle></CardHeader>
+      <CardContent>
+        <div className="space-y-3">
+          <div className="flex items-center gap-3">
+            <span className="grid h-12 w-12 place-items-center rounded-full bg-[#0b1f3a] ring-1 ring-cyan-400/40"><AiIcon size={36} url={brand.icon_url} /></span>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="cursor-pointer rounded-md border border-border px-3 py-1.5 text-xs font-medium hover:bg-muted">
+                Change icon<input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => { pickIcon(e.target.files?.[0]); e.target.value = "" }} />
+              </label>
+              {brand.icon_url && <button type="button" onClick={resetIcon} className="text-xs text-muted-foreground underline">Use the default robot</button>}
+              <span className="text-[11px] text-muted-foreground">PNG, JPG or WebP, up to 100 KB, square works best.</span>
+            </div>
+          </div>
+          <div>
+            <div className="text-sm font-medium">AI chat name and tagline</div>
+            <div className="mt-0.5 text-xs text-muted-foreground">Shown in the header of the floating chat. Leave the tagline empty to hide it.</div>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <input value={brand.name} maxLength={40} onChange={(e) => setBrand({ ...brand, name: e.target.value })} placeholder="AI Assistant" aria-label="Chat name" className="rounded-md border border-border bg-background px-3 py-2 text-sm" />
+            <input value={brand.tagline} maxLength={80} onChange={(e) => setBrand({ ...brand, tagline: e.target.value })} placeholder="Intellectual Property for You" aria-label="Chat tagline" className="rounded-md border border-border bg-background px-3 py-2 text-sm" />
+          </div>
+          <Button size="sm" onClick={saveBrand} disabled={saving || !brand.name.trim()}>Save</Button>
+        </div>
       </CardContent>
     </Card>
   )

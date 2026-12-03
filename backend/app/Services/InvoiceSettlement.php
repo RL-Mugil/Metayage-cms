@@ -85,6 +85,106 @@ class InvoiceSettlement
         return $payment;
     }
 
+    /** Record a verified gateway payment. The gateway webhook is the trusted actor, not a user. */
+    public function recordGatewayPayment(PatentInvoiceIn $invoice, float $amount, string $reference, string $gatewayPaymentId, ?string $ip = null): RegisterPayment
+    {
+        $payment = DB::transaction(function () use ($invoice, $amount, $reference, $gatewayPaymentId, $ip) {
+            $row = PatentInvoiceIn::whereKey($invoice->id)->lockForUpdate()->firstOrFail();
+            $isQuote = $row->type === 'quote';
+            if ($isQuote) {
+                abort_unless(PatentInvoiceIn::openQuotes()->whereKey($row->id)->exists(), 422, 'This quotation is no longer available for payment.');
+            } else {
+                $this->assertOpenInvoice($row);
+            }
+            $existing = RegisterPayment::where('patent_invoice_in_id', $row->id)->where('zoho_payment_id', 'razorpay:'.$gatewayPaymentId)->first();
+            if ($existing) return $existing;
+            $quoteTotal = round((float) ($row->total_bcy ?? $row->invoice_amount), 2);
+            $alreadyReceived = $isQuote
+                ? (float) RegisterPayment::cash()->where('patent_invoice_in_id', $row->id)->sum('amount')
+                : 0.0;
+            $balance = $isQuote ? round(max(0, $quoteTotal - $alreadyReceived), 2) : (float) $row->balance_due;
+            abort_if($amount <= 0 || $amount - $balance > 0.009, 422, 'Gateway amount does not match the balance due.');
+            $rate = (float) ($row->exchange_rate ?? 1) ?: 1.0;
+            $payment = RegisterPayment::create([
+                'patent_invoice_in_id' => $row->id, 'client_id' => $row->client_id, 'source' => 'portal',
+                'recorded_by_id' => null, 'zoho_payment_id' => 'razorpay:'.$gatewayPaymentId,
+                'payment_date' => now()->toDateString(), 'amount' => round($amount, 2),
+                'currency' => $row->currency ?: 'INR', 'exchange_rate' => $rate, 'amount_bcy' => round($amount * $rate, 2),
+                'payment_mode' => 'Razorpay', 'reference' => $reference, 'estimated' => false, 'kind' => RegisterPayment::CASH,
+            ]);
+            $left = round(max(0, $balance - $amount), 2);
+            $row->update($isQuote ? [
+                'payment_status' => $left <= 0.009 ? 'Confirmed' : 'Partially Paid',
+                'payment_confirmed_at' => $left <= 0.009 ? now() : null,
+            ] : [
+                'balance_due' => $left, 'payment_status' => $left <= 0.009 ? 'Confirmed' : 'Partially Paid',
+                'settlement' => 'paid', 'settled_by_id' => null, 'settled_at' => now(),
+                'zoho_writeback' => $row->zoho_invoice_id ? 'pending' : 'not_applicable', 'zoho_writeback_error' => null,
+            ]);
+            AuditLog::create(['user_id' => null, 'action' => 'razorpay_payment_captured', 'subject_type' => 'PatentInvoiceIn', 'subject_id' => $row->id,
+                'metadata' => ['amount' => $amount, 'reference' => $reference, 'gateway_payment_id' => $gatewayPaymentId, 'payment_id' => $payment->id, 'document_type' => $row->type],
+                'ip_address' => $ip, 'user_agent' => null]);
+            return $payment;
+        });
+        $fresh = $invoice->fresh();
+        $this->afterChange($fresh);
+        if ($fresh?->type === 'invoice' && $fresh?->zoho_writeback === 'pending') ZohoSettlementWriteback::dispatch($fresh->id, 'payment', $payment->id)->afterCommit();
+        $this->notifyGatewayPayment($fresh, $payment);
+        return $payment;
+    }
+
+    /** Notify the client-facing team and finance recipients after a verified gateway capture. */
+    private function notifyGatewayPayment(?PatentInvoiceIn $document, RegisterPayment $payment): void
+    {
+        if (! $document?->client_id) return;
+        rescue(function () use ($document, $payment) {
+            $client = $document->client;
+            $ids = \App\Support\ClientTeam::staff($client)
+                ->filter(fn ($u) => in_array($u->role, ['super_admin', 'partner', 'director', 'manager', 'finance'], true))
+                ->pluck('id')->merge(\App\Support\DataAccess::financeAccessList())->unique()->values()->all();
+            \App\Support\Notifier::push($ids, 'payment_received', 'Payment received',
+                ($client->legal_name ?: $client->company_name ?: $client->client_code).' paid '.($document->currency ?: 'INR').' '.number_format((float) $payment->amount, 2).' via Razorpay for '.($document->invoice_uin ?: 'document '.$document->id).'.',
+                '/payments-received', ['payment_id' => $payment->id, 'document_id' => $document->id, 'document_type' => $document->type]);
+        }, null, true);
+    }
+
+    /** Void a test-mode Razorpay payment in the portal and rebuild the client ledger. */
+    public function voidGatewayPayment(RegisterPayment $payment, User $user, ?string $ip = null, ?string $agent = null): void
+    {
+        abort_unless(in_array($user->role, ['super_admin', 'partner', 'director'], true), 403, 'Only a Director or System Admin can revoke a gateway test payment.');
+        DB::transaction(function () use ($payment, $user, $ip, $agent) {
+            $row = RegisterPayment::whereKey($payment->id)->lockForUpdate()->firstOrFail();
+            abort_unless($row->source === 'portal' && str_starts_with((string) $row->zoho_payment_id, 'razorpay:'), 422, 'Only Razorpay portal payments can be revoked here.');
+            abort_unless($row->voided_at === null, 422, 'This payment has already been revoked.');
+            $document = PatentInvoiceIn::whereKey($row->patent_invoice_in_id)->lockForUpdate()->firstOrFail();
+            $amount = (float) $row->amount;
+            if ($document->type === 'invoice') {
+                $original = round((float) ($document->total_bcy ?? $document->invoice_amount), 2);
+                $newBalance = min($original, round((float) $document->balance_due + $amount, 2));
+                $document->update([
+                    'balance_due' => $newBalance,
+                    'payment_status' => $newBalance <= 0.009 ? 'Confirmed' : ($newBalance < $original ? 'Partially Paid' : null),
+                    'settlement' => $newBalance < $original ? 'paid' : null,
+                    'settled_at' => $newBalance < $original ? $document->settled_at : null,
+                    'settled_by_id' => $newBalance < $original ? $document->settled_by_id : null,
+                    'zoho_writeback' => 'not_applicable',
+                ]);
+            } else {
+                $remaining = (float) RegisterPayment::cash()->where('patent_invoice_in_id', $document->id)->where('id', '!=', $row->id)->sum('amount');
+                $total = (float) ($document->total_bcy ?? $document->invoice_amount);
+                $document->update([
+                    'payment_status' => $remaining >= $total - 0.009 ? 'Confirmed' : ($remaining > 0.009 ? 'Partially Paid' : null),
+                    'payment_confirmed_at' => $remaining >= $total - 0.009 ? $document->payment_confirmed_at : null,
+                ]);
+            }
+            $row->update(['voided_at' => now(), 'voided_by_id' => $user->id, 'void_reason' => 'Razorpay test payment revoked']);
+            AuditLog::create(['user_id' => $user->id, 'action' => 'razorpay_test_payment_revoked', 'subject_type' => 'RegisterPayment', 'subject_id' => $row->id,
+                'metadata' => ['invoice_id' => $document->id, 'amount' => $amount, 'gateway_payment_id' => str_replace('razorpay:', '', (string) $row->zoho_payment_id)],
+                'ip_address' => $ip, 'user_agent' => $agent]);
+        });
+        $this->afterChange($payment->invoice?->fresh());
+    }
+
     /** Ask for a waiver; partners and super admins are notified to approve it. */
     public function requestWaiver(PatentInvoiceIn $invoice, float $amount, string $reason, User $user, ?string $ip = null, ?string $agent = null): void
     {

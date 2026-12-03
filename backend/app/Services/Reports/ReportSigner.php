@@ -22,6 +22,13 @@ class ReportSigner
     /** @param array<string, mixed> $data  payment report data, or ['rows' => [...]] for any other report */
     public function fingerprint(ReportExport $export, array $data): string
     {
+        if (isset($data['dashboard'])) {
+            // The dashboard report: every table, in order, plus the filters.
+            return $this->signatures->fingerprint(self::DOCUMENT_TYPE, $export->id, [
+                'type' => $export->report_type, 'filters' => $export->filters,
+                'dashboard' => hash('sha256', json_encode($data['dashboard'])),
+            ]);
+        }
         if (! isset($data['summary'])) {
             // Generic report: every row, in order, plus the filters.
             return $this->signatures->fingerprint(self::DOCUMENT_TYPE, $export->id, [

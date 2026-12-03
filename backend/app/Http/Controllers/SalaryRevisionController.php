@@ -42,39 +42,41 @@ class SalaryRevisionController extends Controller
 
         $employee = Employee::findOrFail($validated['employee_id']);
 
-        // Code on Wages, 2019 §2(y) guard — same check as a direct employee
-        // edit (StoreEmployeeRequest/UpdateEmployeeRequest), validated against
-        // the resulting HRA (the proposed new_hra, or the employee's current
-        // one if this revision doesn't touch it).
-        $resultingHra = array_key_exists('new_hra', $validated) && $validated['new_hra'] !== null
-            ? (float) $validated['new_hra']
-            : (float) $employee->hra_monthly;
-        $percent = app(PayrollService::class)->basicWagePercent((float) $validated['new_base_pay'], $resultingHra);
-        if ($percent < 50.0) {
-            return response()->json([
-                'message' => "Basic Pay must be at least 50% of total remuneration under the Code on Wages, 2019 (currently would be {$percent}%). Reduce HRA or increase Base Pay.",
-            ], 422);
+        // Code on Wages guard, audit log and the one-open-proposal-per-month rule live in the service.
+        try {
+            $revision = app(\App\Services\SalaryRevisionService::class)->propose($user, $employee, (float) $validated['new_base_pay'],
+                isset($validated['new_hra']) ? (float) $validated['new_hra'] : null, Carbon::createFromFormat('Y-m', $validated['effective_period']),
+                $validated['reason'] ?? null, $request->ip(), $request->userAgent());
+        } catch (\DomainException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+        if (! $revision) {
+            return response()->json(['message' => 'That is already the pay for the chosen month, so there is nothing to change.'], 422);
         }
 
-        $revision = SalaryRevision::create([
-            'employee_id' => $employee->id,
-            'previous_base_pay' => (float) $employee->base_pay_monthly,
-            'new_base_pay' => $validated['new_base_pay'],
-            'new_hra' => $validated['new_hra'] ?? null,
-            'effective_period' => Carbon::createFromFormat('Y-m', $validated['effective_period'])->startOfMonth(),
-            'reason' => $validated['reason'] ?? null,
-            'requested_by_id' => $user->id,
-            'status' => SalaryRevision::STATUS_PENDING,
-        ]);
-
-        AuditLog::create([
-            'user_id' => $user->id, 'action' => 'propose_salary_revision',
-            'subject_type' => 'SalaryRevision', 'subject_id' => $revision->id,
-            'metadata' => ['employee_id' => $employee->id, 'previous_base_pay' => (float) $revision->previous_base_pay, 'new_base_pay' => (float) $revision->new_base_pay, 'new_hra' => $revision->new_hra !== null ? (float) $revision->new_hra : null],
-            'ip_address' => $request->ip(), 'user_agent' => $request->userAgent(),
-        ]);
-
         return response()->json($revision->load('employee:id,full_name,employee_code'), 201);
+    }
+
+    /** Approve or reject many pending revisions at once (the Salary Management sheet's "Approve all pending"). */
+    public function bulkResolve(Request $request)
+    {
+        $user = $request->user();
+        if (! in_array($user->role, self::REVIEW_ROLES, true)) {
+            return response()->json(['message' => 'Forbidden'], 403);
+        }
+        $v = $request->validate(['ids' => 'required|array|min:1|max:500', 'ids.*' => 'integer', 'action' => 'required|in:Approved,Rejected']);
+
+        $done = 0;
+        \Illuminate\Support\Facades\DB::transaction(function () use ($v, $user, $request, &$done) {
+            foreach (SalaryRevision::whereIn('id', $v['ids'])->where('status', SalaryRevision::STATUS_PENDING)->lockForUpdate()->get() as $revision) {
+                $revision->update(['status' => $v['action'], 'approved_by_id' => $user->id]);
+                AuditLog::create(['user_id' => $user->id, 'action' => 'resolve_approval', 'subject_type' => 'SalaryRevision', 'subject_id' => $revision->id,
+                    'metadata' => ['action' => $v['action'], 'bulk' => true], 'ip_address' => $request->ip(), 'user_agent' => $request->userAgent()]);
+                $done++;
+            }
+        });
+
+        return response()->json(['resolved' => $done]);
     }
 
     public function index(Request $request)

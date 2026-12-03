@@ -6,8 +6,9 @@ use Illuminate\Support\Facades\DB;
 return new class extends Migration
 {
     /**
-     * PF/ESI toggles default to 'true' — preserves today's behavior exactly
-     * (both were always-on, hardcoded). Letterhead defaults are seeded from
+     * PF/ESI toggles are seeded disabled because the firm currently does not
+     * operate PF/ESI. Super Admin can enable either independently later.
+     * Letterhead defaults are seeded from
      * the firm's real payslip so the PDF is correct out of the box; editable
      * later via Settings → Payroll.
      */
@@ -15,8 +16,8 @@ return new class extends Migration
     {
         $now = now();
         $defaults = [
-            'payroll_pf_enabled' => 'true',
-            'payroll_esi_enabled' => 'true',
+            'payroll_pf_enabled' => 'false',
+            'payroll_esi_enabled' => 'false',
             'payroll_company_name' => 'Metayage Private Limited',
             'payroll_company_address' => '207, EGPI Arcadia 32, Banaswadi Main Road, Jai Bharath Nagar, Bangalore, Karnataka, 560033, India',
             'payroll_company_logo_url' => '',

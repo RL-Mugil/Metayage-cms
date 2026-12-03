@@ -7,6 +7,7 @@ use App\Models\Employee;
 use App\Models\OffboardingCase;
 use App\Models\User;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class OffboardingController extends Controller
 {
@@ -68,12 +69,22 @@ class OffboardingController extends Controller
         // employees share the same full name.
         $employee = isset($validated['employee_id'])
             ? Employee::find($validated['employee_id'])
-            : Employee::where('full_name', $validated['employee'])->first();
+            : Employee::where('full_name', $validated['employee'])->get();
+        if ($employee instanceof \Illuminate\Support\Collection) {
+            if ($employee->count() !== 1) {
+                return response()->json(['message' => 'Select a specific employee. The name is missing or matches more than one employee.'], 422);
+            }
+            $employee = $employee->first();
+        }
+        if (! $employee) {
+            return response()->json(['message' => 'The offboarding case must be linked to an employee record.'], 422);
+        }
         $hrUser   = User::where('name', $assignedHrName)->first();
 
-        $case = OffboardingCase::create([
+        $case = DB::transaction(function () use ($validated, $employee, $assignedHrName, $hrUser) {
+            return OffboardingCase::create([
             'employee'       => $validated['employee'],
-            'employee_id'    => $employee?->id,
+            'employee_id'    => $employee->id,
             'dept'           => ($validated['dept'] ?? null) ?: 'General',
             'last_day'       => $validated['last_day'],
             'exit_type'      => $validated['exit_type'],
@@ -81,7 +92,11 @@ class OffboardingController extends Controller
             'assigned_hr_id' => $hrUser?->id,
             'status'         => 'Scheduled',
             'checklist'      => array_fill(0, self::CHECKLIST_SIZE, false),
-        ]);
+            ]);
+        });
+
+        AuditLog::create(['user_id' => $request->user()->id, 'action' => 'offboarding_started', 'subject_type' => 'OffboardingCase', 'subject_id' => $case->id,
+            'metadata' => ['employee_id' => $employee->id, 'exit_type' => $case->exit_type], 'ip_address' => $request->ip(), 'user_agent' => $request->userAgent()]);
 
         return response()->json(['ok' => true, 'id' => $case->id], 201);
     }
@@ -105,19 +120,16 @@ class OffboardingController extends Controller
             $case->completed_label = now()->format('d M Y');
 
             // Suspend the employee record and linked user account on offboard completion.
-            if ($case->employee_id) {
-                $employee = Employee::find($case->employee_id);
-                if ($employee) {
-                    $employee->update(['employment_status' => 'Inactive']);
-                    if ($employee->user_id) {
-                        $offboardedUser = User::find($employee->user_id);
-                        if ($offboardedUser) {
-                            $offboardedUser->update(['status' => 'Inactive']);
-                            // Revoke all active Sanctum tokens so existing sessions
-                            // are immediately rejected without waiting for TTL.
-                            $offboardedUser->tokens()->delete();
-                        }
-                    }
+            $employee = Employee::findOrFail($case->employee_id);
+            $employmentStatus = $case->exit_type === 'Termination' ? 'Terminated' : 'Resigned';
+            $employee->update(['employment_status' => $employmentStatus]);
+            if ($employee->user_id) {
+                $offboardedUser = User::find($employee->user_id);
+                if ($offboardedUser) {
+                    $offboardedUser->update(['status' => 'Inactive']);
+                    // Revoke all active Sanctum tokens so existing sessions
+                    // are immediately rejected without waiting for TTL.
+                    $offboardedUser->tokens()->delete();
                 }
             }
 

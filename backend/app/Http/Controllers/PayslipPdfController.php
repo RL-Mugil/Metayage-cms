@@ -77,7 +77,10 @@ class PayslipPdfController extends Controller
             return response()->json(['message' => 'This payslip is not signed and published yet.'], 422);
         }
 
-        return $this->renderMonthlyPdf($slip)->download("payslip-{$slip->employee_code}-{$slip->run->period->format('Y-m')}.pdf");
+        // A signed payslip's exact bytes are remembered so the public verify page can check a file someone holds.
+        return app(\App\Services\IssuedFileRegistry::class)->capture(
+            $this->renderMonthlyPdf($slip)->download("payslip-{$slip->employee_code}-{$slip->run->period->format('Y-m')}.pdf"),
+            $verified ? $slip->internalSignature : null, 'pdf');
     }
 
     /** Sign one payslip with the payroll signatory's PIN (Payroll Portal → pay run → payslip). */
@@ -106,7 +109,7 @@ class PayslipPdfController extends Controller
     }
 
     /** Employer-issued salary certificate using the latest finalized/paid salary structure. */
-    public function salaryCertificate(Request $request, $employeeId)
+    public function salaryCertificate(Request $request, $employeeId, PayslipSigner $signer)
     {
         if (! $this->canViewAny($request)) return response()->json(['message' => 'Forbidden'], 403);
         $slip = Payslip::with(['components', 'employee.designation', 'run:id,period,status'])
@@ -117,11 +120,33 @@ class PayslipPdfController extends Controller
         $addons = $slip->components->where('category', 'ctc_addon')->sortBy('sequence');
         $gross = round((float) $slip->gross_salary - (float) $slip->lop_deduction, 2);
         $ctc = round($gross + (float) $addons->sum('amount'), 2);
+        $head = $this->letterhead();
+        $signatory = $signer->signatory();
+        abort_unless($signatory['user'], 422, 'Set the payroll signatory in Settings → Payroll before issuing salary certificates.');
+        $signatureService = app(InternalDocumentSignatureService::class);
+        $facts = [
+            'employee_id' => (int) $slip->employee_id,
+            'employee_code' => (string) $slip->employee->employee_code,
+            'period' => $slip->run->period->format('Y-m'),
+            'gross' => number_format($gross, 2, '.', ''),
+            'ctc' => number_format($ctc, 2, '.', ''),
+            'components' => $slip->components->sortBy('sequence')->map(fn ($c) => [$c->code, number_format((float) $c->amount, 2, '.', '')])->values()->all(),
+        ];
+        $fingerprint = $signatureService->fingerprint('salary_certificate', (int) $employeeId, $facts);
+        $signature = InternalDocumentSignature::where('document_type', 'salary_certificate')->where('document_id', $employeeId)->first();
+        if (! $signature || ! $signatureService->verify($signature, $fingerprint)) {
+            $signature = $signer->stamp('salary_certificate', (int) $employeeId, $fingerprint, $signatory);
+        }
         $rows = $earnings->map(fn ($c) => '<tr><td>'.e($c->name).'</td><td style="text-align:right">₹'.number_format((float)$c->amount,2).'</td></tr>')->implode('');
         $addonRows = $addons->map(fn ($c) => '<tr><td>'.e($c->name).' (employer cost)</td><td style="text-align:right">₹'.number_format((float)$c->amount,2).'</td></tr>')->implode('');
         $html = '<html><head><style>body{font-family:DejaVu Sans,sans-serif;color:#17233c}h1{font-size:20px}table{width:100%;border-collapse:collapse;margin-top:16px}td{padding:7px;border-bottom:1px solid #ddd}.total{font-weight:bold}</style></head><body>'
             .'<h1>Salary Certificate</h1><p>This is to certify that <b>'.e($slip->employee->full_name).'</b> ('.e($slip->employee->employee_code).') is employed with the company as '.e($slip->employee->designation?->title ?? 'Employee').'.</p>'
             .'<p>Monthly salary structure effective for '.e($slip->run->period->format('F Y')).':</p><table>'.$rows.'<tr class="total"><td>Gross Salary</td><td style="text-align:right">₹'.number_format($gross,2).'</td></tr>'.$addonRows.'<tr class="total"><td>Monthly CTC</td><td style="text-align:right">₹'.number_format($ctc,2).'</td></tr></table><p style="margin-top:28px">Issued on '.now()->format('d M Y').'.</p></body></html>';
+        $logo = $head['logo_data_uri'] ? '<img src="'.$head['logo_data_uri'].'" style="height:58px">' : '';
+        $letterhead = '<header style="border-bottom:2px solid #c8971d;padding-bottom:12px;margin-bottom:28px">'.$logo.'<h2 style="margin:4px 0 0;font-size:18px">'.e($head['company_name']).'</h2><p style="margin:2px 0;font-size:10px;color:#526070">'.e($head['company_address']).' · '.e($head['footer_phone']).' · '.e($head['footer_web']).'</p></header>';
+        $signatureBlock = '<div style="margin-top:42px;border-top:1px solid #cfd5df;padding-top:10px;font-size:10px;color:#526070"><b>Digitally signed by '.e($signature->signer_name ?: $signatory['name']).'</b><br>'.e($signature->signer_designation ?: $signatory['designation']).'<br>Signed: '.e($signature->signed_at?->timezone('Asia/Kolkata')->format('d M Y, h:i A').' IST').' · Verification code: '.e($signature->verification_code).'</div>';
+        $html = str_replace('<body>', '<body>'.$letterhead, $html);
+        $html = str_replace('</body></html>', $signatureBlock.'</body></html>', $html);
         return Pdf::loadHTML($html)->download('salary-certificate-'.$slip->employee_code.'.pdf');
     }
 
@@ -253,7 +278,8 @@ class PayslipPdfController extends Controller
 
         $pdf = Pdf::loadView('payslips.yearly', $data)->setPaper('a4', 'landscape');
 
-        return $pdf->download(str_replace('{employee_code}', $employee->employee_code, $filenameTemplate));
+        return app(\App\Services\IssuedFileRegistry::class)->capture(
+            $pdf->download(str_replace('{employee_code}', $employee->employee_code, $filenameTemplate)), $statement, 'pdf');
     }
 
     /**
@@ -479,12 +505,5 @@ class PayslipPdfController extends Controller
         abort_unless($result, 404, 'No payslip has this verification code.');
 
         return response()->json($result);
-    }
-
-    /** Public page: /verify/payslip/{code}. */
-    public function verifyPage(string $code)
-    {
-        return response()->view('payslips.verify', ['result' => $this->verification($code), 'code' => strtoupper($code),
-            'letterhead' => app(\App\Services\Letterhead::class)->get()]);
     }
 }

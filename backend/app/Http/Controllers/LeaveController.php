@@ -9,10 +9,12 @@ use App\Models\LeaveRequest;
 use App\Models\User;
 use App\Http\PaginationHelper;
 use App\Services\LeaveBalanceService;
+use App\Services\PayrollService;
 use App\Support\Notifier;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 
 class LeaveController extends Controller
 {
@@ -73,11 +75,15 @@ class LeaveController extends Controller
         app(LeaveBalanceService::class)->currentYearBalance($employee);
 
         $request->validate([
-            'leave_type' => 'required|string',
+            'leave_type' => ['required', 'string', Rule::in(['Annual', 'Earned', 'Earned Leave', 'Sick', 'Sick Leave', 'Personal', 'Casual', 'Casual Leave', 'Emergency', 'Emergency Leave', 'LOP', 'Loss of Pay'])],
             'from_date'  => 'required|date',
             'to_date'    => 'required|date|after_or_equal:from_date',
             'reason'     => 'required|string',
         ]);
+
+        if (! app(PayrollService::class)->currentLopEnabled() && in_array($request->leave_type, ['LOP', 'Loss of Pay'], true)) {
+            return response()->json(['message' => 'Loss of Pay is currently disabled by Super Admin.'], 422);
+        }
 
         $overlap = LeaveRequest::where('employee_id', $employee->id)
             ->whereNotIn('status', ['Rejected', 'Cancelled'])

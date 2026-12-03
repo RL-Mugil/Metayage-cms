@@ -635,6 +635,8 @@ export interface AIProviders {
   groq: boolean;
   mcp_enabled: boolean;
   mcp_url: string;
+  branding?: { name: string; tagline: string; icon_url?: string | null };
+  personal?: { enabled: boolean; provider: "claude" | "groq" | null; model: string | null };
 }
 
 export interface ClaudeConnection {

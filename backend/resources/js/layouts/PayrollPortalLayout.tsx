@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Link, usePage } from "@inertiajs/react";
 import {
   LayoutDashboard, Users, Briefcase, Wallet, CheckCircle2, ChevronDown, ChevronRight,
-  Landmark, FileBarChart2, Settings, ExternalLink, ArrowLeft, Receipt,
+  Landmark, FileBarChart2, Settings, ExternalLink, ArrowLeft, Receipt, Table2,
 } from "lucide-react";
 
 interface Props {
@@ -15,6 +15,7 @@ const NAV = [
   { to: "/payroll-portal/employees", title: "Employees", icon: Users },
   { to: "/payroll-portal/contractors", title: "Contractors", icon: Briefcase },
   { to: "/payroll-portal/pay-runs", title: "Pay Runs", icon: Wallet },
+  { to: "/payroll-portal/salary-management", title: "Salary Management", icon: Table2 },
 ];
 
 const APPROVALS_NAV = [

@@ -12,6 +12,7 @@ class DiscussionMessage extends Model
 
     protected $fillable = [
         'thread_id',
+        'reply_to_id',
         'author_id',
         'content',
         'edited_at',
@@ -33,5 +34,11 @@ class DiscussionMessage extends Model
     public function author(): BelongsTo
     {
         return $this->belongsTo(User::class, 'author_id');
+    }
+
+    /** The message this one quotes ("reply to"), if it is still there. */
+    public function replyTo(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'reply_to_id');
     }
 }

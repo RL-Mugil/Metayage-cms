@@ -1,10 +1,51 @@
+import { useEffect, useMemo, useState } from "react"
 import { Link, router } from "@inertiajs/react"
 import { motion } from "framer-motion"
-import { ArrowUpRight, GitBranch, MapPin, PieChart } from "lucide-react"
+import { ArrowUpRight, GitBranch, Loader2, MapPin, PieChart } from "lucide-react"
 import { GlassCard, staggerParent } from "@/components/modern/glass-card"
 import { Ring3D, type RingDatum } from "@/components/modern/ring-3d"
 import { HBar3D } from "@/components/modern/bar-3d"
 import { GlossaryText } from "@/components/glossary-text"
+import { officeLabel } from "@/components/portfolio-charts"
+import { api } from "@/lib/api-client"
+
+/**
+ * The three IP Portfolio datasets from `/patent-portfolio/stats`, derived from the same
+ * case-level dedup the /patent-portfolio page uses. Shared by the staff and client dashboards.
+ */
+export function derivePortfolio(portfolio: any) {
+  const sum = (key: string) => Object.values((portfolio?.[key] ?? {}) as Record<string, number>).reduce((s: number, v) => s + Number(v), 0)
+  const data = portfolio ? [
+    { code: "granted", name: "Granted", value: sum("granted_by_office"), color: "#22c55e" },
+    { code: "active", name: "Active / Pending", value: sum("active_by_office"), color: "#f59e0b" },
+    { code: "refused", name: "Refused / Abandoned", value: sum("refused_by_office"), color: "#ef4444" },
+    { code: "closed", name: "Closed / Completed", value: sum("closed_by_office"), color: "#6b7280" },
+  ].filter((d) => d.value > 0) : []
+  const statusMix = { data, total: data.reduce((s, d) => s + d.value, 0) }
+
+  const granted: Record<string, number> = portfolio?.granted_by_office ?? {}
+  const active: Record<string, number> = portfolio?.active_by_office ?? {}
+  const officeRows = [...new Set([...Object.keys(granted), ...Object.keys(active)])]
+    .map((code) => ({ code, name: officeLabel(code), granted: Number(granted[code] ?? 0), pending: Number(active[code] ?? 0) }))
+    .map((r) => ({ ...r, total: r.granted + r.pending }))
+    .sort((a, b) => b.total - a.total)
+  const offices = { rows: officeRows, max: officeRows.reduce((m, r) => Math.max(m, r.total), 0) }
+
+  const stageRows = ((portfolio?.pending_by_stage as any[]) ?? []).map((s: any) => ({ name: s.stage_name, count: Number(s.count) }))
+  const stages = { rows: stageRows, max: stageRows.reduce((m, r) => Math.max(m, r.count), 0) }
+  return { statusMix, offices, stages }
+}
+
+/** Dashboard → IP Portfolio for a client login: the server scopes the stats to their own client. */
+export function PortfolioTab() {
+  const [stats, setStats] = useState<any>(null)
+  const [error, setError] = useState("")
+  useEffect(() => { api.getPatentPortfolioStats().then(setStats).catch((e: Error) => setError(e.message)) }, [])
+  const derived = useMemo(() => derivePortfolio(stats), [stats])
+  if (error) return <p className="py-10 text-center text-sm text-destructive">{error}</p>
+  if (!stats) return <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-gold" /></div>
+  return <PortfolioGrid statusMix={derived.statusMix} offices={derived.offices} stages={derived.stages} />
+}
 
 /** Dashboard → IP Portfolio: case mix ring, offices (granted vs pending), pipeline by stage. */
 export function PortfolioGrid({ statusMix, offices, stages }: {

@@ -223,6 +223,9 @@ class PayrollController extends Controller
             if ($run->status !== 'PendingApproval') {
                 abort(422, 'Only runs pending approval can be approved.');
             }
+            if ((int) $run->submitted_by_id === (int) $user->id && $user->role !== 'super_admin') {
+                abort(422, 'The person who submitted a payroll run cannot approve the same run.');
+            }
             $run->update([
                 'status' => 'Finalized',
                 'finalized_at' => now(),
@@ -780,6 +783,8 @@ class PayrollController extends Controller
             'tds' => 'nullable|numeric|min:0',
             'health_insurance' => 'nullable|numeric|min:0',
             'other_deductions' => 'nullable|numeric|min:0',
+            'conveyance_allowance' => 'nullable|numeric|min:0',
+            'festive_bonus' => 'nullable|numeric|min:0',
             'reimbursements' => 'nullable|numeric|min:0',
             'hours_logged' => ['nullable', 'regex:/^\d{1,4}:[0-5]\d$/'],
         ]);
@@ -793,6 +798,12 @@ class PayrollController extends Controller
             $periodDate = Carbon::parse($run->period);
             $daysInMonth = $periodDate->daysInMonth;
             $employee = Employee::findOrFail($slip->employee_id);
+            // One-off earnings stay as they were unless this edit sends new amounts. gross_salary is otherwise
+            // locked in at generation, so it only moves by the change in these one-offs.
+            $oldExtras = ['conveyance' => (float) ($slip->components()->where('code', 'CONVEYANCE')->value('amount') ?? 0),
+                'festive' => (float) ($slip->components()->where('code', 'FESTIVE_BONUS')->value('amount') ?? 0)];
+            $newExtras = ['conveyance' => (float) ($validated['conveyance_allowance'] ?? $oldExtras['conveyance']),
+                'festive' => (float) ($validated['festive_bonus'] ?? $oldExtras['festive'])];
             $amounts = $this->payroll->computeSlip(
                 $employee,
                 (float) ($validated['lop_days'] ?? $slip->lop_days),
@@ -802,7 +813,9 @@ class PayrollController extends Controller
                 SalaryComponent::activeOrdered(),
                 (bool) $employee->professional_tax_exempt,
                 (float) ($validated['health_insurance'] ?? $slip->health_insurance),
-                (float) ($validated['other_deductions'] ?? $slip->other_deductions)
+                (float) ($validated['other_deductions'] ?? $slip->other_deductions),
+                $newExtras['conveyance'],
+                $newExtras['festive']
             );
 
             // Reimbursements were already locked in at generation time — an LOP/TDS
@@ -844,6 +857,7 @@ class PayrollController extends Controller
             $amounts['annual_hours_adjustment'] = $annualAdjustment;
             $amounts['reimbursements'] = $reimbursements;
             $amounts['hours_logged_minutes'] = $slip->hours_logged_minutes;
+            $amounts['gross_salary'] = round((float) $slip->gross_salary - array_sum($oldExtras) + array_sum($newExtras), 2);
 
             $slip->update($amounts);
 
@@ -883,6 +897,7 @@ class PayrollController extends Controller
                 'metadata' => [
                     'lop_days' => $amounts['lop_days'], 'tds' => $amounts['tds'],
                     'health_insurance' => $amounts['health_insurance'], 'other_deductions' => $amounts['other_deductions'],
+                    'conveyance_allowance' => $validated['conveyance_allowance'] ?? null, 'festive_bonus' => $validated['festive_bonus'] ?? null,
                 ],
                 'ip_address' => $request->ip(), 'user_agent' => $request->userAgent(),
             ]);
@@ -1016,12 +1031,14 @@ class PayrollController extends Controller
             'tds' => 'nullable|numeric|min:0',
             'health_insurance' => 'nullable|numeric|min:0',
             'other_deductions' => 'nullable|numeric|min:0',
+            'conveyance_allowance' => 'nullable|numeric|min:0',
+            'festive_bonus' => 'nullable|numeric|min:0',
         ]);
         $employee = Employee::with('designation:id,title')->findOrFail($employeeId);
         abort_if((float) $employee->base_pay_monthly <= 0, 422, "{$employee->full_name} has no base pay set — add it in HRMS → Employees first.");
         $period = Carbon::createFromFormat('Y-m', $validated['period'])->startOfMonth();
 
-        return [$employee, $period, collect($validated)->only(['lop_days', 'tds', 'health_insurance', 'other_deductions'])
+        return [$employee, $period, collect($validated)->only(['lop_days', 'tds', 'health_insurance', 'other_deductions', 'conveyance_allowance', 'festive_bonus'])
             ->map(fn ($v) => $v === null ? null : (float) $v)->all()];
     }
 

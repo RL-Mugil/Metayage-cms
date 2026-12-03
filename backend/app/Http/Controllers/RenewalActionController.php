@@ -574,6 +574,12 @@ class RenewalActionController extends Controller
         $advanceRows = \App\Models\AdvanceQuoteLink::query()->join('patent_invoices_in as q', 'q.id', '=', 'advance_quote_links.patent_invoice_in_id')
             ->whereIn('q.id', (clone $query)->reorder()->where('type', 'quote')->select('id'))
             ->get(['advance_quote_links.amount', 'q.currency', 'q.exchange_rate']);
+        // Cash recorded on an open quote is received too: net it the same way (INR).
+        $quoteIds = (clone $query)->reorder()->where('type', 'quote')->pluck('id');
+        $quoteMeta = PatentInvoiceIn::whereIn('id', $quoteIds)->get(['id', 'currency', 'exchange_rate'])->keyBy('id');
+        $cashRows = \App\Models\RegisterPayment::cash()->whereIn('patent_invoice_in_id', $quoteIds)->get(['patent_invoice_in_id', 'amount_bcy'])
+            ->map(fn ($p) => (object) ['amount' => (float) $p->amount_bcy, 'currency' => $quoteMeta[$p->patent_invoice_in_id]->currency ?? 'INR', 'exchange_rate' => $quoteMeta[$p->patent_invoice_in_id]->exchange_rate ?? 1]);
+        $advanceRows = $advanceRows->concat($cashRows);
         $advanceOnQuotes = round((float) $advanceRows->sum('amount'), 2);
         foreach ($advanceRows->groupBy(fn ($r) => $r->currency ?: 'INR') as $currency => $rows) {
             $net = (float) $rows->sum(fn ($r) => (float) $r->amount / ((float) ($r->exchange_rate ?? 1) ?: 1.0));
@@ -601,6 +607,8 @@ class RenewalActionController extends Controller
         };
         $page->getCollection()->transform(function (PatentInvoiceIn $row) use ($today, $links, $advances) {
             $row->setAttribute('balance', (float) ($row->balance_due ?? $row->invoice_amount));
+            // What the document is for, in plain words (the number alone says nothing to a client).
+            $row->setAttribute('service', \App\Support\ServiceExplainer::fromDocket($row->docket_number ?: $row->invoice_uin));
             if ($row->type === 'quote') {
                 $state = \App\Services\QuoteFirst::paidState($row);
                 $row->setAttribute('paid_state', $state);

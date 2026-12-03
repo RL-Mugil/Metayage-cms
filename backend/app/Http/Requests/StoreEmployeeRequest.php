@@ -44,6 +44,8 @@ class StoreEmployeeRequest extends FormRequest
             'department_name'   => 'nullable|string',
             'designation_id'    => 'nullable|exists:designations,id',
             'designation_title' => 'nullable|string',
+            'reporting_manager_id' => 'nullable|exists:users,id',
+            'dotted_line_manager_id' => 'nullable|exists:users,id',
             'date_of_joining'   => 'nullable|date',
             'employment_type'   => 'nullable|string',
             'employment_status' => ['nullable', 'string', Rule::in(\App\Models\Employee::STATUSES)],

@@ -28,15 +28,13 @@ class Prompts
             'collections_follow_up' => [
                 'title' => 'Collections follow-up list', 'finance' => true, 'arguments' => [],
                 'description' => 'Overdue invoices to chase, oldest first, with contacts and the last follow-up note.',
-                'text' => 'Build my collections follow-up list from the MyIPStrategy portal. Use pending_payments with overdue_only. Sort by days overdue, show client, contact email, '
-                    .'invoice, balance, days overdue and the last follow-up note, and suggest a short follow-up line for the top 10. Then offer a Payment Collection report as Excel.',
+                'text' => 'Summarise overdue receivables from the MyIPStrategy portal. Use outstanding_invoices with overdue_only, sort by amount, show client, invoice, balance and days overdue, and suggest a short follow-up line for the top 10.',
             ],
             'month_end_finance_pack' => [
                 'title' => 'Month-end finance pack', 'finance' => true,
                 'arguments' => [['name' => 'month', 'description' => 'Month as YYYY-MM (default: last month)', 'required' => false]],
                 'description' => 'Billed, collected, outstanding, ageing, comparison with the previous month, and the Financial Summary report file.',
-                'text' => 'Prepare the month-end finance pack for {month} from the MyIPStrategy portal. Use finance_summary, collections for that month (group by client), '
-                    .'period_comparison (month) and revenue_breakdown. Write a short commentary, then generate the financial-summary report as PDF for that month and give me the link.',
+                'text' => 'Prepare the month-end finance pack for {month} from the MyIPStrategy portal. Use finance_summary, collections for that month (group by client), and revenue_breakdown. Write a concise read-only commentary covering billed, collected, outstanding, ageing and revenue mix.',
             ],
             'my_day' => [
                 'title' => 'My day', 'finance' => false, 'arguments' => [],
@@ -51,7 +49,7 @@ class Prompts
     {
         $finance = DataAccess::canOpenFinance($user);
 
-        return collect($this->all())->filter(fn ($p) => ! $p['finance'] || $finance)
+        return collect($this->all())->filter(fn ($p) => $user->role === 'finance' ? $p['finance'] : (! $p['finance'] || $finance))
             ->map(fn ($p, $name) => ['name' => $name, 'title' => $p['title'], 'description' => $p['description'], 'arguments' => $p['arguments']])
             ->values()->all();
     }
@@ -60,7 +58,7 @@ class Prompts
     public function get(User $user, string $name, array $args): ?array
     {
         $p = $this->all()[$name] ?? null;
-        if (! $p || ($p['finance'] && ! DataAccess::canOpenFinance($user))) {
+        if (! $p || ($user->role === 'finance' && ! $p['finance']) || ($p['finance'] && ! DataAccess::canOpenFinance($user))) {
             return null;
         }
         $values = [

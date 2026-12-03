@@ -20,15 +20,30 @@ interface Integration {
   lastSync?: string;
   syncFreq?: string;
   hasKey?: boolean;
+  keyCount?: number;
   model?: string | null;
   switchOnly?: boolean;
 }
 
+interface AiPoolAudience {
+  configured_keys: number;
+  per_key_limit: number;
+  global_limit: number;
+  keys: { slot: number; in_flight: number; resting: boolean }[];
+}
+
 /** AI Assistant keys and the Claude connector switch: System Admin only (IntegrationController::ADMIN_ONLY). */
 const AI_SLUGS = ["anthropic", "groq", "claude_mcp"];
+const GROQ_MODELS = [
+  { id: "openai/gpt-oss-120b", label: "GPT-OSS 120B · best for portal reasoning and tools" },
+  { id: "openai/gpt-oss-20b", label: "GPT-OSS 20B · faster, lighter responses" },
+  { id: "llama-3.3-70b-versatile", label: "Llama 3.3 70B · general purpose" },
+  { id: "qwen/qwen3-32b", label: "Qwen 3 32B · multilingual" },
+  { id: "meta-llama/llama-4-scout-17b-16e-instruct", label: "Llama 4 Scout · vision-capable model" },
+];
 const AI_HELP: Record<string, string> = {
   anthropic: "Anthropic API key from console.anthropic.com (starts with sk-ant-). Default model: claude-haiku-5-5.",
-  groq: "Groq API key from console.groq.com (starts with gsk_). Leave blank to keep the key already on the server.",
+  groq: "Groq API key from console.groq.com (starts with gsk_). Leave blank to keep the encrypted key already saved here. GPT-OSS 120B is recommended for the portal tools.",
   claude_mcp: "No key needed. While on, staff can add the portal as a custom connector in claude.ai or Claude Desktop; access is read-only and follows each person's role.",
 };
 
@@ -174,6 +189,7 @@ export default function Integrations() {
   const [configOpen, setConfigOpen] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<Record<string, "ok" | "fail" | null>>({});
   const [apiKeys, setApiKeys] = useState<Record<string, string>>({});
+  const [groqKeys, setGroqKeys] = useState(["", "", "", ""]);
   const [models, setModels] = useState<Record<string, string>>({});
   const role = props.auth?.user?.role ?? "";
   const [keySaved, setKeySaved] = useState<Record<string, boolean>>({});
@@ -197,6 +213,7 @@ export default function Integrations() {
   // Google Tasks / Calendar personal connection state
   const [gcal, setGcal] = useState<{ connected: boolean; email: string | null } | null>(null);
   const [gcalBusy, setGcalBusy] = useState(false);
+  const [aiPools, setAiPools] = useState<Record<string, AiPoolAudience | undefined> | null>(null);
 
   useEffect(() => {
     api.request('/integrations/google-calendar/status')
@@ -232,6 +249,18 @@ export default function Integrations() {
     .catch((error) => setBanner({ kind: "err", text: error instanceof Error ? error.message : "Failed to load integrations." }))
     .finally(() => setLoading(false));
   useEffect(() => { load(); }, []);
+
+  useEffect(() => {
+    if (role !== "super_admin") return;
+    let alive = true;
+    const read = () => api.request('/ai/pool-status').then((raw) => {
+      const r = raw as { data: Record<string, Record<string, AiPoolAudience>> };
+      if (alive) setAiPools({ staff: r.data.groq?.staff, client: r.data.groq?.client });
+    }).catch(() => {});
+    read();
+    const timer = window.setInterval(read, 10000);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, [role]);
 
   const toggle = async (id: string) => {
     setBusyId(id);
@@ -328,11 +357,15 @@ export default function Integrations() {
     const key = apiKeys[id] ?? "";
     const isAi = id === "anthropic" || id === "groq";
     if (!key && !isAi) return;
-    api.saveIntegrationConfig(id, key, isAi ? { model: (models[id] ?? "").trim() || undefined } : {})
+    const extra = id === "groq"
+      ? { model: (models[id] ?? "").trim() || undefined, api_keys: groqKeys }
+      : { model: (models[id] ?? "").trim() || undefined };
+    api.saveIntegrationConfig(id, key, isAi ? extra : {})
       .then(() => {
         setKeySaved((p) => ({ ...p, [id]: true }));
         setApiKeys((p) => ({ ...p, [id]: "" }));
-        setList((prev) => prev.map((item) => item.id === id ? { ...item, hasKey: true } : item));
+        if (id === "groq") setGroqKeys(["", "", "", ""]);
+        setList((prev) => prev.map((item) => item.id === id ? { ...item, hasKey: true, connected: isAi ? true : item.connected, keyCount: id === "groq" ? groqKeys.filter(Boolean).length : 1 } : item));
         setBanner({ kind: "ok", text: "Integration credentials saved." });
         setTimeout(() => setKeySaved((p) => ({ ...p, [id]: false })), 3000);
       })
@@ -366,6 +399,23 @@ export default function Integrations() {
           <div className={`rounded-lg border px-4 py-3 text-sm ${banner.kind === "ok" ? "border-green-200 bg-green-50 text-green-700 dark:bg-green-950/30 dark:border-green-800 dark:text-green-400" : "border-red-200 bg-red-50 text-red-700 dark:bg-red-950/30 dark:border-red-800 dark:text-red-400"}`}>
             {banner.text}
           </div>
+        )}
+
+        {role === "super_admin" && aiPools && (
+          <Card className="border-blue-200 bg-blue-50/40 dark:border-blue-900 dark:bg-blue-950/20">
+            <CardHeader className="pb-2"><CardTitle className="font-display text-base flex items-center gap-2"><Activity className="h-4 w-4 text-blue-600" /> AI Assistant capacity</CardTitle></CardHeader>
+            <CardContent className="grid gap-3 sm:grid-cols-2">
+              {([['staff', 'Internal staff'], ['client', 'Client portal users']] as const).map(([key, label]) => {
+                const pool = aiPools[key];
+                const active = pool?.keys.reduce((sum, item) => sum + item.in_flight, 0) ?? 0;
+                const resting = pool?.keys.filter((item) => item.resting).length ?? 0;
+                return <div key={key} className="rounded-md border border-border bg-background/70 p-3 text-xs">
+                  <div className="flex items-center justify-between"><span className="font-medium">{label}</span><span className="font-mono">{active}/{pool?.global_limit ?? 0} active</span></div>
+                  <div className="mt-1 text-muted-foreground">{pool?.configured_keys ?? 0} keys · {pool?.per_key_limit ?? 0} requests/key · {resting} resting</div>
+                </div>;
+              })}
+            </CardContent>
+          </Card>
         )}
 
         {/* Integration cards */}
@@ -526,18 +576,30 @@ export default function Integrations() {
                       <p className="text-[11px] text-muted-foreground">{AI_HELP[intg.id]}</p>
                     ) : intg.id === "anthropic" || intg.id === "groq" ? (
                       <div className="space-y-2">
-                        <label className="text-xs font-medium text-muted-foreground">API Key {intg.hasKey && <span className="text-green-600">(saved — never shown again)</span>}</label>
+                        <label className="text-xs font-medium text-muted-foreground">{intg.id === "groq" ? "Groq API keys" : "API Key"} {intg.hasKey && <span className="text-green-600">({intg.keyCount ?? 1} saved — never shown again)</span>}</label>
                         <p className="text-[11px] text-muted-foreground">{AI_HELP[intg.id]}</p>
-                        <input type="password" autoComplete="off" placeholder={intg.hasKey ? "Enter a new key to replace the saved one" : "Paste the API key"}
-                          value={apiKeys[intg.id] || ""}
-                          onChange={(e) => setApiKeys((p) => ({ ...p, [intg.id]: e.target.value }))}
-                          className="w-full h-8 rounded border border-border bg-background px-3 text-xs focus:outline-none focus:ring-1 focus:ring-gold" />
+                        {intg.id === "groq" && <p className="text-[11px] text-gold">Enter Key 1 for internal staff and Keys 2–4 for client traffic. Blank fields keep any previously saved key.</p>}
+                        {intg.id === "groq" ? <div className="grid gap-1.5 sm:grid-cols-2">
+                          {groqKeys.map((value, index) => <input key={index} type="password" autoComplete="off"
+                            placeholder={index === 0 ? "Key 1 · internal staff" : "Key " + (index + 1) + " · client traffic"}
+                            value={value} onChange={(e) => setGroqKeys((current) => current.map((item, i) => i === index ? e.target.value : item))}
+                            className="w-full h-8 rounded border border-border bg-background px-3 text-xs focus:outline-none focus:ring-1 focus:ring-gold" />)}
+                        </div> : <input type="password" autoComplete="off" placeholder={intg.hasKey ? "Enter a new key to replace the saved one" : "Paste the API key"}
+                          value={apiKeys[intg.id] || ""} onChange={(e) => setApiKeys((p) => ({ ...p, [intg.id]: e.target.value }))}
+                          className="w-full h-8 rounded border border-border bg-background px-3 text-xs focus:outline-none focus:ring-1 focus:ring-gold" />}
                         <div className="flex items-center gap-2">
-                          <input placeholder={intg.id === "anthropic" ? "Model (default claude-haiku-5-5)" : "Model (default from server)"}
-                            value={models[intg.id] ?? intg.model ?? ""}
-                            onChange={(e) => setModels((p) => ({ ...p, [intg.id]: e.target.value }))}
-                            className="flex-1 h-8 rounded border border-border bg-background px-3 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-gold" />
-                          <Button size="sm" variant="outline" className="h-8 text-xs" disabled={!apiKeys[intg.id] && !intg.hasKey}
+                          {intg.id === "groq" ? (
+                            <select value={models[intg.id] ?? intg.model ?? "openai/gpt-oss-120b"}
+                              onChange={(e) => setModels((p) => ({ ...p, [intg.id]: e.target.value }))}
+                              className="min-w-0 flex-1 h-8 rounded border border-border bg-background px-3 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-gold">
+                              {GROQ_MODELS.map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}
+                            </select>
+                          ) : (
+                            <input placeholder="Model (default claude-haiku-5-5)" value={models[intg.id] ?? intg.model ?? ""}
+                              onChange={(e) => setModels((p) => ({ ...p, [intg.id]: e.target.value }))}
+                              className="flex-1 h-8 rounded border border-border bg-background px-3 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-gold" />
+                          )}
+                          <Button size="sm" variant="outline" className="h-8 shrink-0 text-xs" disabled={(intg.id === "groq" ? !groqKeys.some(Boolean) : !apiKeys[intg.id]) && !intg.hasKey}
                             onClick={() => saveKey(intg.id)}>Save</Button>
                         </div>
                         {keySaved[intg.id] && <span className="text-xs text-green-600">Saved securely.</span>}

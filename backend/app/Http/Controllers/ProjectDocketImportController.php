@@ -109,8 +109,8 @@ class ProjectDocketImportController extends Controller
         }
 
         $request->validate([
-            'file'         => 'required|file|mimes:xlsx,xls',
-            'mapping_file' => 'nullable|file|mimes:xlsx,xls',
+            'file'         => 'required|file|mimes:xlsx,xls,csv,txt',
+            'mapping_file' => 'nullable|file|mimes:xlsx,xls,csv,txt',
         ]);
         $rows = $this->readExcel($request->file('file'));
         if (count($rows) > 3000) {
@@ -202,8 +202,8 @@ class ProjectDocketImportController extends Controller
         }
 
         $request->validate([
-            'file'                  => 'required|file|mimes:xlsx,xls',
-            'mapping_file'          => 'nullable|file|mimes:xlsx,xls',
+            'file'                  => 'required|file|mimes:xlsx,xls,csv,txt',
+            'mapping_file'          => 'nullable|file|mimes:xlsx,xls,csv,txt',
             'skip_conflicts'        => 'boolean',
             'skip_transferred'      => 'boolean',
             'skip_unknown_clients'  => 'boolean',
@@ -256,6 +256,7 @@ class ProjectDocketImportController extends Controller
             if ($skipTransferred && ($p['transferred'] ?? false)) { $skipped++; continue; }
 
             $preResolved = $clientCache[$nameLow] ?? null;
+            $createdBefore = array_keys($createdClients);
 
             try {
                 DB::transaction(function () use (
@@ -314,6 +315,18 @@ class ProjectDocketImportController extends Controller
                         'circle'              => $p['circle'] ?: null,
                     ]);
 
+                    // The same links a case made on the New case form gets: its invention family, the patent
+                    // application (for prosecution services) and sibling application numbers. The stages stay the
+                    // import's own (a closed or granted DocketTrak row must not restart a workflow).
+                    $family = app(\App\Services\InventionFamilyService::class)->attach($project);
+                    if (\App\Services\ServiceChangeService::isProsecution(strtoupper((string) $p['service_code']), $project->patent_office_code)) {
+                        app(\App\Services\ServiceChangeService::class)->linkPatentApplication($project, $family);
+                        $project->refresh();
+                    }
+                    if (! empty($p['application_number'])) {
+                        app(\App\Services\ApplicationNumberSyncService::class)->backfill($project->fresh(), $p['application_number']);
+                    }
+
                     $this->seedImportStages($project, $p);
 
                     AuditLog::create([
@@ -328,15 +341,70 @@ class ProjectDocketImportController extends Controller
 
                     $imported++;
                 });
-            } catch (\Exception $e) {
-                $errors[] = "Row {$rowNum}: " . $e->getMessage();
+            } catch (\Throwable $e) {
+                // The row rolled back, and so did any client it created: forget them so the next row creates it again.
+                foreach (array_diff(array_keys($createdClients), $createdBefore) as $stale) {
+                    unset($createdClients[$stale]);
+                }
+                report($e);
+                $errors[] = "Row {$rowNum}: could not be imported (" . mb_substr($e->getMessage(), 0, 160) . ')';
                 $skipped++;
             }
         }
 
+        AuditLog::create([
+            'user_id' => $user->id, 'action' => 'bulk_import_projects', 'subject_type' => 'DocketTrakImport', 'subject_id' => 0,
+            'metadata' => ['source' => 'dockettrak', 'file' => $request->file('file')->getClientOriginalName(), 'imported' => $imported, 'skipped' => $skipped, 'failed_rows' => count($errors)],
+            'ip_address' => $request->ip(), 'user_agent' => $request->userAgent(),
+        ]);
         Cache::increment('dashboard_v');
 
         return response()->json(['imported' => $imported, 'skipped' => $skipped, 'errors' => $errors]);
+    }
+
+    /**
+     * GET /api/projects/docket-import/sample?type=export|mapping
+     * A sample of the file the importer reads: the DocketTrak export columns, or the client-name mapping file.
+     */
+    public function sample(Request $request)
+    {
+        if (! in_array($request->user()->role, ['super_admin', 'partner'], true)) {
+            return response()->json(['message' => 'Forbidden'], 403);
+        }
+        $mapping = $request->query('type') === 'mapping';
+        $book = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
+        $sheet = $book->getActiveSheet()->setTitle($mapping ? 'Mapping' : 'DocketTrak export');
+        if ($mapping) {
+            $sheet->fromArray(['DocketTrak Name', 'Client Code'], null, 'A1');
+            $sheet->fromArray([['Acme Technologies Pvt Ltd', '023M'], ['Globex Corp.', '269M']], null, 'A2', true);
+            $notes = ['One row per DocketTrak client name. "DocketTrak Name" is matched exactly as written in the export; "Client Code" is the portal client code it belongs to.',
+                'A name found here is used before any automatic matching.'];
+        } else {
+            $sheet->fromArray(['Reference Number', 'Client', 'Title', 'Country', 'Application Number', 'PTO Status', 'Patent Number', 'Status'], null, 'A1');
+            $sheet->fromArray([
+                ['023M003 IN', 'Acme Technologies Pvt Ltd', 'Wireless charging pad', 'India', '202641012345', 'Under examination', '', 'Circle A'],
+                ['269M088USNP', 'Globex Corp.', 'Battery cooling system', 'United States', '17/123,456', 'Patent granted', 'US 11,234,567 B2', ''],
+                ['MY015006 IN', 'Initech Ltd', 'Sensor array', 'India', '', 'Abandoned', '', 'Circle B'],
+            ], null, 'A2', true);
+            $notes = ['Reference Number and Client are required; a row without either is skipped. Rows whose reference starts with IDPD are skipped.',
+                'The reference is read in any of the DocketTrak formats (023M003IN, 023M003 IN DSN, MY015006 IN ...) and turned into the portal UIN: client code + number + office + service.',
+                'PTO Status decides the case status (abandoned / transferred / granted keywords). "Circle A" or "Circle B" in Status sets the circle.',
+                'Up to 3,000 rows per file. .xlsx, .xls and .csv are read; the first sheet that has a "Reference Number" column is used.'];
+        }
+        $sheet->getStyle('A1:H1')->getFont()->setBold(true);
+        foreach (range('A', 'H') as $c) {
+            $sheet->getColumnDimension($c)->setWidth(26);
+        }
+        $info = $book->createSheet()->setTitle('Notes');
+        foreach ($notes as $n => $note) {
+            $info->setCellValue('A' . ($n + 1), $note);
+        }
+        $info->getColumnDimension('A')->setWidth(120);
+        $book->setActiveSheetIndex(0);
+        $tmp = tempnam(sys_get_temp_dir(), 'dts') . '.xlsx';
+        (new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($book))->save($tmp);
+
+        return response()->download($tmp, $mapping ? 'dockettrak-client-mapping-sample.xlsx' : 'dockettrak-export-sample.xlsx')->deleteFileAfterSend(true);
     }
 
     // ── Client fuzzy matching ──────────────────────────────────────────────
@@ -1029,115 +1097,32 @@ class ProjectDocketImportController extends Controller
     // ── Excel reader ───────────────────────────────────────────────────────
 
     /**
-     * Read xlsx via DOMDocument + DOMXPath (namespace-safe).
-     *
-     * SimpleXML's registerXPathNamespace() is NOT inherited by child nodes,
-     * causing "Undefined namespace prefix" on every child xpath() call.
-     * DOMXPath registers once on the document and works across all queries.
-     *
-     * Handles sparse rows: Excel omits empty trailing cells, so we use the
-     * cell address attribute (r="A1", "B3"…) to place values by column index.
+     * Read the upload with PhpSpreadsheet (.xlsx, .xls or .csv): the first sheet that has a "Reference Number" column
+     * (else the first sheet), cell values as displayed so dates stay dates, rows keyed by their header.
      */
     private function readExcel(\Illuminate\Http\UploadedFile $file): array
     {
-        $path = $file->getRealPath();
-        $zip  = new \ZipArchive();
-        if ($zip->open($path) !== true) {
-            abort(422, 'Cannot open the uploaded Excel file — ensure it is a valid .xlsx.');
+        try {
+            $book = \PhpOffice\PhpSpreadsheet\IOFactory::load($file->getRealPath());
+        } catch (\Throwable) {
+            abort(422, 'Cannot read the uploaded file. Use an .xlsx, .xls or .csv exported from DocketTrak (a sample is available to download).');
         }
 
-        $ssXml = $zip->getFromName('xl/sharedStrings.xml') ?: '';
-        $wsXml = $zip->getFromName('xl/worksheets/sheet1.xml') ?: '';
-        $zip->close();
-
-        if ($wsXml === '') {
-            abort(422, 'Excel file has no sheet1 — please export as .xlsx from DocketTrak.');
+        $sheet = null;
+        foreach ($book->getAllSheets() as $candidate) {
+            $header = $candidate->rangeToArray('A1:' . $candidate->getHighestColumn() . '1', null, true, true, false)[0] ?? [];
+            if (collect($header)->contains(fn ($h) => strcasecmp(trim((string) $h), 'Reference Number') === 0)) { $sheet = $candidate; break; }
         }
+        $sheet ??= $book->getSheet(0);
 
-        $ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
-
-        // ── Shared strings ─────────────────────────────────────────────────
-        $strings = [];
-        if ($ssXml !== '') {
-            $ssDom = new \DOMDocument();
-            $ssDom->loadXML($ssXml, LIBXML_COMPACT | LIBXML_NONET);
-            $ssXp  = new \DOMXPath($ssDom);
-            $ssXp->registerNamespace('s', $ns);
-            foreach ($ssXp->query('//s:si') as $si) {
-                $parts = $ssXp->query('.//s:t', $si);
-                $text  = '';
-                foreach ($parts as $t) {
-                    $text .= $t->textContent;
-                }
-                $strings[] = $text;
-            }
-        }
-
-        // ── Worksheet ──────────────────────────────────────────────────────
-        $wsDom = new \DOMDocument();
-        $wsDom->loadXML($wsXml, LIBXML_COMPACT | LIBXML_NONET);
-        $wsXp  = new \DOMXPath($wsDom);
-        $wsXp->registerNamespace('s', $ns);
-
-        /** Resolve a cell's display value (shared-string lookup or raw). */
-        $cellVal = function (\DOMElement $c) use ($strings, $wsXp, $ns): string {
-            $t     = $c->getAttribute('t');
-            $vList = $wsXp->query('s:v', $c);
-            $v     = $vList->length > 0 ? $vList->item(0)->textContent : '';
-            if ($t === 's') {
-                return $strings[(int) $v] ?? '';
-            }
-            // Inline string
-            if ($t === 'inlineStr') {
-                $is = $wsXp->query('.//s:t', $c);
-                $out = '';
-                foreach ($is as $t) { $out .= $t->textContent; }
-                return $out;
-            }
-            return $v;
-        };
-
-        /** "B3" → 1, "AA1" → 26 (0-indexed column). */
-        $colIndex = static function (string $addr): int {
-            preg_match('/^([A-Z]+)/', strtoupper($addr), $m);
-            $idx = 0;
-            foreach (str_split($m[1]) as $ch) {
-                $idx = $idx * 26 + (ord($ch) - 64);
-            }
-            return $idx - 1;
-        };
-
-        $wsRows = $wsXp->query('//s:row');
-        if ($wsRows->length === 0) return [];
-
-        // ── Headers from row 1 ──────────────────────────────────────────────
-        $firstRow    = $wsRows->item(0);
-        $headerCells = $wsXp->query('s:c', $firstRow);
-
-        $maxCol = 0;
-        foreach ($headerCells as $c) {
-            $maxCol = max($maxCol, $colIndex($c->getAttribute('r')));
-        }
-        $headerCount = $maxCol + 1;
-
-        $headers = array_fill(0, $headerCount, '');
-        foreach ($headerCells as $c) {
-            $headers[$colIndex($c->getAttribute('r'))] = $cellVal($c);
-        }
-
-        // ── Data rows ───────────────────────────────────────────────────────
+        $raw = $sheet->toArray(null, true, true, false);
+        if (count($raw) < 1) return [];
+        $headers = array_map(fn ($h) => trim((string) ($h ?? '')), array_shift($raw));
         $rows = [];
-        for ($i = 1; $i < $wsRows->length; $i++) {
-            $wsRow = $wsRows->item($i);
-            $cells = $wsXp->query('s:c', $wsRow);
-            $vals  = array_fill(0, $headerCount, '');
-            foreach ($cells as $c) {
-                $ci = $colIndex($c->getAttribute('r'));
-                if ($ci < $headerCount) {
-                    $vals[$ci] = $cellVal($c);
-                }
-            }
-            $rows[] = array_combine($headers, $vals);
+        foreach ($raw as $line) {
+            $values = array_map(fn ($v) => trim((string) ($v ?? '')), array_slice(array_pad($line, count($headers), ''), 0, count($headers)));
+            if (implode('', $values) === '') continue;     // an empty line
+            $rows[] = array_combine($headers, $values);
         }
 
         return $rows;

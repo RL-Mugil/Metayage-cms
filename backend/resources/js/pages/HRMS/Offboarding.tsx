@@ -30,6 +30,15 @@ interface Case {
   status: "In Progress" | "Completed" | "Scheduled";
 }
 
+interface EmployeeOption {
+  id: number;
+  full_name: string;
+  employment_status?: string | null;
+  department?: { name?: string | null } | null;
+  designation?: { title?: string | null } | null;
+  user?: { role?: string | null } | null;
+}
+
 const exitColors: Record<Case["exitType"], string> = {
   Resignation: "text-amber-600 bg-amber-50 border-amber-200",
   Retirement: "text-blue-600 bg-blue-50 border-blue-200",
@@ -47,7 +56,9 @@ export default function HRMSOffboarding() {
   const [saving, setSaving] = useState(false);
   const [showInitiate, setShowInitiate] = useState(false);
   const [showCompleted, setShowCompleted] = useState(false);
-  const [form, setForm] = useState({ employee: "", last_day: "", exit_type: "Resignation", assigned_hr: "", dept: "" });
+  const [employeeOptions, setEmployeeOptions] = useState<EmployeeOption[]>([]);
+  const [hrOptions, setHrOptions] = useState<EmployeeOption[]>([]);
+  const [form, setForm] = useState({ employee: "", employee_id: "", last_day: "", exit_type: "Resignation", assigned_hr: "", dept: "" });
 
   const load = () => api.getOffboarding()
     .then((d) => {
@@ -59,7 +70,14 @@ export default function HRMSOffboarding() {
     .catch(() => {})
     .finally(() => setLoading(false));
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    load();
+    api.getEmployees({ active_only: true }).then((rows) => {
+      const eligible = (rows as EmployeeOption[]).filter((e) => ["Active", "On Probation", null, undefined].includes(e.employment_status));
+      setEmployeeOptions(eligible);
+      setHrOptions(eligible.filter((e) => e.user?.role === "hr" || (e.designation?.title ?? "").toLowerCase() === "hr"));
+    }).catch(() => {});
+  }, []);
 
   const toggleCheck = (caseId: number, idx: number) => {
     const next = (checks[caseId] || []).map((v, i) => (i === idx ? !v : v));
@@ -77,7 +95,7 @@ export default function HRMSOffboarding() {
     setSaving(true);
     try {
       await api.createOffboarding(form);
-      setForm({ employee: "", last_day: "", exit_type: "Resignation", assigned_hr: "", dept: "" });
+      setForm({ employee: "", employee_id: "", last_day: "", exit_type: "Resignation", assigned_hr: "", dept: "" });
       setShowInitiate(false);
       load();
     } catch { /* keep form open */ }
@@ -118,9 +136,14 @@ export default function HRMSOffboarding() {
               <div className="grid grid-cols-4 gap-2">
               <div>
                 <div className="text-[10px] text-muted-foreground mb-0.5">Employee</div>
-                <input value={form.employee} onChange={(e) => setForm((p) => ({ ...p, employee: e.target.value }))}
-                  placeholder="Employee name"
-                  className="w-full h-8 rounded border border-border bg-background px-2 text-xs focus:outline-none focus:ring-1 focus:ring-gold" />
+                <select value={form.employee_id} onChange={(e) => {
+                    const employee = employeeOptions.find((row) => String(row.id) === e.target.value);
+                    setForm((p) => ({ ...p, employee_id: e.target.value, employee: employee?.full_name ?? "", dept: employee?.department?.name ?? p.dept }));
+                  }}
+                  className="w-full h-8 rounded border border-border bg-background px-2 text-xs focus:outline-none focus:ring-1 focus:ring-gold">
+                <option value="">Select employee</option>
+                {employeeOptions.map((employee) => <option key={employee.id} value={employee.id}>{employee.full_name} ({employee.employment_status ?? "Active"})</option>)}
+                </select>
               </div>
               <div>
                 <div className="text-[10px] text-muted-foreground mb-0.5">Last Working Day</div>
@@ -136,15 +159,19 @@ export default function HRMSOffboarding() {
               </div>
               <div>
                 <div className="text-[10px] text-muted-foreground mb-0.5">Assigned HR</div>
-                <input value={form.assigned_hr} onChange={(e) => setForm((p) => ({ ...p, assigned_hr: e.target.value }))}
-                  placeholder="HR person handling"
-                  className="w-full h-8 rounded border border-border bg-background px-2 text-xs focus:outline-none focus:ring-1 focus:ring-gold" />
+                <select value={form.assigned_hr} onChange={(e) => setForm((p) => ({ ...p, assigned_hr: e.target.value }))}
+                  className="w-full h-8 rounded border border-border bg-background px-2 text-xs focus:outline-none focus:ring-1 focus:ring-gold">
+                <option value="">Select HR</option>
+                {hrOptions.map((employee) => <option key={employee.id} value={employee.full_name}>{employee.full_name}</option>)}
+                </select>
               </div>
               <div>
                 <div className="text-[10px] text-muted-foreground mb-0.5">Department</div>
-                <input value={form.dept} onChange={(e) => setForm((p) => ({ ...p, dept: e.target.value }))}
-                  placeholder="e.g. Engineering"
-                  className="w-full h-8 rounded border border-border bg-background px-2 text-xs focus:outline-none focus:ring-1 focus:ring-gold" />
+                <select value={form.dept} onChange={(e) => setForm((p) => ({ ...p, dept: e.target.value }))}
+                  className="w-full h-8 rounded border border-border bg-background px-2 text-xs focus:outline-none focus:ring-1 focus:ring-gold">
+                <option value="">Select department</option>
+                {[...new Set(employeeOptions.map((employee) => employee.department?.name).filter((name): name is string => !!name))].sort().map((department) => <option key={department}>{department}</option>)}
+                </select>
               </div>
               <div className="col-span-4 space-y-2 mt-1">
                 {(!form.employee.trim() || !form.last_day) && (

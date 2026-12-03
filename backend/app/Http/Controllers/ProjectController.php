@@ -28,6 +28,9 @@ use App\Http\Controllers\ProjectTrackerController;
 
 class ProjectController extends Controller
 {
+    /** Who may link / detect docket chains (they rewrite how matters relate to each other). */
+    private const CHAIN_ROLES = ['super_admin', 'partner', 'director', 'manager'];
+
     /** Finished cases: a past hard deadline on these is history, not an overdue item. */
     private const FINISHED_STATUSES = ['Closed', 'Completed', 'Granted', 'Refused', 'Abandoned', 'Archived'];
 
@@ -120,6 +123,12 @@ class ProjectController extends Controller
             'patentApplication:id,legal_status',
         ]);
 
+        // Portal users may see the case and its inventor names, but never the
+        // firm's internal assignment chain (PCM/SCM/PR/attorney IDs or names).
+        if ($user->isClientRole() || $user->isInventor()) {
+            $query->with('inventors:id,full_name');
+        }
+
         // RBAC access filter
         if ($user->isClientRole()) {
             $query->whereHas('client', function ($q) use ($user) {
@@ -207,7 +216,7 @@ class ProjectController extends Controller
             $this->applyTabFilter($query, (string) $request->input('tab'));
         }
 
-        $sortBy = in_array($request->sort_by, ['project_name', 'docket_number', 'status', 'hard_deadline', 'filing_date'])
+        $sortBy = in_array($request->sort_by, ['project_name', 'docket_number', 'status', 'hard_deadline', 'filing_date', 'patent_office_code', 'circle'])
             ? $request->sort_by : 'hard_deadline';
         $sortDir = $request->sort_dir === 'desc' ? 'desc' : 'asc';
         $query->orderBy($sortBy, $sortDir);
@@ -215,7 +224,11 @@ class ProjectController extends Controller
         // CSV export: same filters as the normal listing, but unpaginated (capped) so the
         // exported file always reflects every match, not just the currently-viewed page.
         if ($request->boolean('export')) {
-            return response()->json(['data' => (clone $query)->limit(20000)->get()]);
+            $rows = (clone $query)->limit(20000)->get();
+            if ($user->isClientRole() || $user->isInventor()) {
+                $rows->each(fn (Project $project) => $this->redactClientAssignmentData($project));
+            }
+            return response()->json(['data' => $rows]);
         }
 
         $page = PaginationHelper::paginate($query, $request);
@@ -229,9 +242,22 @@ class ProjectController extends Controller
             : collect();
         foreach ($page['data'] as $project) {
             $project->setAttribute('stage_names', ($names->get($project->id) ?? collect())->pluck('stage_name')->values()->all());
+            if ($user->isClientRole() || $user->isInventor()) {
+                $this->redactClientAssignmentData($project);
+            }
         }
 
         return response()->json($page);
+    }
+
+    /** Remove internal staff assignment data from every client/inventor case response. */
+    private function redactClientAssignmentData(Project $project): void
+    {
+        $project->makeHidden([
+            'assigned_partner_id', 'assigned_manager_id', 'secondary_manager_id',
+            'patent_engineer_id', 'assigned_team', 'created_by_id', 'docket_reviewer_id',
+            'partner', 'manager', 'secondaryManager', 'patentEngineer', 'docketReviewer',
+        ]);
     }
 
     /**
@@ -1384,9 +1410,7 @@ class ProjectController extends Controller
 
     public function linkPredecessor(Request $request, $id)
     {
-        if (in_array($request->user()->role, ['client', 'client_admin'], true)) {
-            return response()->json(['message' => 'Unauthorized'], 403);
-        }
+        abort_unless(in_array($request->user()->role, self::CHAIN_ROLES, true), 403, 'Only partners and managers can link docket chains.');
 
         $data = $request->validate([
             'predecessor_id' => 'required|integer|exists:projects,id',
@@ -1457,9 +1481,7 @@ class ProjectController extends Controller
      */
     public function detectChains(Request $request)
     {
-        if (in_array($request->user()->role, ['client', 'client_admin'], true)) {
-            return response()->json(['message' => 'Unauthorized'], 403);
-        }
+        abort_unless(in_array($request->user()->role, self::CHAIN_ROLES, true), 403, 'Only partners and managers can link docket chains.');
 
         // Collect all already-linked project pairs so we don't re-link them
         $alreadyLinked = ProjectElevation::whereNotNull('predecessor_project_id')
@@ -1540,9 +1562,7 @@ class ProjectController extends Controller
      */
     public function bulkLinkChains(Request $request)
     {
-        if (in_array($request->user()->role, ['client', 'client_admin'], true)) {
-            return response()->json(['message' => 'Unauthorized'], 403);
-        }
+        abort_unless(in_array($request->user()->role, self::CHAIN_ROLES, true), 403, 'Only partners and managers can link docket chains.');
 
         $data = $request->validate([
             'pairs'         => 'required|array|min:1',

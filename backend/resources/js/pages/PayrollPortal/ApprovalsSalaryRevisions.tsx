@@ -78,7 +78,7 @@ export default function PayrollPortalApprovalsSalaryRevisions() {
   return (
     <PayrollPortalLayout>
       <Head title="Payroll Portal — Salary Revisions" />
-      <PageHeader eyebrow="Payroll Portal · Approvals" title="Salary Revisions" description="Proposed pay raises pending approval"
+      <PageHeader eyebrow="Payroll Portal · Salary Management" title="Salary Management" description="Create, approve and schedule employee salary revisions"
         actions={<Button className="bg-gold hover:bg-gold/90 text-black" onClick={() => setShowModal(true)}><Plus className="h-4 w-4 mr-2" />Propose Revision</Button>}
       />
 
@@ -138,6 +138,12 @@ export default function PayrollPortalApprovalsSalaryRevisions() {
       )}
 
       <div className="px-4 py-4 sm:px-8 sm:py-5">
+        <Card className="mb-4 border-gold/30 bg-gold/5">
+          <CardContent className="p-4 text-xs text-muted-foreground space-y-1">
+            <p className="font-semibold text-foreground">How salary changes work</p>
+            <p>1. Propose the new Base Pay/HRA and an effective month. 2. Finance, Partner or Super Admin approves or rejects it. 3. Approved revisions are used automatically from that month’s payroll run onward. 4. Every proposal and decision remains in the audit trail; prior payslips are unchanged.</p>
+          </CardContent>
+        </Card>
         {error && <div className="rounded-md border border-red-500/40 bg-red-500/10 px-4 py-2 text-sm text-red-400 mb-4">{error}</div>}
 
         {loading ? (

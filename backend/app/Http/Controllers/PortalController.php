@@ -401,12 +401,12 @@ class PortalController extends Controller
     public function myTeam(Request $request)
     {
         $user = $request->user();
-        if (! $user->isClientRole()) {
+        if (! $user->isClientRole() && ! $user->isInventor()) {
             return response()->json(['message' => 'Forbidden'], 403);
         }
 
         $client = $request->attributes->get('portal_client') ?? Client::forUser($user);
-        if (! $client) {
+        if ($user->isClientRole() && ! $client) {
             return response()->json(['message' => 'No client record linked to your account.'], 403);
         }
 
@@ -416,10 +416,16 @@ class PortalController extends Controller
             'secondaryManager:id,name,email,avatar_url',
             'patentEngineer:id,name,email,avatar_url',
         ])
-        ->where('client_id', $client->id)
-        ->whereNotIn('status', ['Archived', 'Completed'])
-        ->get(['id', 'project_code', 'docket_number', 'project_name', 'status',
-               'assigned_partner_id', 'assigned_manager_id', 'secondary_manager_id', 'patent_engineer_id']);
+        ->whereNotIn('status', ['Archived', 'Completed']);
+
+        if ($user->isInventor()) {
+            $projects->whereHas('inventors', fn ($query) => $query->where('inventors.user_id', $user->id));
+        } else {
+            $projects->where('client_id', $client->id);
+        }
+
+        $projects = $projects->get(['id', 'project_code', 'docket_number', 'project_name', 'status',
+                                   'assigned_partner_id', 'assigned_manager_id', 'secondary_manager_id', 'patent_engineer_id']);
 
         // Accumulate per-user role assignments
         $teamMap = [];
@@ -434,6 +440,9 @@ class PortalController extends Controller
 
             foreach ($entries as ['user' => $staffUser, 'role' => $role]) {
                 if (! $staffUser) continue;
+                // My Team is an internal matter team. Never expose another
+                // portal login (or an inventor login) as a staff member.
+                if ($staffUser->isClientRole() || $staffUser->isInventor()) continue;
                 $uid = $staffUser->id;
                 if (! isset($teamMap[$uid])) {
                     $teamMap[$uid] = [

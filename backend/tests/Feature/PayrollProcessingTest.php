@@ -480,4 +480,37 @@ class PayrollProcessingTest extends TestCase
         $this->assertNull(PayrollRun::find($runId));
         $this->assertDatabaseHas('audit_logs', ['action' => 'delete_payroll_run', 'subject_id' => $runId, 'user_id' => $hr->id]);
     }
+
+    // ──── One-off earnings (Conveyance Allowance, Festive Bonus) on a payslip ────
+    public function test_editing_a_payslip_keeps_one_off_earnings_unless_new_amounts_are_sent(): void
+    {
+        $hr = $this->user('finance');
+        Sanctum::actingAs($hr);
+        $emp = $this->employeeWith(['base_pay_monthly' => 15920, 'hra_monthly' => 5000]);
+        $runId = $this->createRun($hr, '2026-10');
+        $slip = PayrollRun::find($runId)->payslips()->where('employee_id', $emp->id)->first();
+        $this->assertEquals(24900.0, (float) $slip->gross_salary);
+        $this->assertEquals(0.0, (float) $slip->professional_tax);
+
+        // Add this month's one-offs: gross 29,200, PT now applies, net 29,000.
+        $this->putJson("/api/payroll/payslips/{$slip->id}", ['conveyance_allowance' => 3300, 'festive_bonus' => 1000])->assertOk();
+        $slip->refresh();
+        $this->assertEquals(29200.0, (float) $slip->gross_salary);
+        $this->assertEquals(200.0, (float) $slip->professional_tax);
+        $this->assertEquals(29000.0, (float) $slip->net_pay);
+        $this->assertEquals(3300.0, (float) $slip->components()->where('code', 'CONVEYANCE')->value('amount'));
+        $this->assertEquals(1000.0, (float) $slip->components()->where('code', 'FESTIVE_BONUS')->value('amount'));
+
+        // A later TDS-only edit must not wipe them; cess follows the TDS.
+        $this->putJson("/api/payroll/payslips/{$slip->id}", ['tds' => 1000])->assertOk();
+        $slip->refresh();
+        $this->assertEquals(29200.0, (float) $slip->gross_salary);
+        $this->assertEquals(40.0, (float) $slip->educational_cess);
+        $this->assertEquals(1000.0, (float) $slip->components()->where('code', 'FESTIVE_BONUS')->value('amount'));
+
+        // Sending 0 removes one.
+        $this->putJson("/api/payroll/payslips/{$slip->id}", ['festive_bonus' => 0])->assertOk();
+        $this->assertNull($slip->components()->where('code', 'FESTIVE_BONUS')->first());
+        $this->assertEquals(28200.0, (float) $slip->fresh()->gross_salary);
+    }
 }

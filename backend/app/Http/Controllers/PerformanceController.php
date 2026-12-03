@@ -30,6 +30,7 @@ class PerformanceController extends Controller
         if ($user->isGalvanizer()) {
             $empIds = \App\Models\Employee::where(fn ($q) => $user->applyEmployeeScope($q))->pluck('id')->all();
         }
+        $visibleNames = $empIds === null ? null : Employee::whereIn('id', $empIds ?: [-1])->pluck('full_name')->all();
 
         return response()->json([
             'reviews' => PerformanceReview::when($empIds !== null, fn ($q) => $q->whereIn('employee_id', $empIds ?: [-1]))
@@ -50,7 +51,8 @@ class PerformanceController extends Controller
                     'progress' => $g->progress,
                     'status' => $g->status,
                 ]),
-            'feedback360' => PerformanceFeedback360::orderBy('id')->get()->map(fn ($f) => [
+            'feedback360' => PerformanceFeedback360::when($visibleNames !== null, fn ($q) => $q->whereIn('from_name', $visibleNames)->orWhereIn('to_name', $visibleNames))
+                ->orderBy('id')->get()->map(fn ($f) => [
                 'id' => $f->id,
                 'from' => $f->from_name,
                 'to' => $f->to_name,
@@ -58,6 +60,37 @@ class PerformanceController extends Controller
                 'status' => $f->status,
             ]),
         ]);
+    }
+
+    public function storeReview(Request $request)
+    {
+        if ($deny = $this->gate($request, self::WRITE_ROLES)) return $deny;
+
+        $validated = $request->validate([
+            'employee_id' => 'required|exists:employees,id',
+            'period' => 'required|string|max:20',
+        ]);
+        $employee = Employee::findOrFail($validated['employee_id']);
+        $user = $request->user();
+
+        if ($user->isGalvanizer() && ! $user->applyEmployeeScope(Employee::query()->whereKey($employee->id))->exists()) {
+            return response()->json(['message' => 'You can only start reviews for employees in your assigned scope.'], 403);
+        }
+        if (PerformanceReview::where('employee_id', $employee->id)->where('period', $validated['period'])->exists()) {
+            return response()->json(['message' => 'A review already exists for this employee and period.'], 422);
+        }
+
+        $review = PerformanceReview::create([
+            'employee_id' => $employee->id,
+            'employee' => $employee->full_name,
+            'reviewer_id' => $user->id,
+            'reviewer' => $user->name,
+            'period' => $validated['period'],
+            'rating' => 0,
+            'status' => 'Not Started',
+        ]);
+
+        return response()->json(['ok' => true, 'id' => $review->id], 201);
     }
 
     public function submitReview(Request $request, $id)
@@ -157,6 +190,9 @@ class PerformanceController extends Controller
             'comments'  => 'nullable|string|max:5000',
             'status'    => 'nullable|in:Pending,Submitted',
         ]);
+
+        abort_unless(Employee::where('full_name', $validated['from_name'])->exists(), 422, 'Feedback giver must be an employee.');
+        abort_unless(Employee::where('full_name', $validated['to_name'])->exists(), 422, 'Feedback recipient must be an employee.');
 
         $feedback = PerformanceFeedback360::create([
             'from_name'  => $validated['from_name'],

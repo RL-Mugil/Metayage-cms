@@ -90,10 +90,10 @@ class ClientDesignationController extends Controller
     public function assign(Request $request, int $userId, ?int $id = null): JsonResponse
     {
         $client = $this->clientFor($request, $id);
-        $data = $request->validate(['designation_id' => 'required|integer']);
+        $data = $request->validate(['designation_id' => 'required|integer', 'inventor' => 'nullable|array']);
         $designation = ClientDesignation::forClient($client->id)->whereKey($data['designation_id'])->firstOrFail();
 
-        return response()->json(app(ClientPortalUsers::class)->changeDesignation($client, User::findOrFail($userId), $designation, $request->user(), $request->ip()));
+        return response()->json(app(ClientPortalUsers::class)->changeDesignation($client, User::findOrFail($userId), $designation, $request->user(), $request->ip(), $data));
     }
 
     // Firm side (/portal/clients/{id}/...): the client id comes first in the URL.

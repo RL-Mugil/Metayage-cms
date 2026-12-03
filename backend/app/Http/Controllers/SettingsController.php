@@ -781,11 +781,9 @@ class SettingsController extends Controller
         }
 
         $validated = $request->validate([
-            'pt_nil_threshold' => 'required|numeric|min:0',
-            'pt_monthly_amount' => 'required|numeric|min:0',
-            'pt_february_amount' => 'required|numeric|min:0',
             'pf_enabled' => 'nullable|boolean',
             'esi_enabled' => 'nullable|boolean',
+            'lop_enabled' => 'nullable|boolean',
             'company_name' => 'nullable|string|max:255',
             'company_address' => 'nullable|string|max:500',
             'company_logo_url' => 'nullable|string|max:2048',
@@ -797,16 +795,15 @@ class SettingsController extends Controller
         ]);
 
         $now = now();
-        $rows = [
-            ['key' => 'payroll_pt_nil_threshold', 'value' => (string) round((float) $validated['pt_nil_threshold'], 2)],
-            ['key' => 'payroll_pt_monthly_amount', 'value' => (string) round((float) $validated['pt_monthly_amount'], 2)],
-            ['key' => 'payroll_pt_february_amount', 'value' => (string) round((float) $validated['pt_february_amount'], 2)],
-        ];
+        $rows = [];   // Professional Tax is hard-coded in PayrollService (Karnataka slab), not a setting
         if (array_key_exists('pf_enabled', $validated)) {
             $rows[] = ['key' => 'payroll_pf_enabled', 'value' => $validated['pf_enabled'] ? 'true' : 'false'];
         }
         if (array_key_exists('esi_enabled', $validated)) {
             $rows[] = ['key' => 'payroll_esi_enabled', 'value' => $validated['esi_enabled'] ? 'true' : 'false'];
+        }
+        if (array_key_exists('lop_enabled', $validated)) {
+            $rows[] = ['key' => 'payroll_lop_enabled', 'value' => $validated['lop_enabled'] ? 'true' : 'false'];
         }
         if (array_key_exists('company_name', $validated)) {
             $rows[] = ['key' => 'payroll_company_name', 'value' => (string) $validated['company_name']];

@@ -71,8 +71,8 @@ class QuoteFirst
     {
         $rate = (float) ($quote->exchange_rate ?? 1) ?: 1.0;
         $total = round((float) ($quote->total_bcy ?? (float) $quote->invoice_amount * $rate), 2);
-        $received = round((float) AdvanceQuoteLink::where('patent_invoice_in_id', $quote->id)->sum('amount')
-            + (float) RegisterPayment::where('patent_invoice_in_id', $quote->id)->sum('amount_bcy'), 2);
+        $received = round((float) AdvanceQuoteLink::where('patent_invoice_in_id', $quote->id)->whereNull('applied_at')->sum('amount')
+            + (float) RegisterPayment::cash()->where('patent_invoice_in_id', $quote->id)->sum('amount_bcy'), 2);
         $allowance = round(max(0, (float) $quote->service_fees - (float) $quote->discount_amount) * $rate * self::TDS_ALLOWANCE, 2);
 
         return ['total' => $total, 'received' => $received, 'allowance' => $allowance, 'due' => round(max(0, $total - $received), 2),

@@ -39,7 +39,7 @@ class GenericReport
         }
         $columns = array_keys($columns);
         $numeric = array_values(array_filter($columns, function ($c) use ($rows) {
-            if (preg_match('/(^id$|_id$|code|number|year|month|phone|pin|pan|gstin)/i', (string) $c)) {
+            if (preg_match('/(^id$|_id$|serial|code|number|year|month|phone|pin|pan|gstin)/i', (string) $c)) {
                 return false;
             }
             $seen = 0;
@@ -59,6 +59,21 @@ class GenericReport
         $totals = [];
         foreach (array_slice($numeric, 0, 4) as $c) {
             $totals[$c] = round(array_sum(array_map(fn ($r) => (float) ($r[$c] ?? 0), $rows)), 2);
+        }
+        // Finance UIN statements contain invoices and open quotes in one table. Show
+        // explicit invoice, quote, and combined KPIs instead of a misleading serial sum.
+        if (collect($rows)->contains(fn ($r) => in_array((string) ($r['document_type'] ?? ''), ['Invoice', 'Open Quote'], true))) {
+            $invoices = array_values(array_filter($rows, fn ($r) => ($r['document_type'] ?? '') === 'Invoice'));
+            $quotes = array_values(array_filter($rows, fn ($r) => ($r['document_type'] ?? '') === 'Open Quote'));
+            $sum = static fn (array $items, string $column): float => round(array_sum(array_map(fn ($r) => (float) ($r[$column] ?? 0), $items)), 2);
+            $totals = [
+                'invoice_total_amount' => $sum($invoices, 'total_amount'),
+                'open_quote_total_amount' => $sum($quotes, 'total_amount'),
+                'combined_total_amount' => $sum($rows, 'total_amount'),
+                'invoice_balance' => $sum($invoices, 'balance'),
+                'open_quote_balance' => $sum($quotes, 'balance'),
+                'combined_balance' => $sum($rows, 'balance'),
+            ];
         }
         $label = collect($columns)->first(fn ($c) => ! in_array($c, $numeric, true) && collect($rows)->contains(fn ($r) => is_string($r[$c] ?? null) && $r[$c] !== ''));
         $chart = $label && $numeric && count($rows) >= 2 ? ['label' => (string) $label, 'value' => (string) $numeric[0]] : null;

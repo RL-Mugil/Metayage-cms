@@ -20,7 +20,7 @@ const DIFFERENTLY_ABLED_TYPES = ["None", "Locomotor Disability", "Visual Impairm
 const blankForm = {
   employee_code: "", full_name: "", father_name: "", work_email: "", phone: "", mobile: "", gender: "",
   department_name: "", designation_title: "",
-  work_location: "Coimbatore", date_of_joining: "", employment_type: "Full-time", base_pay_monthly: "", hra_monthly: "",
+  work_location: "Coimbatore", date_of_joining: "", employment_type: "Full-time",
   professional_tax_exempt: false, exclude_from_payroll: false,
   date_of_birth: "", differently_abled_type: "", current_address: "", permanent_address: "",
   aadhaar_ssn_encrypted: "", pan_tax_id: "", uan_pf_number: "", esi_number: "",
@@ -237,8 +237,6 @@ export default function HRMSEmployees() {
       work_location: e.work_location || "Coimbatore",
       date_of_joining: e.date_of_joining || "",
       employment_type: e.employment_type || "Full-time",
-      base_pay_monthly: e.base_pay_monthly?.toString() || "",
-      hra_monthly: e.hra_monthly?.toString() || "",
       professional_tax_exempt: !!e.professional_tax_exempt,
       exclude_from_payroll: !!e.exclude_from_payroll,
       date_of_birth: e.date_of_birth || "",
@@ -270,8 +268,6 @@ export default function HRMSEmployees() {
       const blankToNull = (v: string) => v.trim() ? v.trim() : null;
       const payload = {
         ...form,
-        base_pay_monthly: form.base_pay_monthly ? parseFloat(form.base_pay_monthly) : null,
-        hra_monthly: form.hra_monthly ? parseFloat(form.hra_monthly) : null,
         date_of_birth: blankToNull(form.date_of_birth),
         father_name: blankToNull(form.father_name),
         differently_abled_type: blankToNull(form.differently_abled_type),
@@ -467,18 +463,9 @@ export default function HRMSEmployees() {
                       {["Full-time", "Part-time", "Contract", "Internship"].map(t => <option key={t}>{t}</option>)}
                     </select>
                   </div>
-                  {canSeePayroll && (
-                    <div>
-                      <Lbl>Base Pay (₹, monthly)</Lbl>
-                      <input type="number" value={form.base_pay_monthly} onChange={e => setForm(p => ({ ...p, base_pay_monthly: e.target.value }))} placeholder="e.g. 150000" className={inp} />
-                    </div>
-                  )}
-                  {canSeePayroll && (
-                    <div>
-                      <Lbl>HRA (₹, monthly, flat)</Lbl>
-                      <input type="number" value={form.hra_monthly} onChange={e => setForm(p => ({ ...p, hra_monthly: e.target.value }))} placeholder="e.g. 25000" className={inp} />
-                    </div>
-                  )}
+                  <div className="col-span-2 rounded border border-gold/30 bg-gold/5 px-3 py-2 text-xs text-muted-foreground">
+                    Salary is managed separately in Payroll Portal → Salary Management with effective dates, approval and audit history.
+                  </div>
                 </div>
               </section>
 

@@ -135,7 +135,7 @@ class PayslipSigner
 
     public function verifyUrl(string $code): string
     {
-        return rtrim((string) config('app.url'), '/').'/verify/payslip/'.$code;
+        return rtrim((string) config('app.url'), '/').'/verify/'.$code;
     }
 
     public function find(string $code): ?InternalDocumentSignature

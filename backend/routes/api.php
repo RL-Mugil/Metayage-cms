@@ -82,6 +82,7 @@ Route::middleware(['auth:sanctum', \Laravel\Sanctum\Http\Middleware\CheckAbiliti
     Route::put('/availability', [\App\Http\Controllers\CpiBookingController::class, 'saveAvailability']);
 });
 Route::get('/public/pages/{slug}', [\App\Http\Controllers\SiteAdminController::class, 'publicPage'])->middleware('throttle:60,1');
+Route::post('/webhooks/razorpay', [\App\Http\Controllers\RazorpayPaymentController::class, 'webhook'])->middleware('throttle:120,1');
 Route::post('/webhooks/{slug}', [\App\Http\Controllers\WebhookController::class, 'receive'])->middleware('throttle:120,1');
 
 // Authenticated routes protected by Sanctum
@@ -99,8 +100,7 @@ Route::prefix('mobile')->middleware('throttle:20,1')->group(function () {
 Route::post('/logout', [AuthController::class, 'logout'])
     ->middleware(['auth:sanctum', 'throttle:120,1']);
 
-// Public: anyone holding a payslip can check its verification code (printed beside the seal).
-Route::get('/payslips/verify/{code}', [\App\Http\Controllers\PayslipPdfController::class, 'verify'])->middleware('throttle:30,1');
+// (The public check of a payslip or report by code is the web page /verify/{code}; the detailed JSON below is staff only.)
 
 Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(function () {
     Route::get('/me', [AuthController::class, 'me']);
@@ -136,11 +136,28 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     // Dashboard → Team, saved views.
     Route::get('/dashboard/team', [\App\Http\Controllers\TeamInsightsController::class, 'index']);
     Route::get('/dashboard/team/{userId}/cases', [\App\Http\Controllers\TeamInsightsController::class, 'cases']);
+    Route::get('/beta-readiness', [\App\Http\Controllers\BetaReadinessController::class, 'index']);
+    Route::get('/beta-readiness/storage-preview', [\App\Http\Controllers\BetaReadinessController::class, 'storagePreview']);
+    Route::put('/beta-readiness/checklist', [\App\Http\Controllers\BetaReadinessController::class, 'updateChecklist']);
+    Route::get('/server-workspace', [\App\Http\Controllers\ServerWorkspaceController::class, 'index']);
+    Route::get('/server-workspace/activity', [\App\Http\Controllers\ServerWorkspaceController::class, 'activity']);
+    Route::get('/server-workspace/file', [\App\Http\Controllers\ServerWorkspaceController::class, 'file']);
+    Route::post('/server-workspace/upload', [\App\Http\Controllers\ServerWorkspaceController::class, 'upload']);
+    Route::post('/server-workspace/folder', [\App\Http\Controllers\ServerWorkspaceController::class, 'folder']);
+    Route::post('/server-workspace/rename', [\App\Http\Controllers\ServerWorkspaceController::class, 'rename']);
+    Route::post('/server-workspace/move', [\App\Http\Controllers\ServerWorkspaceController::class, 'move']);
+    Route::post('/server-workspace/trash', [\App\Http\Controllers\ServerWorkspaceController::class, 'trash']);
+    Route::post('/server-workspace/restore', [\App\Http\Controllers\ServerWorkspaceController::class, 'restore']);
     Route::get('/saved-views', [\App\Http\Controllers\SavedViewController::class, 'index']);
     Route::post('/saved-views', [\App\Http\Controllers\SavedViewController::class, 'store']);
     Route::delete('/saved-views/{id}', [\App\Http\Controllers\SavedViewController::class, 'destroy']);
     Route::get('/settings/payment-details', [\App\Http\Controllers\ClientHubController::class, 'getPaymentDetails']);
     Route::put('/settings/payment-details', [\App\Http\Controllers\ClientHubController::class, 'updatePaymentDetails']);
+    Route::post('/settings/payment-details/qr', [\App\Http\Controllers\ClientHubController::class, 'uploadPaymentQr']);
+    Route::get('/payments/razorpay/config', [\App\Http\Controllers\RazorpayPaymentController::class, 'config']);
+    Route::post('/payments/razorpay/orders/{id}', [\App\Http\Controllers\RazorpayPaymentController::class, 'createOrder'])->whereNumber('id');
+    Route::post('/payments/razorpay/verify', [\App\Http\Controllers\RazorpayPaymentController::class, 'verify']);
+    Route::post('/payments/razorpay/{paymentId}/revoke-test', [\App\Http\Controllers\RazorpayPaymentController::class, 'revokeTestPayment'])->where('paymentId', '[A-Za-z0-9_]+');
     Route::put('/settings/switches', [\App\Http\Controllers\FeatureSwitchController::class, 'update']);
 
     // CRM / Clients
@@ -162,6 +179,11 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::get('/projects/import-template', [\App\Http\Controllers\ProjectImportController::class, 'template']);
     Route::post('/projects/import/sheets', [\App\Http\Controllers\ProjectImportController::class, 'inspectSheets'])->middleware('throttle:60,1');
     Route::post('/projects/import', [\App\Http\Controllers\ProjectImportController::class, 'import'])->middleware('throttle:60,1');
+    // Docket chains (a matter's service steps linked as predecessor -> successor). These three were called by the
+    // Projects page but never registered (a 404). Declared before /projects/{id} so the literal path wins.
+    Route::get('/projects/detect-chains', [ProjectController::class, 'detectChains']);
+    Route::post('/projects/bulk-link-chains', [ProjectController::class, 'bulkLinkChains']);
+    Route::post('/projects/{id}/link-predecessor', [ProjectController::class, 'linkPredecessor'])->whereNumber('id');
     Route::get('/projects', [ProjectController::class, 'index']);
     Route::post('/projects', [ProjectController::class, 'store']);
     Route::get('/projects/{id}', [ProjectController::class, 'show']);
@@ -187,6 +209,7 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::get('/projects/{id}/trademark', [\App\Http\Controllers\TrademarkMarkController::class, 'show']);
     Route::put('/projects/{id}/trademark', [\App\Http\Controllers\TrademarkMarkController::class, 'update']);
     Route::post('/projects/{id}/trademark/mark-image', [\App\Http\Controllers\TrademarkMarkController::class, 'storeImage'])->middleware('throttle:30,1');
+    Route::get('/projects/docket-import/sample', [\App\Http\Controllers\ProjectDocketImportController::class, 'sample']);
     Route::post('/projects/docket-import/preview', [\App\Http\Controllers\ProjectDocketImportController::class, 'preview'])->middleware('throttle:60,1');
     Route::post('/projects/docket-import/import', [\App\Http\Controllers\ProjectDocketImportController::class, 'import'])->middleware('throttle:30,1');
 
@@ -286,7 +309,9 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     // Tasks & Time tracking
     Route::get('/tasks', [TaskController::class, 'index']);
     Route::post('/tasks', [TaskController::class, 'store']);
+    Route::get('/tasks/{id}', [TaskController::class, 'show'])->whereNumber('id');
     Route::put('/tasks/{id}', [TaskController::class, 'update']);
+    Route::post('/tasks/{id}/client-action', [TaskController::class, 'clientAction'])->whereNumber('id');
     Route::delete('/tasks/{id}', [TaskController::class, 'destroy']);
     Route::post('/tasks/time-entries', [TaskController::class, 'addTimeEntry']);
 
@@ -345,9 +370,10 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::post('/reports/generate', [ReportsController::class, 'generate']);
     Route::get('/reports/history', [ReportsController::class, 'history']);
     // Signed letterhead exports (PIN tries limited) and their verification.
-    Route::post('/reports/download', [ReportsController::class, 'download'])->middleware('throttle:15,1');
-    Route::post('/reports/history/{id}/download', [ReportsController::class, 'downloadHistory'])->middleware('throttle:15,1');
+    Route::post('/reports/download', [ReportsController::class, 'download'])->middleware('throttle:report-download');
+    Route::post('/reports/history/{id}/download', [ReportsController::class, 'downloadHistory'])->middleware('throttle:report-download');
     Route::get('/reports/verify/{code}', [ReportsController::class, 'verify'])->middleware('throttle:30,1');
+    Route::get('/payslips/verify/{code}', [\App\Http\Controllers\PayslipPdfController::class, 'verify'])->middleware('throttle:30,1');
     Route::get('/reports/history/{id}', [ReportsController::class, 'showHistory']);
 
     // Patent Portfolio
@@ -358,6 +384,8 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::get('/my-portal/users', [\App\Http\Controllers\MyPortalController::class, 'users']);
     Route::post('/my-portal/users', [\App\Http\Controllers\MyPortalController::class, 'store']);
     Route::delete('/my-portal/users/{userId}', [\App\Http\Controllers\MyPortalController::class, 'destroy']);
+    Route::get('/my-portal/inventor-users/{userId}/cases', [\App\Http\Controllers\MyPortalController::class, 'inventorCases'])->whereNumber('userId');
+    Route::put('/my-portal/inventor-users/{userId}/cases', [\App\Http\Controllers\MyPortalController::class, 'assignInventorCases'])->whereNumber('userId');
     Route::put('/my-portal/users/{userId}', [\App\Http\Controllers\ClientDesignationController::class, 'assign'])->whereNumber('userId');
     Route::get('/my-portal/designations', [\App\Http\Controllers\ClientDesignationController::class, 'index']);
     Route::post('/my-portal/designations', [\App\Http\Controllers\ClientDesignationController::class, 'store']);
@@ -371,8 +399,18 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::get('/client-api/v1/{endpoint}', [\App\Http\Controllers\ClientApiController::class, 'read'])->where('endpoint', '[a-z]+')->middleware('throttle:60,1');
 
     // AI Chat — stricter limit: 10 requests per minute
-    Route::post('/ai/query', [AIController::class, 'query'])->middleware('throttle:20,1');
+    Route::post('/ai/query', [AIController::class, 'query'])->middleware('throttle:ai');
+    Route::post('/ai/stream', [AIController::class, 'stream'])->middleware('throttle:ai');
+    Route::get('/ai/pool-status', [AIController::class, 'poolStatus'])->middleware('throttle:30,1');
     Route::get('/ai/providers', [AIController::class, 'providers']);
+    Route::get('/ai/personal', [AIController::class, 'personalConfig']);
+    Route::put('/ai/personal', [AIController::class, 'savePersonalConfig']);
+    Route::delete('/ai/personal', [AIController::class, 'clearPersonalConfig']);
+    Route::get('/ai/branding', [AIController::class, 'brandingShow']);
+    Route::put('/ai/branding', [AIController::class, 'brandingUpdate']);
+    Route::get('/ai/icon', [AIController::class, 'icon']);
+    Route::post('/ai/icon', [AIController::class, 'iconUpdate'])->middleware('throttle:10,1');
+    Route::delete('/ai/icon', [AIController::class, 'iconReset']);
     Route::get('/oauth/connections', [\App\Http\Controllers\OAuthController::class, 'connections']);
     Route::delete('/oauth/connections/{clientId}', [\App\Http\Controllers\OAuthController::class, 'disconnect'])->where('clientId', 'mcp_[A-Za-z0-9]{40}');
 
@@ -422,6 +460,9 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
 
     // Unread chat badge (case chats the user is assigned to + their DMs)
     Route::get('/chat/unread-count',        [\App\Http\Controllers\ThreadChatController::class, 'unreadCount']);
+
+    // The Discussions list: direct messages and group discussions as one conversation list.
+    Route::get('/conversations',            [\App\Http\Controllers\ConversationController::class, 'index']);
 
     // Direct messages + real-time thread chat (global Discussions)
     Route::get('/dm',                       [\App\Http\Controllers\ThreadChatController::class, 'dmIndex']);
@@ -503,6 +544,7 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
 
     // Performance
     Route::get('/performance', [\App\Http\Controllers\PerformanceController::class, 'index']);
+    Route::post('/performance/reviews', [\App\Http\Controllers\PerformanceController::class, 'storeReview']);
     Route::post('/performance/reviews/{id}/submit', [\App\Http\Controllers\PerformanceController::class, 'submitReview']);
     Route::post('/performance/goals', [\App\Http\Controllers\PerformanceController::class, 'storeGoal']);
     Route::put('/performance/goals/{id}', [\App\Http\Controllers\PerformanceController::class, 'updateGoal']);
@@ -684,6 +726,14 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::get('/salary-revisions', [\App\Http\Controllers\SalaryRevisionController::class, 'index']);
     Route::post('/salary-revisions', [\App\Http\Controllers\SalaryRevisionController::class, 'store']);
     Route::get('/salary-revisions/pending', [\App\Http\Controllers\SalaryRevisionController::class, 'pending']);
+    Route::post('/salary-revisions/bulk-resolve', [\App\Http\Controllers\SalaryRevisionController::class, 'bulkResolve'])->middleware('throttle:30,1');
+
+    // Salary Management sheet (Payroll Portal): one row per employee for a month; edits become Pending revisions
+    Route::get('/salary-management/sheet', [\App\Http\Controllers\SalaryManagementController::class, 'sheet']);
+    Route::get('/salary-management/export', [\App\Http\Controllers\SalaryManagementController::class, 'export'])->middleware('throttle:20,1');
+    Route::post('/salary-management/bulk', [\App\Http\Controllers\SalaryManagementController::class, 'bulk'])->middleware('throttle:30,1');
+    Route::post('/salary-management/import', [\App\Http\Controllers\SalaryManagementController::class, 'import'])->middleware('throttle:10,1');
+    Route::get('/salary-management/employee/{id}', [\App\Http\Controllers\SalaryManagementController::class, 'employee'])->whereNumber('id');
 
     // Form 16 — Part B computation + TRACES Part A merge (see Form16Controller docblock)
     Route::get('/form16/{financialYear}', [\App\Http\Controllers\Form16Controller::class, 'index']);

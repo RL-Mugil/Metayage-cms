@@ -1,4 +1,5 @@
 import { Head, usePage } from "@inertiajs/react";
+import { ServiceLine } from "@/components/service-line";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AlertTriangle, BadgeCheck, CheckCircle2, CloudOff, Download, FileSpreadsheet, FileText, HandCoins, Loader2, MessageSquare, RefreshCw, Search, ShieldCheck, TrendingUp, Upload, X } from "lucide-react";
@@ -14,6 +15,7 @@ import { fmtDate } from "@/lib/date-utils";
 import { ReportDownloadDialog } from "@/components/reports/report-download-dialog";
 import { RemindersPanel } from "@/components/finance/reminders-panel";
 import { Bars3D, inrShort } from "@/components/three/chart-3d";
+import { Chart3DToggle } from "@/components/modern/collapsible-3d";
 
 type Doc = "both" | "invoices" | "quotes";
 interface AgeBand { key: string; band: string; invoices: number; quotes: number }
@@ -24,6 +26,7 @@ interface Row {
   type: string;
   status: string;
   source?: string;
+  service?: { label: string; what?: string | null; why?: string | null; office?: string | null } | null;
   invoice_uin: string;
   docket_number: string | null;
   invoice_date: string | null;
@@ -86,7 +89,7 @@ export default function PendingPayments() {
       byDoc: { invoices: {}, quotes: {} }, counts: { invoices: 0, quotes: 0 }, ageing: [] });
   // Unpaid invoices, unpaid quotes (sent, not yet invoiced) or both.
   const [doc, setDoc] = useState<Doc>(() => (["invoices", "quotes"].includes(params0.get("doc") ?? "") ? params0.get("doc") as Doc : "both"));
-  const [showChart, setShowChart] = useState(true);
+  const [showChart, setShowChart] = useState(false);
   const [search, setSearch] = useState(params0.get("search") ?? "");
   const [query, setQuery] = useState((params0.get("search") ?? "").trim());
   const [age, setAge] = useState<string>(params0.get("age") ?? (params0.get("overdue") === "1" ? "1_30" : ""));
@@ -159,7 +162,7 @@ export default function PendingPayments() {
           </Button>
         )}>
         {/* Four tabs: unpaid invoices, unpaid quotes, both, and reminders (staff). Counts follow the filters. */}
-        <div className="mb-2 flex shrink-0 flex-wrap items-stretch gap-2" style={{ perspective: 900 }}>
+        <div className="no-scrollbar mb-2 flex shrink-0 flex-nowrap items-stretch gap-2 overflow-x-auto" style={{ perspective: 900 }}>
           {DOCS_ORDER.map((key) => {
             const d = DOCS.find((x) => x.key === key)!;
             const on = view === "invoices" && doc === key;
@@ -187,11 +190,6 @@ export default function PendingPayments() {
         </div>
         {isStaff && view === "reminders" ? <RemindersPanel /> : (
         <div className="flex min-h-0 flex-1 flex-col gap-2.5">
-          {isStaff && (
-            <button type="button" onClick={() => setShowChart((v) => !v)} className="shrink-0 self-start text-[11px] text-muted-foreground hover:text-foreground">
-              {showChart ? "Hide" : "Show"} 3D ageing
-            </button>
-          )}
           {isStaff && showChart && (
             <div className="shrink-0">
               <Bars3D height={165} format={inrShort} activeLabel={extra.ageing.find((b) => b.key === age)?.band ?? null}
@@ -205,7 +203,7 @@ export default function PendingPayments() {
             </div>
           )}
           {/* Chips */}
-          <div className="flex shrink-0 flex-wrap gap-2">
+          <div className="no-scrollbar flex shrink-0 flex-nowrap gap-2 overflow-x-auto">
             {[
               { label: "Total pending", value: <span className="text-amber-600">{totalLabel}</span>, color: "#f59e0b" },
               { label: query || age || clientId || from || to ? "Matching" : doc === "quotes" ? "Unpaid quotes" : doc === "invoices" ? "Unpaid invoices" : "Invoices + quotes", value: <AnimatedNumber value={meta.total} />, color: "#3b82f6" },
@@ -232,6 +230,7 @@ export default function PendingPayments() {
               <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search UIN, client, case or title…"
                 className="h-8 w-full rounded-md border border-border bg-background/70 pl-8 pr-3 text-sm focus:outline-none focus:ring-2 focus:ring-gold/25" />
             </div>
+            {isStaff && <Chart3DToggle className="h-8 w-8" label="3D ageing" open={showChart} onToggle={() => setShowChart((v) => !v)} />}
             {isStaff && (
               <select value={clientId} onChange={(e) => setClientId(e.target.value)} className="h-8 max-w-[220px] rounded-md border border-border bg-background/70 px-2 text-xs">
                 <option value="">All clients</option>
@@ -306,8 +305,8 @@ export default function PendingPayments() {
                           <div className="truncate text-[10px] text-muted-foreground">{r.client?.client_code}{r.client?.contact_email ? ` · ${r.client.contact_email}` : ""}</div>
                         </td>
                       )}
-                      <td className="max-w-[140px] px-3 py-2">
-                        <div className="truncate font-mono text-[11px]">{r.project?.docket_number ?? r.docket_number ?? "—"}</div>
+                      <td className="max-w-[200px] px-3 py-2">
+                        <div className="truncate text-[11px]"><ServiceLine docket={r.project?.docket_number ?? r.docket_number ?? r.invoice_uin} service={r.service} /></div>
                         <div className="truncate text-[10px] text-muted-foreground">{r.project?.project_name ?? r.invention_title ?? ""}</div>
                       </td>
                       <td className="hidden whitespace-nowrap px-3 py-2 font-mono text-[11px] text-muted-foreground xl:table-cell">{fmtDate(r.invoice_date)}</td>

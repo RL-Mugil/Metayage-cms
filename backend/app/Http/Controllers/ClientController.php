@@ -520,56 +520,34 @@ class ClientController extends Controller
             }
 
             try {
-                \DB::transaction(function () use ($row, $user, $legalName, &$imported) {
+                \DB::transaction(function () use ($row, $user, $legalName, $request, &$imported) {
+                    // Every field of the New client form is a column; each row is checked with the form's own rules.
                     $nationality = trim((string) ($row['nationality'] ?? 'India')) ?: 'India';
-                    $hasGstin = filter_var($row['has_gstin'] ?? false, FILTER_VALIDATE_BOOLEAN);
-                    $gstin = $hasGstin ? (isset($row['gstin']) ? strtoupper(trim((string) $row['gstin'])) : null) : null;
-                    $clientType = in_array($row['client_type'] ?? '', ['individual', 'organization'])
-                        ? (string) $row['client_type'] : 'organization';
-
-                    $email = isset($row['contact_email']) && filter_var($row['contact_email'], FILTER_VALIDATE_EMAIL)
-                        ? (string) $row['contact_email'] : null;
-
-                    $validStatuses = ['Active', 'Inactive', 'Prospect', 'On Hold'];
-                    $status = in_array($row['status'] ?? '', $validStatuses) ? (string) $row['status'] : 'Active';
-
+                    $payload = $this->clientImportPayload($row, $legalName, $nationality, $user);
                     $useExistingCode = !empty($row['_use_existing_code']);
-                    $clientCode = $useExistingCode
-                        ? (string) $row['client_code']
-                        : $this->generateClientCode($nationality);
-                    $gstType = !empty($row['gst_type'])
-                        ? (string) $row['gst_type']
-                        : $this->computeGstType($nationality, $hasGstin, $clientType);
+                    $payload['client_code'] = $useExistingCode ? (string) $row['client_code'] : $this->generateClientCode($nationality);
+                    $payload['gst_type'] = !empty($row['gst_type']) ? (string) $row['gst_type']
+                        : $this->computeGstType($nationality, (bool) $payload['has_gstin'], $payload['client_type'], $payload['entity_subtype'] ?? null);
 
-                    Client::create([
-                        'client_code'    => $clientCode,
-                        'legal_name'     => $legalName,
-                        'company_name'   => $legalName,
-                        'client_type'    => $clientType,
-                        'nationality'    => $nationality,
-                        'has_gstin'      => $hasGstin,
-                        'gstin'          => $gstin,
-                        'gst_type'       => $gstType,
-                        'pan_number'     => isset($row['pan_number']) ? strtoupper(trim((string) $row['pan_number'])) : null,
-                        'cin_number'     => isset($row['cin_number']) ? strtoupper(trim((string) $row['cin_number'])) : null,
-                        'entity_subtype' => $row['entity_subtype'] ?? null,
-                        'trade_name'     => $row['trade_name'] ?? null,
-                        'website'        => $row['website'] ?? null,
-                        'contact_name'   => $row['contact_name'] ?? null,
-                        'contact_email'  => $email,
-                        'phone'          => $row['phone'] ?? null,
-                        ...$this->importAddress($row, $nationality),
-                        'industry'       => $row['industry'] ?? null,
-                        'payment_terms'  => $row['payment_terms'] ?? 'Net 30',
-                        'account_manager_id' => $user->id,
-                        'date_onboarded' => now()->toDateString(),
-                        'status'         => $status,
-                        'remarks'        => $row['remarks'] ?? null,
+                    $client = Client::create($payload);
+                    // Same opening ledger row as the New client form, so invoices and payments can lock against it.
+                    ClientLedger::create([
+                        'client_id' => $client->id, 'transaction_date' => now()->toDateString(), 'document_type' => 'Opening Balance',
+                        'document_reference' => $client->client_code, 'debit' => 0, 'credit' => 0, 'balance' => 0, 'notes' => 'Auto-seeded on client creation',
+                    ]);
+                    AuditLog::create([
+                        'user_id' => $user->id, 'action' => 'create', 'subject_type' => 'Client', 'subject_id' => $client->id,
+                        'metadata' => ['legal_name' => $client->legal_name, 'client_code' => $client->client_code, 'source' => 'import'],
+                        'ip_address' => $request->ip(), 'user_agent' => $request->userAgent(),
                     ]);
                     $imported++;
                 });
+            } catch (\Illuminate\Validation\ValidationException $ve) {
+                $errors[] = 'Row ' . ($index + 2) . ': ' . (collect($ve->errors())->flatten()->first() ?? 'not valid') . ' (row skipped)';
+                $skipped++;
             } catch (\Exception $e) {
-                $errors[] = 'Row ' . ($index + 2) . ': ' . $e->getMessage();
+                report($e);
+                $errors[] = 'Row ' . ($index + 2) . ': could not be saved (row skipped). It is in the server log for the admin.';
                 $skipped++;
             }
         }
@@ -583,6 +561,86 @@ class ClientController extends Controller
             'skipped' => $skipped,
             'errors' => $errors,
         ]);
+    }
+
+    /**
+     * One import row as the New client form's payload. Throws a ValidationException (shown against the row) for anything
+     * the form would refuse: a bad GSTIN, e-mail, tier, jurisdiction, referrer or account manager.
+     *
+     * @param  array<string, mixed>  $row
+     * @return array<string, mixed>
+     */
+    private function clientImportPayload(array $row, string $legalName, string $nationality, \App\Models\User $importer): array
+    {
+        $text = fn (string $k) => trim((string) ($row[$k] ?? ''));
+        $list = fn (string $k) => array_values(array_filter(array_map('trim', preg_split('/[;|]/', $text($k)) ?: []), fn ($v) => $v !== ''));
+        $hasGstin = filter_var($row['has_gstin'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $clientType = in_array($text('client_type'), ['individual', 'organization'], true) ? $text('client_type') : 'organization';
+        $status = in_array($text('status'), ['Active', 'Inactive', 'Prospect', 'On Hold'], true) ? $text('status') : 'Active';
+
+        // The account manager: a firm user by login email or name; blank means the person importing.
+        $accountManagerId = $importer->id;
+        if ($text('account_manager') !== '') {
+            $needle = strtolower($text('account_manager'));
+            $matches = \App\Models\User::where('status', 'Active')->whereIn('role', \App\Models\User::FIRM_STAFF_ROLES)
+                ->where(fn ($q) => $q->whereRaw('lower(email) = ?', [$needle])->orWhereRaw('lower(name) = ?', [$needle]))->pluck('id');
+            if ($matches->count() !== 1) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['account_manager' => $matches->isEmpty()
+                    ? "no firm user named or with the email '{$text('account_manager')}' (account_manager)"
+                    : "'{$text('account_manager')}' matches more than one firm user; use the login email (account_manager)"]);
+            }
+            $accountManagerId = $matches->first();
+        }
+
+        $payload = array_filter([
+            'legal_name'     => $legalName,
+            'company_name'   => $legalName,
+            'client_type'    => $clientType,
+            'nationality'    => $nationality,
+            'country'        => $text('country') ?: null,
+            'has_gstin'      => $hasGstin,
+            'gstin'          => $hasGstin && $text('gstin') !== '' ? strtoupper($text('gstin')) : null,
+            'pan_number'     => $text('pan_number') !== '' ? strtoupper($text('pan_number')) : null,
+            'cin_number'     => $text('cin_number') !== '' ? strtoupper($text('cin_number')) : null,
+            'entity_type'    => $text('entity_type') ?: null,
+            'entity_subtype' => $text('entity_subtype') ?: null,
+            'fee_entity_tier' => $text('fee_entity_tier') ?: null,
+            'trade_name'     => $text('trade_name') ?: null,
+            'website'        => $text('website') ?: null,
+            'contact_name'   => $text('contact_name') ?: null,
+            'contact_email'  => $text('contact_email') ?: null,
+            'phone'          => $text('phone') ?: null,
+            ...$this->importAddress($row, $nationality),
+            'primary_jurisdiction' => $text('primary_jurisdiction') ?: null,
+            'language_preference'  => $text('language_preference') ?: null,
+            'industry'       => $text('industry') ?: null,
+            'payment_terms'  => $text('payment_terms') ?: 'Net 30',
+            'billing_frequency' => $text('billing_frequency') ?: null,
+            'communication_preference' => $list('communication_preference') ?: null,
+            'reminder_cadence_override' => array_map('intval', $list('reminder_cadence_override')) ?: null,
+            'payment_clearance_pattern' => $text('payment_clearance_lead_days') !== '' ? ['lead_days' => (int) $text('payment_clearance_lead_days')] : null,
+            'account_manager_id' => $accountManagerId,
+            'bank_name'      => $text('bank_name') ?: null,
+            'bank_account'   => $text('bank_account') ?: null,
+            'bank_ifsc'      => $text('bank_ifsc') ?: null,
+            'referred_by_code' => $text('referred_by_code') ?: null,
+            'accounts_person' => $text('accounts_person') ?: null,
+            'circle'         => $text('circle') !== '' ? strtoupper($text('circle')) : null,
+            'remarks'        => $text('remarks') ?: null,
+            'status'         => $status,
+            'date_onboarded' => now()->toDateString(),
+        ], fn ($v) => $v !== null);
+
+        // The New client form's rules for these fields (portal logins and the unique code are handled separately).
+        $rules = \App\Http\Requests\StoreClientRequest::create('/', 'POST', $payload)->rules();
+        foreach (array_keys($rules) as $key) {
+            if ($key === 'record_mode' || $key === 'client_code' || str_starts_with($key, 'accounts_portal') || str_starts_with($key, 'portal_users')) {
+                unset($rules[$key]);
+            }
+        }
+        \Illuminate\Support\Facades\Validator::make($payload, $rules)->validate();
+
+        return $payload;
     }
 
     private function detectClientDuplicates(array $rows): array
@@ -666,17 +724,18 @@ class ClientController extends Controller
         $headers = null;
 
         if (($handle = fopen($path, 'r')) !== false) {
-            while (($line = fgetcsv($handle)) !== false) {
+            while (($line = fgetcsv($handle, 0, ',', '"', '')) !== false) {
+                if ($line === [null]) continue;   // an empty line
                 if ($headers === null) {
+                    // The template starts with a UTF-8 byte-order mark (so Excel reads it right): drop it from the first header.
                     $headers = array_map(
-                        fn($h) => strtolower(str_replace([' ', '-'], '_', trim((string) ($h ?? '')))),
+                        fn($h) => strtolower(str_replace([' ', '-'], '_', trim(ltrim((string) ($h ?? ''), "\xEF\xBB\xBF")))),
                         $line
                     );
                     continue;
                 }
-                if (count($line) >= count($headers)) {
-                    $rows[] = array_combine($headers, array_slice($line, 0, count($headers)));
-                }
+                // A row shorter than the header is padded, not dropped.
+                $rows[] = array_combine($headers, array_slice(array_pad($line, count($headers), null), 0, count($headers)));
             }
             fclose($handle);
         }

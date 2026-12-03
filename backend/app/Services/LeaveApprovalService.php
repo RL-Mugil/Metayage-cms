@@ -4,7 +4,9 @@ namespace App\Services;
 
 use App\Models\LeaveBalance;
 use App\Models\LeaveRequest;
+use App\Services\PayrollService;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Carbon;
 use Illuminate\Validation\ValidationException;
 
 class LeaveApprovalService
@@ -60,6 +62,21 @@ class LeaveApprovalService
                 throw ValidationException::withMessages([
                     'status' => ["Request already {$locked->status}."],
                 ]);
+            }
+
+            $lopRequested = $locked->leave_type === 'LOP' || $locked->leave_type === 'Loss of Pay';
+            if (! app(PayrollService::class)->currentLopEnabled()) {
+                if ($lopRequested) {
+                    throw ValidationException::withMessages(['leave_type' => ['Loss of Pay is currently disabled by Super Admin.']]);
+                }
+
+                $column = self::TYPE_COLUMN[$locked->leave_type] ?? 'casual_leave';
+                $balance = LeaveBalance::where('employee_id', $locked->employee_id)
+                    ->where('year', Carbon::parse($locked->from_date)->year)
+                    ->first();
+                if ($balance && (float) $balance->{$column} < (float) $locked->total_days) {
+                    throw ValidationException::withMessages(['leave_type' => ['This request exceeds the available paid-leave balance, and Loss of Pay is disabled.']]);
+                }
             }
 
             $locked->update([

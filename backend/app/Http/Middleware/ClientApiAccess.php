@@ -19,6 +19,8 @@ class ClientApiAccess
         '#^api/approvals#' => 'approvals',
         '#^api/(my-billing|pending-payments|patent-invoices|financial)(/|$)#' => 'billing',
         '#^api/clients/\d+/statement#' => 'billing',
+        '#^api/dashboard/(finance|drill)(/|$)#' => 'billing',
+        '#^api/patent-portfolio(/|$)#' => 'cases',
         '#^api/(discussions|dm|threads)(/|$)#' => 'discussions',
         '#^api/documents(/|$)#' => 'documents',
         '#^api/tasks(/|$)#' => 'tasks',

@@ -39,24 +39,24 @@ class ExcelReport
         $summary = $book->getActiveSheet()->setTitle('Summary');
         $this->summarySheet($summary, $title, $data, $letterhead, $signature, $sealPng);
 
-        $this->table($book, 'Follow-up', ['Type', 'Invoice / quote', 'Client', 'Client code', 'Contact', 'Email', 'Phone', 'Case', 'Date', 'Due date', 'Days overdue', 'Status', 'Billed / quoted', 'Received', 'Waived', 'Balance', 'Last follow-up'],
-            array_map(fn ($r) => [$r['type'] ?? 'Invoice', $r['invoice'], $r['client'], $r['client_code'], $r['contact'], $r['email'], $r['phone'], $r['case'], $r['invoice_date'], $r['due_date'], $r['days_overdue'], $r['status'], $r['billed'], $r['received'], $r['waived'], $r['balance'], $r['follow_up']], $data['pending']),
+        $this->table($book, 'Follow-up', ['S.No.', 'Type', 'Invoice / quote', 'Client', 'Client code', 'Contact', 'Email', 'Phone', 'Case', 'Date', 'Due date', 'Days overdue', 'Status', 'Billed / quoted', 'Received', 'Waived', 'Balance', 'Last follow-up'],
+            array_map(fn ($r) => [$r['serial_no'] ?? '', $r['type'] ?? 'Invoice', $r['invoice'], $r['client'], $r['client_code'], $r['contact'], $r['email'], $r['phone'], $r['case'], $r['invoice_date'], $r['due_date'], $r['days_overdue'], $r['status'], $r['billed'], $r['received'], $r['waived'], $r['balance'], $r['follow_up']], $data['pending']),
             ['M', 'N', 'O', 'P'], 'L');
-        $this->table($book, 'Unpaid quotes', ['Quote', 'Client', 'Client code', 'Case', 'Quote date', 'Days since', 'Status', 'Quoted', 'Received', 'Due'],
-            array_map(fn ($r) => [$r['invoice'], $r['client'], $r['client_code'], $r['case'], $r['invoice_date'], $r['days_overdue'], $r['status'], $r['billed'], $r['received'], $r['balance']],
+        $this->table($book, 'Unpaid quotes', ['S.No.', 'Quote', 'Client', 'Client code', 'Case', 'Quote date', 'Days since', 'Status', 'Quoted', 'Received', 'Due'],
+            array_map(fn ($r) => [$r['serial_no'] ?? '', $r['invoice'], $r['client'], $r['client_code'], $r['case'], $r['invoice_date'], $r['days_overdue'], $r['status'], $r['billed'], $r['received'], $r['balance']],
                 array_values(array_filter($data['pending'], fn ($r) => ($r['type'] ?? 'Invoice') === 'Quote'))), ['H', 'I', 'J'], 'G');
-        $this->table($book, 'Payments', ['Date', 'Invoice', 'Client', 'Client code', 'Amount', 'Mode', 'Reference', 'Recorded'],
-            array_map(fn ($r) => [$r['date'], $r['invoice'], $r['client'], $r['client_code'], $r['amount'], $r['mode'], $r['reference'], $r['source']], $data['payments']), ['E']);
-        $this->table($book, 'Waivers', ['Date', 'Invoice', 'Client', 'Client code', 'Amount waived', 'Reason', 'Approved by'],
-            array_map(fn ($r) => [$r['date'], $r['invoice'], $r['client'], $r['client_code'], $r['amount'], $r['reason'], $r['approved_by']], $data['waivers']), ['E']);
+        $this->table($book, 'Payments', ['S.No.', 'Date', 'Invoice', 'Client', 'Client code', 'Amount', 'Mode', 'Reference', 'Recorded'],
+            array_map(fn ($r) => [$r['serial_no'] ?? '', $r['date'], $r['invoice'], $r['client'], $r['client_code'], $r['amount'], $r['mode'], $r['reference'], $r['source']], $data['payments']), ['F']);
+        $this->table($book, 'Waivers', ['S.No.', 'Date', 'Invoice', 'Client', 'Client code', 'Amount waived', 'Reason', 'Approved by'],
+            array_map(fn ($r) => [$r['serial_no'] ?? '', $r['date'], $r['invoice'], $r['client'], $r['client_code'], $r['amount'], $r['reason'], $r['approved_by']], $data['waivers']), ['F']);
         $ageHead = array_keys($data['ageing'][0] ?? ['client' => 0, 'client_code' => 0, 'Not yet due' => 0, '1–30 days' => 0, '31–60 days' => 0, '61–90 days' => 0, '90+ days' => 0, 'Total' => 0, 'Invoices' => 0]);
         $this->table($book, 'Ageing', array_map(fn ($h) => ucwords(str_replace('_', ' ', $h)), $ageHead),
             array_map(fn ($r) => array_values($r), $data['ageing']), ['C', 'D', 'E', 'F', 'G', 'H']);
-        $this->table($book, 'By client', ['Client', 'Client code', 'Invoices', 'Billed', 'Received', 'Waived', 'Invoices outstanding', 'Unpaid proformas', 'Proformas due', 'Balance credit', 'Total due (minus = credit)'],
-            array_map(fn ($r) => [$r['client'], $r['client_code'], $r['invoices'], $r['billed'], $r['received'], $r['waived'], $r['outstanding'], $r['quotes'] ?? 0, $r['quotes_due'] ?? 0, $r['balance_credit'] ?? 0, $r['total_due'] ?? $r['outstanding']], $data['by_client']), ['D', 'E', 'F', 'G', 'I', 'J', 'K']);
+        $this->table($book, 'By client', ['S.No.', 'Client', 'Client code', 'Invoices', 'Billed', 'Received', 'Waived', 'Invoices outstanding', 'Unpaid proformas', 'Proformas due', 'Balance credit', 'Total due (minus = credit)'],
+            array_map(fn ($r) => [$r['serial_no'] ?? '', $r['client'], $r['client_code'], $r['invoices'], $r['billed'], $r['received'], $r['waived'], $r['outstanding'], $r['quotes'] ?? 0, $r['quotes_due'] ?? 0, $r['balance_credit'] ?? 0, $r['total_due'] ?? $r['outstanding']], $data['by_client']), ['E', 'F', 'G', 'H', 'J', 'K', 'L']);
         if ($financialSummary) {
-            $this->table($book, 'Invoices and quotes', ['Type', 'Invoice / quote', 'Client', 'Client code', 'Case', 'Date', 'Due date', 'Status', 'Billed / quoted', 'Received', 'Waived', 'Balance'],
-                array_map(fn ($r) => [$r['type'] ?? 'Invoice', $r['invoice'], $r['client'], $r['client_code'], $r['case'], $r['invoice_date'], $r['due_date'], $r['status'], $r['billed'], $r['received'], $r['waived'], $r['balance']], $data['invoices']),
+            $this->table($book, 'Invoices and quotes', ['S.No.', 'Type', 'Invoice / quote', 'Client', 'Client code', 'Case', 'Date', 'Due date', 'Status', 'Billed / quoted', 'Received', 'Waived', 'Balance'],
+                array_map(fn ($r) => [$r['serial_no'] ?? '', $r['type'] ?? 'Invoice', $r['invoice'], $r['client'], $r['client_code'], $r['case'], $r['invoice_date'], $r['due_date'], $r['status'], $r['billed'], $r['received'], $r['waived'], $r['balance']], $data['invoices']),
                 ['I', 'J', 'K', 'L'], 'H');
         }
         $book->setActiveSheetIndex(0);

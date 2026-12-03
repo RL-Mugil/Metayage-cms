@@ -102,8 +102,20 @@ class DocumentController extends Controller
             });
         }
 
+        // Per-folder counts for the sidebar: everything the user can see, before the folder / search narrow it.
+        $folderCounts = (clone $query)->reorder()->selectRaw('category, count(*) as n')->groupBy('category')->pluck('n', 'category');
+
         if ($folder && in_array($folder, self::FOLDERS)) {
             $query->where('category', $folder);
+        }
+        if ($request->filled('search')) {
+            $query->where('file_name', 'ilike', '%'.addcslashes(trim((string) $request->query('search')), '%_\\').'%');
+        }
+        // Sorting: whitelisted columns. Default is most recently changed first.
+        $sortDir = strtolower((string) $request->query('sort_dir')) === 'asc' ? 'asc' : 'desc';
+        $sortCol = ['name' => 'file_name', 'folder' => 'category', 'size' => 'file_size', 'modified' => 'updated_at'][(string) $request->query('sort_by')] ?? null;
+        if ($sortCol) {
+            $query->reorder($sortCol, $sortDir)->orderBy('id', 'desc');
         }
 
         // "Existing documents already on this case" — for the Tasks/Approvals document
@@ -125,6 +137,7 @@ class DocumentController extends Controller
                 'uploader' => $doc->uploader?->name,
                 'modified' => $doc->updated_at->toDateTimeString(),
             ]),
+            'folder_counts' => $folderCounts,
             'total'        => $paginated->total(),
             'per_page'     => $paginated->perPage(),
             'current_page' => $paginated->currentPage(),

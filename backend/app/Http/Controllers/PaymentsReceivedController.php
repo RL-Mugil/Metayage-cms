@@ -48,7 +48,7 @@ class PaymentsReceivedController extends Controller
                 return ['month' => $m->format('M y'), 'key' => $m->format('Y-m'), 'received' => round((float) $in->sum('amount'), 2),
                     'tds' => round((float) $in->sum('tds'), 2), 'unused' => round((float) $in->sum('unused'), 2)];
             })->values(),
-            'can' => ['link' => InvoiceSettlement::canPay($user)],
+            'can' => ['link' => InvoiceSettlement::canPay($user), 'revoke' => in_array($user->role, ['super_admin', 'partner', 'director'], true)],
         ]);
     }
 

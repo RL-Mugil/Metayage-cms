@@ -19,10 +19,10 @@ import { PageHeader } from "@/components/page-header";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { api, downloadCSV } from "@/lib/api-client";
+import { api, downloadCSV, ReportDownloadError } from "@/lib/api-client";
 import { fmtDateTime } from "@/lib/date-utils";
-import { ReportVerifyDialog } from "@/components/reports/report-verify";
 import { ReportDownloadDialog } from "@/components/reports/report-download-dialog";
+import { DataTable3D, type Column } from "@/components/modern/data-table-3d";
 
 interface ReportTemplate {
   id: string;
@@ -47,7 +47,7 @@ interface ReportHistoryItem {
 /** Firm staff: each report shows the cases the person may see (their CM / SCM cases, or all). */
 const STAFF_ROLES = ["super_admin", "partner", "director", "manager", "hr", "finance", "associate", "paralegal", "galvanizer"];
 /** Finance reports also need finance access (Settings → Financial access for a paralegal). */
-const FINANCE_REPORTS = new Set(["financial-summary", "payment-collection", "zoho-summary"]);
+const FINANCE_REPORTS = new Set(["financial-summary", "payment-collection", "zoho-summary", "finance-uin"]);
 
 const REPORT_TEMPLATES: ReportTemplate[] = [
   { id: "client-portfolio", name: "Client Portfolio Report", description: "All clients with case summary, GST type, billed, received, and outstanding totals", icon: Users, color: "text-blue-400", roles: STAFF_ROLES },
@@ -61,6 +61,7 @@ const REPORT_TEMPLATES: ReportTemplate[] = [
   { id: "deadline-forecast", name: "Deadline Forecast", description: "Upcoming delivery deadlines in the next 60 days by default", icon: Clock, color: "text-amber-400", roles: STAFF_ROLES },
   { id: "payment-collection", name: "Payment Collection", description: "Pending follow-up with client contacts, payments, waivers and ageing per client", icon: TrendingUp, color: "text-green-400", roles: STAFF_ROLES },
   { id: "zoho-summary", name: "Zoho Books Summary", description: "Synced Zoho invoices and estimates with balances and case matches", icon: Wallet, color: "text-teal-400", roles: STAFF_ROLES },
+  { id: "finance-uin", name: "Finance UIN Statement", description: "Finance-only statement with UIN, application number, total, receipts, TDS, and balance", icon: Wallet, color: "text-emerald-400", roles: ["super_admin", "partner", "finance"] },
   { id: "payroll-cost-summary", name: "Payroll Cost Summary", description: "Gross, deductions, and net totals per payroll run", icon: Wallet, color: "text-gold", roles: ["super_admin", "partner", "finance"] },
   { id: "tds-pf-esi-summary", name: "TDS / PF / ESI Summary", description: "Statutory withholding totals per payroll run", icon: TrendingUp, color: "text-purple-400", roles: ["super_admin", "partner", "finance"] },
 ];
@@ -91,6 +92,7 @@ const SAMPLE_COLUMNS: Record<string, string[]> = {
   "deadline-forecast": ["Docket #", "Client Code", "Case Code", "Title", "Application Number", "Client", "Record Type", "PCM", "Due Date", "Days Left", "Status", "% Complete", "Payment"],
   "payment-collection": ["Client", "Total Cases", "Paid", "Partial", "Pending", "Not Set"],
   "zoho-summary": ["number", "type", "client_code", "project_code", "application_number", "client", "docket_number", "date", "status", "total", "balance", "currency", "synced_at"],
+  "finance-uin": ["document_type", "UIN", "Application Number", "total_amount", "amount_received", "tds", "balance"],
   "payroll-cost-summary": ["period", "status", "employee_count", "gross_total", "deductions_total", "net_total"],
   "tds-pf-esi-summary": ["period", "status", "employee_count", "total_tds", "total_pf", "total_esi", "total_professional_tax", "total_educational_cess"],
 };
@@ -133,10 +135,16 @@ export default function Reports() {
     : REPORT_TEMPLATES.filter((template) => template.roles.includes(role) && (!FINANCE_REPORTS.has(template.id) || canFinance));
   // Every report: one form, then the file downloads straight away (letterhead, signature seal).
   const [activeReport, setActiveReport] = useState<ReportTemplate | null>(null);
-  const [verifyCode, setVerifyCode] = useState<string | null>(() => typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("verify"));
   const [history, setHistory] = useState<ReportHistoryItem[]>([]);
   const [historyLoading, setHistoryLoading] = useState(true);
   const [downloadingId, setDownloadingId] = useState<number | null>(null);
+  const [retryAfter, setRetryAfter] = useState(0);
+
+  useEffect(() => {
+    if (retryAfter <= 0) return;
+    const timer = window.setInterval(() => setRetryAfter((seconds) => Math.max(0, seconds - 1)), 1000);
+    return () => window.clearInterval(timer);
+  }, [retryAfter]);
 
   function loadHistory() {
     api.getReportHistory()
@@ -151,15 +159,34 @@ export default function Reports() {
 
   /** Recent Reports: the same file again from its saved snapshot, keeping its signature. */
   async function downloadHistoryItem(item: ReportHistoryItem) {
+    if (retryAfter > 0) return;
     setDownloadingId(item.id);
     try {
-      await api.downloadReportHistory(item.id, fileFor(String(item.format)));
+      await api.downloadReportHistory(item.id, fileFor(String(item.format)), undefined, window.crypto.randomUUID());
     } catch (e) {
-      toast.error((e as Error).message);
+      if (e instanceof ReportDownloadError && e.retryAfter) {
+        setRetryAfter(e.retryAfter);
+        toast.error(e.message + " Try again in " + e.retryAfter + "s.");
+      } else {
+        toast.error((e as Error).message);
+      }
     } finally {
       setDownloadingId(null);
     }
   }
+
+  const historyColumns: Column<any>[] = [
+    { key: "serial", header: "S.No.", sortValue: (i) => Number(i.id), className: "font-mono text-xs text-muted-foreground", render: (i) => history.indexOf(i) + 1 },
+    { key: "name", header: "Report Name", sortValue: (i) => i.name, className: "font-medium", render: (i) => i.name },
+    { key: "by", header: "Generated By", hideBelow: "md", sortValue: (i) => i.generated_by, className: "text-muted-foreground", render: (i) => i.generated_by },
+    { key: "date", header: "Date", sortValue: (i) => i.generated_at, className: "font-mono text-xs text-muted-foreground", render: (i) => fmtDateTime(i.generated_at) },
+    { key: "format", header: "Format", sortValue: (i) => i.format, render: (i) => <Badge variant={formatBadgeVariant(i.format)} className="text-[10px]">{i.format}</Badge> },
+    { key: "rows", header: "Rows", hideBelow: "sm", sortValue: (i) => Number(i.row_count), className: "text-muted-foreground", render: (i) => i.row_count },
+    { key: "action", header: "Action", align: "right", render: (i) => (
+      <Button variant="ghost" size="sm" className="h-8 gap-1.5" disabled={downloadingId === i.id} onClick={() => downloadHistoryItem(i)}>
+        {downloadingId === i.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}Download
+      </Button>) },
+  ];
 
   return (
     <AppLayout>
@@ -172,7 +199,6 @@ export default function Reports() {
           onDownloaded={loadHistory}
         />
       )}
-      {verifyCode && <ReportVerifyDialog code={verifyCode} onClose={() => { setVerifyCode(null); window.history.replaceState(window.history.state, "", "/reports"); }} />}
 
       <div className="px-8 py-6 space-y-8">
         <section>
@@ -233,53 +259,13 @@ export default function Reports() {
         <section>
           <div className="mb-4">
             <h2 className="text-base font-semibold font-display">Recent Reports</h2>
+              {retryAfter > 0 && <p className="mt-2 text-xs font-medium text-amber-700">Report downloads are temporarily limited. Try again in {retryAfter}s.</p>}
             <p className="text-xs text-muted-foreground mt-0.5">Saved point-in-time reports — downloads again exactly as saved, with its signature</p>
           </div>
-          <Card className="border-border">
-            <CardContent className="p-0">
-              {historyLoading ? (
-                <div className="flex items-center justify-center py-10">
-                  <Loader2 className="h-5 w-5 animate-spin text-gold" />
-                </div>
-              ) : history.length === 0 ? (
-                <div className="px-6 py-10 text-sm text-muted-foreground">No saved report exports yet.</div>
-              ) : (
-                <table className="w-full text-sm">
-                  <thead className="bg-muted/40 text-xs uppercase tracking-wider text-muted-foreground">
-                    <tr>
-                      <th className="px-4 py-3 text-left">Report Name</th>
-                      <th className="px-4 py-3 text-left">Generated By</th>
-                      <th className="px-4 py-3 text-left">Date</th>
-                      <th className="px-4 py-3 text-left">Format</th>
-                      <th className="px-4 py-3 text-left">Rows</th>
-                      <th className="px-4 py-3 text-right">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody className="table-rows-3d">
-                    {history.map((item) => (
-                      <tr key={item.id} className="border-t border-border hover:bg-muted/30">
-                        <td className="px-4 py-3 font-medium">{item.name}</td>
-                        <td className="px-4 py-3 text-muted-foreground">{item.generated_by}</td>
-                        <td className="px-4 py-3 text-muted-foreground font-mono text-xs">{fmtDateTime(item.generated_at)}</td>
-                        <td className="px-4 py-3">
-                          <Badge variant={formatBadgeVariant(item.format)} className="text-[10px]">
-                            {item.format}
-                          </Badge>
-                        </td>
-                        <td className="px-4 py-3 text-muted-foreground">{item.row_count}</td>
-                        <td className="px-4 py-3 text-right">
-                          <Button variant="ghost" size="sm" className="h-8 gap-1.5" disabled={downloadingId === item.id} onClick={() => downloadHistoryItem(item)}>
-                            {downloadingId === item.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
-                            Download
-                          </Button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </CardContent>
-          </Card>
+          <DataTable3D<any> mode="client" className="h-[420px]" rows={history} loading={historyLoading} densityKey="report-history" rowKey={(item) => item.id}
+            initialSort={{ sortBy: "date", sortDir: "desc" }} initialPerPage={10} searchPlaceholder="Search saved reports…"
+            searchText={(item) => [item.name, item.generated_by, item.format].filter(Boolean).join(" ")}
+            empty="No saved report exports yet." columns={historyColumns} />
         </section>
       </div>
     </AppLayout>

@@ -9,14 +9,14 @@ use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Retention for operational data only. Audit logs and every business record (clients, matters, invoices,
+ * Retention for operational data and audit logs. Every business record (clients, matters, invoices,
  * payments, reminders, enquiries, bookings, Zoho data, documents) are deliberately NOT touched.
  */
 class PruneOperationalData extends Command
 {
     protected $signature = 'ops:prune-operational {--days=7 : Keep this many days} {--dry-run : Only count, delete nothing}';
 
-    protected $description = 'Delete operational logs, read notifications, finished/failed job records, expired tokens and temp files older than N days';
+    protected $description = 'Delete operational logs, audit logs, read notifications, finished/failed job records, expired tokens and temp files older than N days';
 
     private const CHUNK = 5000;
 
@@ -28,6 +28,7 @@ class PruneOperationalData extends Command
         $ts = $cutoff->getTimestamp();
 
         $targets = [
+            'audit_logs'             => fn ($q) => $q->where('created_at', '<', $cutoff),
             'integration_logs'       => fn ($q) => $q->where('created_at', '<', $cutoff),
             'ip_notifications'       => fn ($q) => $q->whereNotNull('read_at')->where('created_at', '<', $cutoff),
             'failed_jobs'            => fn ($q) => $q->where('failed_at', '<', $cutoff),

@@ -24,11 +24,11 @@ export function assignDesignation(scope: DesignationScope, userId: number, desig
 }
 
 /** A designation picker: ready-made ones, then the client's own. */
-export function DesignationSelect({ scope, value, onChange, inventor = false, className }: {
-  scope: DesignationScope; value: number | null | undefined; onChange: (id: number) => void; inventor?: boolean; className?: string
+export function DesignationSelect({ scope, value, onChange, inventor = false, includeInventor = false, className }: {
+  scope: DesignationScope; value: number | null | undefined; onChange: (id: number) => void; inventor?: boolean; includeInventor?: boolean; className?: string
 }) {
   const { data } = useDesignations(scope)
-  const list = (data?.designations ?? []).filter((d) => d.is_inventor === inventor)
+  const list = (data?.designations ?? []).filter((d) => includeInventor || d.is_inventor === inventor)
   return (
     <select value={value ?? ""} onChange={(e) => onChange(Number(e.target.value))}
       className={className ?? "h-7 rounded border border-border bg-background px-1.5 text-xs"}>

@@ -18,10 +18,13 @@ class ClientTeam
     /** @return Collection<int, User> firm staff on this client (active) */
     public static function staff(Client $client): Collection
     {
-        $caseIds = Project::where('client_id', $client->id)
-            ->get(['assigned_partner_id', 'assigned_manager_id', 'secondary_manager_id', 'patent_engineer_id'])
-            ->flatMap(fn ($p) => [$p->assigned_partner_id, $p->assigned_manager_id, $p->secondary_manager_id, $p->patent_engineer_id]);
-        $ids = $caseIds->push($client->account_manager_id)
+        $projects = Project::where('client_id', $client->id)
+            ->get(['id', 'assigned_partner_id', 'assigned_manager_id', 'secondary_manager_id', 'patent_engineer_id']);
+        $caseIds = $projects->flatMap(fn ($p) => [$p->assigned_partner_id, $p->assigned_manager_id, $p->secondary_manager_id, $p->patent_engineer_id]);
+        $taskIds = $projects->isEmpty() ? collect() : \App\Models\Task::whereIn('project_id', $projects->pluck('id'))
+            ->get(['assignee_id', 'reviewer_id'])
+            ->flatMap(fn ($task) => [$task->assignee_id, $task->reviewer_id]);
+        $ids = $caseIds->merge($taskIds)->push($client->account_manager_id)
             ->merge(DataAccess::financeAccessList())
             ->filter()->map(fn ($id) => (int) $id)->unique()->values()->all();
 

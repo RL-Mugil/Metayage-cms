@@ -55,7 +55,8 @@ class IntegrationController extends Controller
                 'connected' => $i->connected,
                 'lastSync' => $i->last_sync,
                 'syncFreq' => $i->sync_freq,
-                'hasKey' => ! empty(($i->config ?? [])['api_key'] ?? null),
+                'hasKey' => ! empty(($i->config ?? [])['api_key'] ?? null) || count(($i->config ?? [])['api_keys'] ?? []) > 0,
+                'keyCount' => count(($i->config ?? [])['api_keys'] ?? []) ?: (! empty(($i->config ?? [])['api_key'] ?? null) ? 1 : 0),
                 // Not secret: the AI model name, and whether the card is a switch with no key.
                 'model' => in_array($i->slug, ['anthropic', 'groq'], true) ? (($i->config ?? [])['model'] ?? null) : null,
                 'switchOnly' => in_array($i->slug, self::SWITCH_ONLY, true),
@@ -68,7 +69,7 @@ class IntegrationController extends Controller
         if ($deny = $this->writeGate($request, $slug)) return $deny;
 
         $integration = Integration::where('slug', $slug)->firstOrFail();
-        $hasKey = ! empty(($integration->config ?? [])['api_key'] ?? null) || in_array($slug, self::SWITCH_ONLY, true);
+        $hasKey = ! empty(($integration->config ?? [])['api_key'] ?? null) || count(($integration->config ?? [])['api_keys'] ?? []) > 0 || in_array($slug, self::SWITCH_ONLY, true);
 
         if (! $integration->connected && ! $hasKey) {
             return response()->json([
@@ -166,12 +167,29 @@ class IntegrationController extends Controller
             // AI Assistant: key encrypted at rest, optional model name. Saving a key turns the card on.
             $validated = $request->validate([
                 'api_key' => 'nullable|string|max:500',
+                'api_keys' => 'nullable|array|max:4',
+                'api_keys.*' => 'nullable|string|max:500',
                 'model' => ['nullable', 'string', 'max:120', 'regex:/^[A-Za-z0-9._\/:\-]+$/'],
             ]);
-            if (! empty($validated['api_key'])) {
-                $config['api_key'] = encrypt(trim($validated['api_key']));
+            $submittedKeys = array_key_exists('api_keys', $validated) ? $validated['api_keys'] : [];
+            if ($slug === 'groq' && $submittedKeys !== []) {
+                $existingKeys = is_array($config['api_keys'] ?? null) ? array_values($config['api_keys']) : (! empty($config['api_key']) ? [$config['api_key']] : []);
+                $encryptedKeys = [];
+                for ($i = 0; $i < 4; $i++) {
+                    $plain = trim((string) ($submittedKeys[$i] ?? ''));
+                    if ($plain !== '') $encryptedKeys[$i] = encrypt($plain);
+                    elseif (! empty($existingKeys[$i])) $encryptedKeys[$i] = $existingKeys[$i];
+                }
+                $encryptedKeys = array_values(array_filter($encryptedKeys));
+                if ($encryptedKeys === []) return response()->json(['message' => 'Enter at least one Groq API key.'], 422);
+                $config['api_keys'] = $encryptedKeys;
+                $config['api_key'] = $encryptedKeys[0];
                 $integration->connected = true;
-            } elseif (empty($config['api_key'])) {
+            } elseif (! empty($validated['api_key'])) {
+                $config['api_key'] = encrypt(trim($validated['api_key']));
+                $config['api_keys'] = [$config['api_key']];
+                $integration->connected = true;
+            } elseif (empty($config['api_key']) && empty($config['api_keys'])) {
                 return response()->json(['message' => 'Enter the API key.'], 422);
             }
             $config['model'] = $validated['model'] ?? null;

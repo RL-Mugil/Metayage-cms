@@ -192,6 +192,25 @@
   .card-3d { box-shadow: var(--shadow-3d); transition: transform 0.2s, box-shadow 0.2s; }
   .card-3d:hover { transform: translateY(-2px); box-shadow: var(--shadow-3d-lg); }
   .shadow-3d-lg { box-shadow: var(--shadow-3d-lg); }
+  /* Raised navigation: a compact bevel around every icon, with a deeper active state. */
+  .sidebar-nav-button { border: 1px solid transparent; transition: transform .18s ease, background-color .18s ease, box-shadow .18s ease, border-color .18s ease; }
+  .sidebar-nav-button:hover { transform: translateX(2px); box-shadow: 7px 7px 14px color-mix(in oklab, oklch(0.02 0.02 260) 35%, transparent), inset 0 1px 0 color-mix(in oklab, white 12%, transparent); }
+  .sidebar-nav-button[data-active=true] { border-color: color-mix(in oklab, var(--gold) 35%, var(--sidebar-border)); box-shadow: 5px 5px 12px color-mix(in oklab, oklch(0.02 0.02 260) 42%, transparent), inset 0 1px 0 color-mix(in oklab, white 14%, transparent), inset 0 -2px 0 color-mix(in oklab, oklch(0.02 0.02 260) 28%, transparent); }
+  .sidebar-nav-icon { display: inline-grid; flex: 0 0 auto; place-items: center; width: 1.55rem; height: 1.55rem; border-radius: .48rem; color: var(--sidebar-foreground); background: linear-gradient(145deg, color-mix(in oklab, var(--sidebar-accent) 95%, white), color-mix(in oklab, var(--sidebar) 88%, black)); box-shadow: 3px 3px 6px color-mix(in oklab, oklch(0.02 0.02 260) 45%, transparent), inset 1px 1px 0 color-mix(in oklab, white 13%, transparent), inset -1px -1px 0 color-mix(in oklab, black 35%, transparent); transition: transform .18s ease, color .18s ease, box-shadow .18s ease; }
+  .sidebar-nav-button:hover .sidebar-nav-icon { transform: translateY(-1px) rotate(-3deg); color: var(--gold); box-shadow: 4px 5px 8px color-mix(in oklab, oklch(0.02 0.02 260) 48%, transparent), inset 1px 1px 0 color-mix(in oklab, white 16%, transparent); }
+  .sidebar-nav-button[data-active=true] .sidebar-nav-icon { color: var(--gold); background: linear-gradient(145deg, color-mix(in oklab, var(--gold) 28%, var(--sidebar-accent)), color-mix(in oklab, var(--sidebar) 92%, black)); transform: translateY(-1px); box-shadow: 4px 5px 9px color-mix(in oklab, oklch(0.02 0.02 260) 52%, transparent), inset 1px 1px 0 color-mix(in oklab, white 18%, transparent), inset -1px -1px 0 color-mix(in oklab, black 35%, transparent); }
+  .sidebar-nav-label { font-family: var(--font-display); letter-spacing: -0.01em; text-shadow: 0 1px 0 color-mix(in oklab, white 10%, transparent); }
+  .sidebar-brand-mark { display: grid; place-items: center; width: 2.45rem; height: 2.45rem; border-radius: .72rem; background: linear-gradient(145deg, color-mix(in oklab, var(--sidebar-accent) 95%, white), color-mix(in oklab, var(--sidebar) 84%, black)); box-shadow: 4px 5px 9px color-mix(in oklab, oklch(0.02 0.02 260) 48%, transparent), inset 1px 1px 0 color-mix(in oklab, white 16%, transparent), inset -1px -1px 0 color-mix(in oklab, black 40%, transparent); transition: transform .2s ease, box-shadow .2s ease; }
+  .sidebar-brand:hover .sidebar-brand-mark { transform: translateY(-2px) rotate(-3deg); box-shadow: 5px 7px 12px color-mix(in oklab, oklch(0.02 0.02 260) 55%, transparent), inset 1px 1px 0 color-mix(in oklab, white 18%, transparent); }
+  .sidebar-brand-title, .sidebar-account-name { font-family: var(--font-display); letter-spacing: -0.015em; font-weight: 700; color: var(--sidebar-foreground); text-shadow: 0 1px 0 color-mix(in oklab, white 12%, transparent), 0 2px 4px color-mix(in oklab, black 35%, transparent); }
+  .sidebar-brand-title { font-size: .98rem; }
+  .sidebar-brand-subtitle, .sidebar-account-role { font-family: var(--font-display); text-transform: uppercase; letter-spacing: .14em; color: color-mix(in oklab, var(--sidebar-foreground) 58%, transparent); }
+  .sidebar-brand-subtitle { font-size: .56rem; }
+  .sidebar-account { background: linear-gradient(145deg, color-mix(in oklab, var(--sidebar-accent) 72%, transparent), color-mix(in oklab, var(--sidebar) 92%, black)); border: 1px solid color-mix(in oklab, var(--sidebar-border) 80%, white 4%); border-radius: .7rem; box-shadow: 4px 5px 10px color-mix(in oklab, black 35%, transparent), inset 0 1px 0 color-mix(in oklab, white 10%, transparent); }
+  .sidebar-account-avatar { display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 999px; overflow: hidden; box-shadow: 3px 4px 7px color-mix(in oklab, black 45%, transparent), inset 1px 1px 0 color-mix(in oklab, white 18%, transparent); }
+  .sidebar-account-name { font-size: .72rem; }
+  .sidebar-account-role { font-size: .5rem; }
+  @media (prefers-reduced-motion: reduce) { .sidebar-nav-button, .sidebar-nav-icon, .sidebar-brand-mark { transition: none; } .sidebar-nav-button:hover, .sidebar-nav-button:hover .sidebar-nav-icon, .sidebar-brand:hover .sidebar-brand-mark { transform: none; } }
   .no-scrollbar { scrollbar-width: none; }
   .no-scrollbar::-webkit-scrollbar { display: none; }
   .thin-scrollbar { scrollbar-width: thin; scrollbar-color: color-mix(in oklab, var(--foreground) 18%, transparent) transparent; }

@@ -59,9 +59,8 @@ class FinancialAnalyticsService
         // Unpaid quotes (sent / accepted, not yet invoiced), receivables split and ageing by band.
         $figures = app(FinanceFigures::class);
         $openQuotes = $figures->openQuotesFiltered($user);
-        $earmarked = \App\Models\AdvanceQuoteLink::whereIn('patent_invoice_in_id', $openQuotes->pluck('id'))->selectRaw('patent_invoice_in_id, SUM(amount) s')
-            ->groupBy('patent_invoice_in_id')->pluck('s', 'patent_invoice_in_id');
-        $quoteDue = fn ($q) => max(0, (float) ($q->total_bcy ?? (float) $q->invoice_amount * ((float) ($q->exchange_rate ?? 1) ?: 1)) - (float) ($earmarked[$q->id] ?? 0));
+        $paidOn = $figures->quotePaid($openQuotes->pluck('id'));
+        $quoteDue = fn ($q) => max(0, (float) ($q->total_bcy ?? (float) $q->invoice_amount * ((float) ($q->exchange_rate ?? 1) ?: 1)) - ($paidOn[$q->id] ?? 0));
         $today = now()->startOfDay();
         $band = function ($date) use ($today): string {
             $date = $date ? Carbon::parse($date) : null;
@@ -100,7 +99,7 @@ class FinancialAnalyticsService
                 'to_review' => (clone $costs)->where('needs_review', true)->count(),
                 'unassigned' => (clone $costs)->whereNull('project_id')->count(),
             ],
-            'portal' => $this->source($portalInvoices, $portalQuotes, $portalBilled, $portalPaid, $portalOutstanding, $portalPrefixes, $this->monthlyPortal($portalRows, app(FinanceFigures::class)->collectedByMonth($user))),
+            'portal' => $this->source($portalInvoices, $portalQuotes, $portalBilled, $portalPaid, $portalOutstanding, $portalPrefixes, $this->monthlyPortal($portalRows, app(FinanceFigures::class)->collectedByMonth($user)), 0, $figures->collection($user)),
             'zoho' => $this->source($zohoInvoices, $zohoQuotes, $zohoBilled, $zohoCollected, $zohoOutstanding, $zohoConverted, $this->monthlyZoho($zohoInvoices), $zohoOpeningBalance),
             'comparison' => [
                 'portal_invoice_count' => $portalInvoices->count(),
@@ -119,7 +118,7 @@ class FinancialAnalyticsService
         ];
     }
 
-    private function source(Collection $invoices, Collection $quotes, float $billed, float $collected, float $outstanding, int $convertedQuotes, array $monthly, float $openingBalance = 0): array
+    private function source(Collection $invoices, Collection $quotes, float $billed, float $collected, float $outstanding, int $convertedQuotes, array $monthly, float $openingBalance = 0, ?array $collection = null): array
     {
         $count = $invoices->count();
         return [
@@ -130,7 +129,9 @@ class FinancialAnalyticsService
             'outstanding' => round($outstanding, 2),
             'opening_balance' => round($openingBalance, 2),
             'total_receivables' => round($outstanding + $openingBalance, 2),
-            'collection_rate' => $billed > 0 ? round(($collected / $billed) * 100, 1) : 0,
+            // Portal figures: paid against invoices + open quotes. The Zoho reconciliation column stays invoices only.
+            'collection_rate' => $collection['rate'] ?? ($billed > 0 ? round(($collected / $billed) * 100, 1) : 0),
+            'collection_detail' => $collection,
             'overdue_count' => $invoices->filter(fn ($i) => strtolower((string) $i->status) === 'overdue')->count(),
             'converted_quote_count' => $convertedQuotes,
             'conversion_rate' => $quotes->count() > 0 ? round(($convertedQuotes / $quotes->count()) * 100, 1) : 0,

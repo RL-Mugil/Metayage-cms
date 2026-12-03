@@ -48,6 +48,11 @@ class ThreadChatController extends Controller
             'content'     => $m->content,
             'attachments' => $m->attachments ?? [],
             'mentions'    => $m->mentions ?? [],
+            'reply_to'    => $m->replyTo ? [
+                'id' => $m->replyTo->id,
+                'author' => $m->replyTo->author?->name ?? 'Unknown',
+                'snippet' => Str::limit(trim(preg_replace('/\s+/', ' ', strip_tags((string) $m->replyTo->content))) ?: 'Attachment', 90),
+            ] : null,
             'edited_at'   => $m->edited_at?->toISOString(),
             'created_at'  => $m->created_at?->toISOString(),
         ];
@@ -55,7 +60,7 @@ class ThreadChatController extends Controller
 
     private function state(Request $request, DiscussionThread $thread): array
     {
-        $latest = $thread->messages()->with('author:id,name,role,avatar_url')
+        $latest = $thread->messages()->with('author:id,name,role,avatar_url', 'replyTo.author:id,name')
             ->orderByDesc('id')->limit(self::PAGE_SIZE + 1)->get();
         $hasMore = $latest->count() > self::PAGE_SIZE;
         $messages = $latest->take(self::PAGE_SIZE)->sortBy('id')->values();
@@ -85,7 +90,7 @@ class ThreadChatController extends Controller
         $this->guardThread($request, $thread);
 
         $before = (int) $request->query('before', 0);
-        $query = $thread->messages()->with('author:id,name,role,avatar_url')->orderByDesc('id');
+        $query = $thread->messages()->with('author:id,name,role,avatar_url', 'replyTo.author:id,name')->orderByDesc('id');
         if ($before > 0) {
             $query->where('id', '<', $before);
         }
@@ -119,12 +124,11 @@ class ThreadChatController extends Controller
             $threadIds = $threadIds->merge($caseThreadIds)->unique();
         }
 
-        $count = 0;
-        foreach ($threadIds as $tid) {
-            $lastRead = (int) DiscussionMessageRead::where('thread_id', $tid)->where('user_id', $me->id)->value('last_read_message_id');
-            $count += DiscussionMessage::where('thread_id', $tid)
-                ->where('id', '>', $lastRead)->where('author_id', '!=', $me->id)->count();
-        }
+        // One grouped query for every conversation (not one per thread).
+        $count = $threadIds->isEmpty() ? 0 : DB::table('discussion_messages as m')
+            ->leftJoin('discussion_message_reads as r', fn ($j) => $j->on('r.thread_id', '=', 'm.thread_id')->where('r.user_id', $me->id))
+            ->whereIn('m.thread_id', $threadIds)->whereNull('m.deleted_at')->where('m.author_id', '!=', $me->id)
+            ->whereRaw('m.id > COALESCE(r.last_read_message_id, 0)')->count();
 
         return response()->json(['count' => $count]);
     }
@@ -156,15 +160,20 @@ class ThreadChatController extends Controller
         return response()->json(['data' => $data]);
     }
 
-    /** People the current user can start a DM with (internal staff, excl. self). */
+    /** People the current user can start a DM with (client team, excl. self). */
     public function contacts(Request $request)
     {
         $me = $request->user();
         if ($me->isClientRole()) {
-            // A client's users message the firm's people on their client (case team, Client Manager, Accounts, paralegals, directors).
+            // A client's users may message the firm's people on their client and
+            // other portal users belonging to the same client.
             $client = \App\Models\Client::forUser($me);
+            $users = $client
+                ? \App\Support\ClientTeam::staff($client)->merge(\App\Support\ClientTeam::clientUsers($client))
+                    ->where('id', '!=', $me->id)->unique('id')->sortBy('name')->values()
+                : collect();
 
-            return response()->json(['data' => $client ? \App\Support\ClientTeam::staff($client)->values() : []]);
+            return response()->json(['data' => $users]);
         }
         $users = User::whereIn('role', User::FIRM_STAFF_ROLES)
             ->where('id', '!=', $me->id)
@@ -180,7 +189,8 @@ class ThreadChatController extends Controller
         $me = $request->user();
         if ($me->isClientRole()) {
             $client = \App\Models\Client::forUser($me);
-            abort_unless($client && \App\Support\ClientTeam::staff($client)->contains('id', $userId), 403, 'You can message the people working on your account.');
+            $allowed = $client && \App\Support\ClientTeam::staff($client)->merge(\App\Support\ClientTeam::clientUsers($client))->contains('id', $userId);
+            abort_unless($allowed, 403, 'You can message the people working on your account.');
         }
         if ($userId === $me->id) abort(422, 'You cannot message yourself.');
         $other = User::findOrFail($userId);
@@ -234,8 +244,12 @@ class ThreadChatController extends Controller
             'attachments.*' => 'file|max:51200|mimes:pdf,doc,docx,xls,xlsx,ppt,pptx,txt,csv,png,jpg,jpeg,gif,zip',
             'mentions'      => 'nullable|array',
             'mentions.*'    => 'integer',
+            'reply_to_id'   => 'nullable|integer',
         ]);
         $user = $request->user();
+        // A reply must quote a message of this same conversation.
+        $replyTo = ! empty($validated['reply_to_id']) ? DiscussionMessage::where('thread_id', $thread->id)->find((int) $validated['reply_to_id']) : null;
+        abort_if(! empty($validated['reply_to_id']) && ! $replyTo, 422, 'The message you are replying to is not in this conversation.');
 
         $stored = [];
         foreach ($request->file('attachments', []) as $file) {
@@ -250,6 +264,7 @@ class ThreadChatController extends Controller
 
         $message = DiscussionMessage::create([
             'thread_id'   => $thread->id,
+            'reply_to_id' => $replyTo?->id,
             'author_id'   => $user->id,
             'content'     => $validated['content'] ?? '',
             'attachments' => $stored ?: null,
@@ -257,6 +272,7 @@ class ThreadChatController extends Controller
         ]);
         $thread->touch();
         $message->setRelation('author', $user);
+        $message->load('replyTo.author:id,name');
         $this->storeRead($thread->id, $user->id, $message->id);
 
         $payload = $this->present($message);
@@ -299,7 +315,7 @@ class ThreadChatController extends Controller
         }
         $validated = $request->validate(['content' => 'required|string|max:8000']);
         $message->update(['content' => $validated['content'], 'edited_at' => now()]);
-        $message->load('author:id,name,role,avatar_url');
+        $message->load('author:id,name,role,avatar_url', 'replyTo.author:id,name');
 
         $payload = $this->present($message);
         broadcast(new ThreadChatEvent($thread->id, 'message.updated', $payload))->toOthers();
@@ -357,6 +373,14 @@ class ThreadChatController extends Controller
             return response()->json(['message' => 'File not found'], 404);
         }
         $base = preg_replace('/^[a-f0-9]+_/', '', basename($path));
+        // Pictures can be shown in the chat itself (`inline=1`); everything else is always a download. SVG is never inline.
+        $mime = ['png' => 'image/png', 'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'gif' => 'image/gif', 'webp' => 'image/webp'][strtolower(pathinfo($base, PATHINFO_EXTENSION))] ?? null;
+        if ($request->boolean('inline') && $mime) {
+            return response()->file(Storage::disk('local')->path($path), [
+                'Content-Type' => $mime, 'Content-Disposition' => 'inline; filename="'.addcslashes($base, '"\\').'"',
+                'X-Content-Type-Options' => 'nosniff', 'Cache-Control' => 'private, max-age=300',
+            ]);
+        }
         return Storage::disk('local')->download($path, $base);
     }
 }

@@ -2,7 +2,7 @@
 
 namespace App\Events;
 
-use Illuminate\Broadcasting\Channel;
+use Illuminate\Broadcasting\PrivateChannel;
 use Illuminate\Broadcasting\InteractsWithSockets;
 use Illuminate\Contracts\Broadcasting\ShouldBroadcastNow;
 use Illuminate\Foundation\Events\Dispatchable;
@@ -10,7 +10,7 @@ use Illuminate\Queue\SerializesModels;
 
 /**
  * Lightweight "you have a new chat message" nudge, delivered on the recipient's
- * public user.{id} channel. Drives the global unread badge without a toast for
+ * private user.{id} channel. Drives the global unread badge without a toast for
  * every message (mentions/DMs still raise a full notification separately).
  */
 class ChatUnreadBroadcast implements ShouldBroadcastNow
@@ -25,7 +25,7 @@ class ChatUnreadBroadcast implements ShouldBroadcastNow
 
     public function broadcastOn(): array
     {
-        return [new Channel("user.{$this->userId}")];
+        return [new PrivateChannel("user.{$this->userId}")];
     }
 
     public function broadcastAs(): string

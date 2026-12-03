@@ -99,4 +99,51 @@ class DashboardFinanceTest extends TestCase
         $this->assertSame(30, $rows[0]['days']);
         $this->assertSame('Orbit Labs', $rows[0]['client']['legal_name']);
     }
+
+    public function test_collection_rate_checks_cash_paid_against_invoices_plus_open_quotes(): void
+    {
+        $inv = $this->invoice('501M010INPAT', 10000, 5000, now()->subMonth()->toDateString());   // 5,000 paid of 10,000
+        RegisterPayment::create(['patent_invoice_in_id' => $inv->id, 'client_id' => $this->client->id, 'zoho_payment_id' => 'p10',
+            'payment_date' => now()->toDateString(), 'amount' => 5000, 'amount_bcy' => 5000]);
+        // An open quote of 10,000 with 5,000 already paid on it.
+        $quote = PatentInvoiceIn::create(['type' => 'quote', 'status' => 'Sent', 'source' => 'portal', 'client_id' => $this->client->id,
+            'invoice_uin' => '501M010/Q1', 'invoice_amount' => 10000, 'total_bcy' => 10000, 'exchange_rate' => 1, 'invoice_date' => now()->toDateString(), 'currency' => 'INR']);
+        RegisterPayment::create(['patent_invoice_in_id' => $quote->id, 'client_id' => $this->client->id, 'zoho_payment_id' => 'p11',
+            'payment_date' => now()->toDateString(), 'amount' => 5000, 'amount_bcy' => 5000]);
+
+        $finance = $this->getJson('/api/dashboard/finance')->assertOk()->json();
+        $this->assertEquals(10000, $finance['billed']);                       // invoices only
+        $this->assertEquals(20000, $finance['rate_detail']['base']);          // invoices + open quote
+        $this->assertEquals(10000, $finance['rate_detail']['paid']);          // 5,000 on the invoice + 5,000 on the quote
+        $this->assertEquals(50.0, $finance['rate']);
+    }
+
+    private function quote(string $uin, float $amount, array $extra = []): PatentInvoiceIn
+    {
+        return PatentInvoiceIn::create(array_merge(['type' => 'quote', 'status' => 'Sent', 'source' => 'portal', 'client_id' => $this->client->id,
+            'invoice_uin' => $uin, 'invoice_amount' => $amount, 'total_bcy' => $amount, 'exchange_rate' => 1, 'invoice_date' => now()->toDateString(), 'currency' => 'INR'], $extra));
+    }
+
+    public function test_outstanding_counts_only_the_balance_of_part_paid_invoices_and_open_quotes_once(): void
+    {
+        \App\Services\QuoteFirst::save(true, []);
+        $this->invoice('501M020INPAT', 10000, 4000, now()->toDateString());                 // part paid: only 4,000 is outstanding
+        $paid = $this->quote('501M021', 20000);                                                // cash of 5,000 recorded on the quote: 15,000 due
+        RegisterPayment::create(['patent_invoice_in_id' => $paid->id, 'client_id' => $this->client->id, 'zoho_payment_id' => 'p20',
+            'payment_date' => now()->toDateString(), 'amount' => 5000, 'amount_bcy' => 5000]);
+        $invoiced = $this->quote('501M022', 8000);                                             // already invoiced as 501M022001 for the same amount
+        $this->invoice('501M022001', 8000, 8000, now()->toDateString());
+        $this->quote('501M023', 3000, ['zoho_status' => 'declined']);                          // declined in Zoho: not open
+        $this->quote('501M024', 2000, ['zoho_status' => 'invoiced']);                          // invoiced in Zoho: not open
+        $this->quote('501M025', 1000, ['converted_invoice_id' => $this->invoice('501M025001', 1000, 0, now()->toDateString())->id]);
+
+        $finance = $this->getJson('/api/dashboard/finance')->assertOk()->json();
+        // invoices 4,000 + 8,000 + 0; quotes 15,000 (501M021 net of cash); 501M022 is the invoice, not a second receivable
+        $this->assertEquals(4000 + 8000 + 15000, $finance['outstanding']);
+        $metrics = $this->getJson('/api/dashboard/metrics')->assertOk()->json('metrics');
+        $this->assertEquals(15000, $metrics['quoted_outstanding']);
+        $this->assertEquals(15000, $metrics['quoted_open']);                                   // the pipeline tile agrees with Outstanding
+        $this->assertSame(1, $metrics['quoted_count']);
+        $this->assertNotNull($invoiced->id);
+    }
 }

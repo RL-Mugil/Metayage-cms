@@ -38,7 +38,6 @@ const clientGroups = (perms: string[]) => {
       { to: "/financial", title: "Invoices & Payments", icon: Wallet, perm: "billing" },
       { to: "/pending-payments", title: "Pending Payments", icon: CreditCard, perm: "billing" },
       { to: "/reports", title: "Reports", icon: FileBarChart2, perm: "reports" },
-      { to: "/ai", title: "AI Assistant", icon: Sparkles, perm: "ai" },
       { to: "/my-integrations", title: "Claude & API", icon: Plug, perm: "claude_api" },
     ] },
     { label: "Account", items: [
@@ -134,7 +133,6 @@ const groups = [
     label: "Knowledge",
     items: [
       { to: "/documents", title: "Documents (DMS)", icon: FolderLock },
-      { to: "/ai", title: "AI Assistant", icon: Sparkles },
       { to: "/team", title: "Team Workspace", icon: Building2 },
     ],
   },
@@ -157,6 +155,8 @@ const groups = [
       { to: "/bulk", title: "Bulk Operations", icon: Layers },
       { to: "/compliance", title: "Compliance", icon: ShieldCheck },
       { to: "/audit-logs", title: "Audit Log", icon: ShieldCheck, roles: ["super_admin", "partner"] },
+      { to: "/beta-readiness", title: "Beta Readiness", icon: ShieldCheck, roles: ["super_admin"] },
+      { to: "/server-workspace", title: "Server Workspace", icon: FolderLock, roles: ["super_admin"] },
       { to: "/recycle-bin", title: "Recycle Bin", icon: Trash2, roles: ["super_admin", "partner", "manager"] },
       { to: "/integrations", title: "Integrations", icon: Plug, roles: ["super_admin", "partner", "manager", "hr", "associate", "finance", "galvanizer"] },
       { to: "/staff-users", title: "Staff Users", icon: Users, adminOnly: true },
@@ -195,9 +195,9 @@ export function AppSidebar() {
     if (onDiscussions) { setChatUnread(0); return; }
     let active = true;
     api.getChatUnreadCount().then((r) => { if (active) setChatUnread(r.count ?? 0); }).catch(() => {});
-    let channel: ReturnType<typeof echo.channel> | null = null;
+    let channel: ReturnType<typeof echo.private> | null = null;
     try {
-      channel = echo.channel(`user.${user.id}`);
+      channel = echo.private(`user.${user.id}`);
       channel.listen(".chat.unread", () => setChatUnread((c) => c + 1));
     } catch { /* Reverb unavailable — count still loads via the fetch above */ }
     return () => { active = false; try { channel?.stopListening(".chat.unread"); } catch { /* noop */ } };
@@ -227,15 +227,11 @@ export function AppSidebar() {
   return (
     <Sidebar collapsible="icon">
       <SidebarHeader className="border-b border-sidebar-border">
-        <Link href="/" className="flex items-center gap-2 px-2 py-3">
-          <img
-            src="/favicon.png"
-            alt="Metayage"
-            className="h-9 w-9 rounded-md object-cover"
-          />
+        <Link href="/" className="sidebar-brand flex items-center gap-2 px-2 py-3">
+          <span className="sidebar-brand-mark"><img src="/favicon.png" alt="Metayage" className="h-9 w-9 rounded-md object-cover" /></span>
           <div className="flex flex-col leading-tight group-data-[collapsible=icon]:hidden">
-            <span className="font-display text-base font-semibold text-sidebar-foreground">MyIPStrategy</span>
-            <span className="text-[10px] uppercase tracking-widest text-sidebar-foreground/60">Metayage</span>
+            <span className="sidebar-brand-title">MyIPStrategy</span>
+            <span className="sidebar-brand-subtitle">Metayage</span>
           </div>
         </Link>
       </SidebarHeader>
@@ -261,10 +257,10 @@ export function AppSidebar() {
                     return true;
                   }).map((it) => (
                     <SidebarMenuItem key={it.to}>
-                      <SidebarMenuButton asChild isActive={isActive(it.to)} tooltip={it.title}>
+                      <SidebarMenuButton asChild isActive={isActive(it.to)} tooltip={it.title} className="sidebar-nav-button">
                         <Link href={it.to} {...(it.to === "/payroll-portal" ? { target: "_blank" } : {})}>
-                          <it.icon className="h-4 w-4" />
-                          <span>{it.title}</span>
+                          <span className="sidebar-nav-icon"><it.icon className="h-4 w-4" /></span>
+                          <span className="sidebar-nav-label">{it.title}</span>
                           {it.to === "/discussions" && chatUnread > 0 && (
                             <span className="ml-auto rounded-full bg-gold px-1.5 py-0.5 text-[10px] font-semibold leading-none text-black group-data-[collapsible=icon]:hidden">
                               {chatUnread > 99 ? "99+" : chatUnread}
@@ -281,16 +277,16 @@ export function AppSidebar() {
         })}
       </SidebarContent>
       <SidebarFooter className="border-t border-sidebar-border">
-        <div className="flex items-center justify-between gap-2 px-2 py-2 group-data-[collapsible=icon]:hidden">
+        <div className="sidebar-account flex items-center justify-between gap-2 px-2 py-2 group-data-[collapsible=icon]:hidden">
           <div className="flex items-center gap-2">
             {user?.avatar_url ? (
-              <img src={user.avatar_url} alt={user.name} className="h-8 w-8 rounded-full object-cover" />
+              <span className="sidebar-account-avatar"><img src={user.avatar_url} alt={user.name} className="h-8 w-8 rounded-full object-cover" /></span>
             ) : (
-              <div className="h-8 w-8 rounded-full bg-gold text-gold-foreground flex items-center justify-center text-xs font-semibold">{initials}</div>
+              <span className="sidebar-account-avatar flex items-center justify-center bg-gold text-gold-foreground text-xs font-semibold">{initials}</span>
             )}
             <div className="flex flex-col leading-tight">
-              <span className="text-xs font-medium text-sidebar-foreground">{user?.name || "User"}</span>
-              <span className="text-[10px] text-sidebar-foreground/60">{ROLE_LABEL[user?.role] ?? user?.role ?? ""}</span>
+              <span className="sidebar-account-name">{user?.name || "User"}</span>
+              <span className="sidebar-account-role">{ROLE_LABEL[user?.role] ?? user?.role ?? ""}</span>
             </div>
           </div>
           <Button variant="ghost" size="icon" className="h-8 w-8 text-sidebar-foreground/60 hover:text-destructive" onClick={handleLogout}>

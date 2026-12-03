@@ -54,7 +54,23 @@ class RegisterPaymentsImporter
                             ->where('zoho_payment_id', 'like', 'portal:%')->where('amount', $amount)
                             ->whereBetween('payment_date', [Carbon::parse($date)->subDays(7)->toDateString(), Carbon::parse($date)->addDays(7)->toDateString()])
                             ->first();
-                        $portal?->update(['zoho_payment_id' => $paymentId]);
+                        if (! $portal) {
+                            // A quote paid in the portal is later converted to this exact
+                            // Zoho invoice. Match through that quote, client, amount and
+                            // payment window, then adopt the Zoho payment ID so future
+                            // imports remain idempotent.
+                            $quoteIds = PatentInvoiceIn::where('type', 'quote')
+                                ->where(function ($q) use ($row, $snapshot) {
+                                    $q->where('converted_invoice_id', $row->id)
+                                        ->orWhereIn('id', \App\Models\ZohoQuoteExport::where('source_type', 'in')->where('invoice_id', $snapshot->remote_id)->select('source_id'));
+                                })->pluck('id');
+                            $portal = RegisterPayment::whereIn('patent_invoice_in_id', $quoteIds)
+                                ->where('client_id', $row->client_id)->where('source', 'portal')
+                                ->where('zoho_payment_id', 'like', 'razorpay:%')
+                                ->whereBetween('payment_date', [Carbon::parse($date)->subDays(7)->toDateString(), Carbon::parse($date)->addDays(7)->toDateString()])
+                                ->get()->first(fn (RegisterPayment $p) => abs((float) $p->amount_bcy - round($amount * $rate, 2)) <= 0.009);
+                        }
+                        $portal?->update(['patent_invoice_in_id' => $row->id, 'zoho_payment_id' => $paymentId, 'source' => 'zoho']);
                     }
                     RegisterPayment::updateOrCreate(
                         ['patent_invoice_in_id' => $row->id, 'zoho_payment_id' => $paymentId],

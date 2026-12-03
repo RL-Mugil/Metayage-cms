@@ -20,11 +20,13 @@ import { DonutChart, StatusBar, JurisdictionStackedBar, officeLabel } from "@/co
 import { FinanceTab } from "@/components/dashboard/finance-tab";
 import { TeamTab } from "@/components/dashboard/team-tab";
 import { OverviewGrid } from "@/components/dashboard/overview-grid";
-import { PortfolioGrid } from "@/components/dashboard/portfolio-grid";
+import { DeadlineDrillModal, type DeadlineBucket } from "@/components/dashboard/deadline-drill";
+import { ReportDownloadDialog, type ReportDownloadTarget } from "@/components/reports/report-download-dialog";
+import { PortfolioGrid, derivePortfolio } from "@/components/dashboard/portfolio-grid";
 import { SegmentTabs } from "@/components/modern/segment-tabs";
 import { AnimatePresence, motion } from "framer-motion";
 
-const TEAM_ROLES = ["super_admin", "partner", "director", "manager", "galvanizer", "associate", "paralegal"];
+const TEAM_ROLES = ["super_admin", "partner", "director", "manager", "finance", "galvanizer", "associate", "paralegal"];
 /** Roles that see money (same list as DashboardInsightsController::FINANCE_ROLES, staff side). */
 const FINANCE_ROLES = ["super_admin", "partner", "manager", "finance", "galvanizer"];
 import { useMiniPager, MiniPager } from "@/components/mini-pager";
@@ -33,6 +35,11 @@ function formatCurrency(val: number) {
   if (val >= 100000) return `₹ ${(val / 100000).toFixed(1)}L`;
   return `₹ ${val.toLocaleString()}`;
 }
+
+const DASHBOARD_REPORT: ReportDownloadTarget = {
+  id: "dashboard-summary", name: "Dashboard report", icon: Download, clientFilter: true, noDates: true,
+  description: "Key figures, finance, deadline risk (us and client), actions, portfolio and tasks, as at today. PDF, Excel with charts, or CSV.",
+};
 
 type DrillKey = "active_cases" | "inactive_cases" | "active_clients" | "quoted" | "collected"
   | "dl_overdue" | "dl_next_7_days" | "dl_unreviewed" | "dl_critical";
@@ -175,9 +182,10 @@ function StaffDashboard() {
   const [portfolio, setPortfolio] = useState<any>(null);
   const [loading, setLoading]   = useState(true);
   const [drillKey, setDrillKey] = useState<DrillKey | null>(null);
+  const [exporting, setExporting] = useState(false);
   const [renewalItem, setRenewalItem] = useState<ActionItem | null>(null);
   const [trends, setTrends] = useState<DashboardTrends | null>(null);
-  const [tab, setTab] = useState<"overview" | "portfolio" | "financial" | "team">("overview");
+  const [tab, setTab] = useState<"overview" | "portfolio" | "financial" | "team">(user?.role === "finance" ? "financial" : "overview");
   useEffect(() => { api.getDashboardTrends().then(setTrends).catch(() => setTrends(null)); }, []);
 
   const feeRates = props.systemSettings?.renewal_fee_rates ?? { government_fee: 0, professional_fee: 0, currency: "INR" };
@@ -206,45 +214,9 @@ function StaffDashboard() {
     load();
   }, [roleFilter]);
 
-  // IP Portfolio Analytics — derived entirely from the same case-level dedup the
-  // /patent-portfolio page uses, so the two stay consistent. Kept read-only here
-  // (no click-to-filter) since Dashboard has no drill-down table to filter.
-  const statusMix = useMemo(() => {
-    if (!portfolio) return { data: [], total: 0 };
-    const sum = (key: string) => Object.values((portfolio[key] ?? {}) as Record<string, number>).reduce((s: number, v) => s + Number(v), 0);
-    const data = [
-      { code: "granted", name: "Granted", value: sum("granted_by_office"), color: "#22c55e" },
-      { code: "active", name: "Active / Pending", value: sum("active_by_office"), color: "#f59e0b" },
-      { code: "refused", name: "Refused / Abandoned", value: sum("refused_by_office"), color: "#ef4444" },
-      { code: "closed", name: "Closed / Completed", value: sum("closed_by_office"), color: "#6b7280" },
-    ].filter(d => d.value > 0);
-    return { data, total: data.reduce((s, d) => s + d.value, 0) };
-  }, [portfolio]);
-
-  const jurisdictionRows = useMemo(() => {
-    if (!portfolio) return { rows: [], max: 0 };
-    const granted: Record<string, number> = portfolio.granted_by_office ?? {};
-    const active: Record<string, number> = portfolio.active_by_office ?? {};
-    const codes = new Set([...Object.keys(granted), ...Object.keys(active)]);
-    const rows = [...codes]
-      .map((code) => ({
-        code,
-        name: officeLabel(code),
-        granted: Number(granted[code] ?? 0),
-        pending: Number(active[code] ?? 0),
-      }))
-      .map(r => ({ ...r, total: r.granted + r.pending }))
-      .sort((a, b) => b.total - a.total);
-    const max = rows.reduce((m, r) => Math.max(m, r.total), 0);
-    return { rows, max };
-  }, [portfolio]);
-
-  const stageData = useMemo(() => {
-    if (!portfolio) return { rows: [], max: 0 };
-    const rows = (portfolio.pending_by_stage as any[] ?? []).map((s: any) => ({ name: s.stage_name, count: Number(s.count) }));
-    const max = rows.reduce((m: number, r: any) => Math.max(m, r.count), 0);
-    return { rows, max };
-  }, [portfolio]);
+  // IP Portfolio Analytics — derived from the same case-level dedup the /patent-portfolio
+  // page uses (shared with the client dashboard), so the two stay consistent.
+  const { statusMix, offices: jurisdictionRows, stages: stageData } = useMemo(() => derivePortfolio(portfolio), [portfolio]);
 
   // Paginated client-side (all three lists are already fully loaded above) so
   // the dashboard doesn't grow taller as cases/tasks/action-items accumulate.
@@ -279,7 +251,7 @@ function StaffDashboard() {
     return (!y || !m || !day) ? d : `${day}-${m}-${y}`;
   }
 
-  const DRILL_CONFIGS: Record<DrillKey, DrillConfig> = {
+  const DRILL_CONFIGS: Record<Exclude<DrillKey, `dl_${string}`>, DrillConfig> = {
     active_cases: {
       title: "Active Cases",
       subtitle: "Open & In Progress",
@@ -350,34 +322,6 @@ function StaffDashboard() {
         { label: "Mode", render: (r) => <span className="text-xs text-muted-foreground">{r.estimated ? "Date estimated" : (r.mode ?? "—")}</span> },
       ],
     },
-    dl_overdue: { title: "Overdue deadlines", subtitle: "Open statutory deadlines past their due date", fetchFn: pagedFrom(() => api.getDashboardDeadlines("overdue")), onRowClick: (r: any) => router.visit(`/projects/${r.project_id}?tab=deadlines`), columns: [
-        { label: "Docket", render: (r) => <span className="font-mono text-xs text-gold font-semibold">{r.docket_number ?? "—"}</span> },
-        { label: "Deadline", render: (r) => <span className="text-sm">{r.title}</span> },
-        { label: "Client", render: (r) => <span className="text-xs text-muted-foreground">{r.client ?? "—"}</span> },
-        { label: "Due", render: (r) => <span className="text-xs font-mono">{fmtD(r.due_date)}</span> },
-        { label: "", render: (r) => <span className={`text-xs font-semibold ${r.days != null && r.days < 0 ? "text-destructive" : "text-muted-foreground"}`}>{r.days == null ? "" : r.days < 0 ? `${-r.days}d overdue` : `in ${r.days}d`}</span> },
-      ] },
-    dl_next_7_days: { title: "Deadlines in the next 7 days", subtitle: "Open statutory deadlines due this week", fetchFn: pagedFrom(() => api.getDashboardDeadlines("next_7_days")), onRowClick: (r: any) => router.visit(`/projects/${r.project_id}?tab=deadlines`), columns: [
-        { label: "Docket", render: (r) => <span className="font-mono text-xs text-gold font-semibold">{r.docket_number ?? "—"}</span> },
-        { label: "Deadline", render: (r) => <span className="text-sm">{r.title}</span> },
-        { label: "Client", render: (r) => <span className="text-xs text-muted-foreground">{r.client ?? "—"}</span> },
-        { label: "Due", render: (r) => <span className="text-xs font-mono">{fmtD(r.due_date)}</span> },
-        { label: "", render: (r) => <span className={`text-xs font-semibold ${r.days != null && r.days < 0 ? "text-destructive" : "text-muted-foreground"}`}>{r.days == null ? "" : r.days < 0 ? `${-r.days}d overdue` : `in ${r.days}d`}</span> },
-      ] },
-    dl_unreviewed: { title: "Unreviewed deadlines", subtitle: "Computed deadlines awaiting a reviewer", fetchFn: pagedFrom(() => api.getDashboardDeadlines("unreviewed")), onRowClick: (r: any) => router.visit(`/projects/${r.project_id}?tab=deadlines`), columns: [
-        { label: "Docket", render: (r) => <span className="font-mono text-xs text-gold font-semibold">{r.docket_number ?? "—"}</span> },
-        { label: "Deadline", render: (r) => <span className="text-sm">{r.title}</span> },
-        { label: "Client", render: (r) => <span className="text-xs text-muted-foreground">{r.client ?? "—"}</span> },
-        { label: "Due", render: (r) => <span className="text-xs font-mono">{fmtD(r.due_date)}</span> },
-        { label: "", render: (r) => <span className={`text-xs font-semibold ${r.days != null && r.days < 0 ? "text-destructive" : "text-muted-foreground"}`}>{r.days == null ? "" : r.days < 0 ? `${-r.days}d overdue` : `in ${r.days}d`}</span> },
-      ] },
-    dl_critical: { title: "Critical deadlines", subtitle: "Open deadlines marked Critical", fetchFn: pagedFrom(() => api.getDashboardDeadlines("critical")), onRowClick: (r: any) => router.visit(`/projects/${r.project_id}?tab=deadlines`), columns: [
-        { label: "Docket", render: (r) => <span className="font-mono text-xs text-gold font-semibold">{r.docket_number ?? "—"}</span> },
-        { label: "Deadline", render: (r) => <span className="text-sm">{r.title}</span> },
-        { label: "Client", render: (r) => <span className="text-xs text-muted-foreground">{r.client ?? "—"}</span> },
-        { label: "Due", render: (r) => <span className="text-xs font-mono">{fmtD(r.due_date)}</span> },
-        { label: "", render: (r) => <span className={`text-xs font-semibold ${r.days != null && r.days < 0 ? "text-destructive" : "text-muted-foreground"}`}>{r.days == null ? "" : r.days < 0 ? `${-r.days}d overdue` : `in ${r.days}d`}</span> },
-      ] },
   };
 
   const showMoney = FINANCE_ROLES.includes(user?.role);
@@ -407,14 +351,18 @@ function StaffDashboard() {
           <SegmentTabs value={tab} onChange={setTab} options={tabs} />
           <div className="flex items-center gap-2">
             <AnalystRoleFilter value={roleFilter} onChange={setRoleFilter} />
-            <Button variant="outline" size="sm" onClick={handleExport} className="glass rounded-full border-0" title="Export cases to CSV">
+            <Button variant="outline" size="sm" onClick={() => setExporting(true)} className="glass rounded-full border-0" title="Export the dashboard as PDF, Excel or CSV, signed or as a draft">
               <Download className="h-3.5 w-3.5 sm:mr-1.5" /><span className="hidden sm:inline">Export</span>
             </Button>
           </div>
         </header>
 
-        {drillKey && (
-          <DashboardDrillModal config={DRILL_CONFIGS[drillKey]} onClose={() => setDrillKey(null)} />
+        {exporting && <ReportDownloadDialog report={DASHBOARD_REPORT} onClose={() => setExporting(false)} />}
+        {drillKey && !drillKey.startsWith("dl_") && (
+          <DashboardDrillModal config={DRILL_CONFIGS[drillKey as Exclude<DrillKey, `dl_${string}`>]} onClose={() => setDrillKey(null)} />
+        )}
+        {drillKey && drillKey.startsWith("dl_") && (
+          <DeadlineDrillModal bucket={drillKey.slice(3) as DeadlineBucket} onClose={() => setDrillKey(null)} />
         )}
 
         {renewalItem && (

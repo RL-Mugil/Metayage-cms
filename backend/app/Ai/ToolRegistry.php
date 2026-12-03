@@ -56,11 +56,23 @@ class ToolRegistry
         \App\Ai\ClientTools\MyApprovals::class,
     ];
 
+    /** Internal Accounts users get finance-only, read-only tools. */
+    private const FINANCE_TOOLS = [
+        Tools\FinanceSummary::class,
+        Tools\OutstandingInvoices::class,
+        Tools\Collections::class,
+        Tools\UnbilledAndQuoted::class,
+        Tools\RevenueForecast::class,
+        Tools\RevenueBreakdown::class,
+        Tools\MatterProfitability::class,
+    ];
+
     /** @return array<string, Tool> */
     public function for(User $user): array
     {
         $tools = [];
-        foreach ($user->isClientRole() ? self::CLIENT_TOOLS : self::TOOLS as $class) {
+        $classes = $user->isClientRole() ? self::CLIENT_TOOLS : ($user->role === 'finance' ? self::FINANCE_TOOLS : self::TOOLS);
+        foreach ($classes as $class) {
             $tool = app($class);
             if ($tool->availableTo($user)) {
                 $tools[$tool->name()] = $tool;

@@ -13,7 +13,7 @@ import { api } from "@/lib/api-client";
 import { isAllCountries, taggedCountries, type CodeItem } from "@/lib/service-codes";
 import { SiteAdminPanel } from "@/components/site-admin-panel";
 import { IpoSettingsPanel } from "@/components/ipo/ipo-settings-panel";
-import { FirmSwitches } from "@/components/settings/firm-switches";
+import { FirmSwitches, AiBrandingCard } from "@/components/settings/firm-switches";
 import { NotificationChannels } from "@/components/settings/notification-channels";
 import { PaymentDetailsCard } from "@/components/settings/payment-details-card";
 import { SettingsShell, type SettingsSection } from "@/components/settings/settings-shell";
@@ -822,11 +822,9 @@ export default function Settings() {
   const [newReimbType, setNewReimbType] = useState({ ...BLANK_REIMBURSEMENT_TYPE });
   const [newReimbTypeErr, setNewReimbTypeErr] = useState("");
 
-  const [ptNilThreshold, setPtNilThreshold] = useState(String(sysSettings.payroll_pt_nil_threshold ?? 25000));
-  const [ptMonthlyAmount, setPtMonthlyAmount] = useState(String(sysSettings.payroll_pt_monthly_amount ?? 200));
-  const [ptFebruaryAmount, setPtFebruaryAmount] = useState(String(sysSettings.payroll_pt_february_amount ?? 300));
-  const [pfEnabled, setPfEnabled] = useState(sysSettings.payroll_pf_enabled ?? true);
-  const [esiEnabled, setEsiEnabled] = useState(sysSettings.payroll_esi_enabled ?? true);
+  const [pfEnabled, setPfEnabled] = useState(sysSettings.payroll_pf_enabled ?? false);
+  const [esiEnabled, setEsiEnabled] = useState(sysSettings.payroll_esi_enabled ?? false);
+  const [lopEnabled, setLopEnabled] = useState(sysSettings.payroll_lop_enabled ?? false);
   const [savingPt, setSavingPt] = useState(false);
 
   const [companyName, setCompanyName] = useState(String(sysSettings.payroll_company_name ?? ""));
@@ -1570,6 +1568,7 @@ export default function Settings() {
             <div className="space-y-6">
               {isSuperAdmin && <OpenAccessCard />}
               {isSuperAdmin && <QuoteFirstCard />}
+              {isSuperAdmin && <AiBrandingCard />}
               {/* General config */}
               <Card className="border-border">
                 <CardHeader><CardTitle className="font-display">System Configuration</CardTitle></CardHeader>
@@ -2033,7 +2032,10 @@ export default function Settings() {
                                       ))}
                                     </select>
                                   )}
-                                  {calcType === "employee_field" && (
+                                  {calcType === "employee_field" && ["BASIC", "HRA"].includes(String(row.code)) && (
+                                    <span className="px-1 text-muted-foreground" title={row.code === "BASIC" ? "Basic is the employee's declared Base Pay; every other amount is calculated from it" : "HRA is a flat amount declared for each employee"}>—</span>
+                                  )}
+                                  {calcType === "employee_field" && !["BASIC", "HRA"].includes(String(row.code)) && (
                                     <select value={componentField(row, "percentage_of") ?? ""} onChange={(e) => setComponentField(row, "percentage_of", e.target.value)} className="h-7 rounded border border-border bg-background px-1">
                                       <option value="">Select…</option>
                                       <option value="base_pay_monthly">Base Pay</option>
@@ -2062,6 +2064,26 @@ export default function Settings() {
                   )}
 
                   {componentErr && <p className="text-xs text-destructive">{componentErr}</p>}
+
+                  <div className="rounded-md border border-border bg-muted/10 p-3">
+                    <p className="text-xs font-medium text-muted-foreground">Statutory and per-payslip items (not editable here)</p>
+                    <table className="mt-2 w-full text-xs">
+                      <tbody className="divide-y divide-border/60">
+                        {[
+                          ["Professional Tax", "Deduction", "Automatic: Karnataka slab on gross. Nil below ₹25,000, ₹200 a month, ₹300 in February."],
+                          ["Educational Cess", "Deduction", "Automatic: 4% of the income tax (TDS) entered on the payslip."],
+                          ["Conveyance Allowance", "Earning", "Entered on each payslip when paid; counts in gross."],
+                          ["Festive Bonus", "Earning", "Entered on each payslip when paid; counts in gross."],
+                        ].map(([name, kind, how]) => (
+                          <tr key={name} className="text-muted-foreground">
+                            <td className="py-1.5 pr-3 font-medium text-foreground/80 whitespace-nowrap">{name}</td>
+                            <td className="py-1.5 pr-3 whitespace-nowrap">{kind}</td>
+                            <td className="py-1.5">{how}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
 
                   <div className="rounded-md border border-border bg-muted/20 p-3 space-y-2">
                     <p className="text-xs font-medium text-muted-foreground">Add a new component</p>
@@ -2191,23 +2213,9 @@ export default function Settings() {
                   </p>
                 </CardHeader>
                 <CardContent className="space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 max-w-2xl">
-                    <div>
-                      <label className="block text-xs font-medium text-muted-foreground mb-1">PT Nil Threshold (₹ gross/month)</label>
-                      <input type="number" min={0} value={ptNilThreshold} onChange={(e) => setPtNilThreshold(e.target.value)}
-                        className="w-full h-9 rounded-md border border-border bg-background px-3 text-sm focus:outline-none focus:ring-1 focus:ring-gold" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-muted-foreground mb-1">PT Amount (₹/month)</label>
-                      <input type="number" min={0} value={ptMonthlyAmount} onChange={(e) => setPtMonthlyAmount(e.target.value)}
-                        className="w-full h-9 rounded-md border border-border bg-background px-3 text-sm focus:outline-none focus:ring-1 focus:ring-gold" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-muted-foreground mb-1">PT Amount in February (₹)</label>
-                      <input type="number" min={0} value={ptFebruaryAmount} onChange={(e) => setPtFebruaryAmount(e.target.value)}
-                        className="w-full h-9 rounded-md border border-border bg-background px-3 text-sm focus:outline-none focus:ring-1 focus:ring-gold" />
-                    </div>
-                  </div>
+                  <p className="max-w-2xl rounded-md border border-border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
+                    Professional Tax is fixed to the Karnataka slab: nil below ₹25,000 gross a month, ₹200 a month, ₹300 in February. It is built into payroll, so there is nothing to set here.
+                  </p>
                   <div className="flex items-center gap-3">
                     <Toggle checked={pfEnabled} onChange={setPfEnabled} />
                     <span className="text-sm">Provident Fund (PF) enabled</span>
@@ -2215,6 +2223,11 @@ export default function Settings() {
                   <div className="flex items-center gap-3">
                     <Toggle checked={esiEnabled} onChange={setEsiEnabled} />
                     <span className="text-sm">ESI enabled</span>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <Toggle checked={lopEnabled} onChange={setLopEnabled} />
+                    <span className="text-sm">Loss of Pay (LOP) enabled</span>
+                    <span className="text-xs text-muted-foreground">Disabled by default; paid-leave shortfalls cannot reduce salary while off.</span>
                   </div>
                   <div className="max-w-xs">
                     <label className="block text-xs font-medium text-muted-foreground mb-1">Pay Day of Month</label>
@@ -2226,11 +2239,9 @@ export default function Settings() {
                       setSavingPt(true);
                       try {
                         await api.updatePayrollSettings({
-                          pt_nil_threshold: parseFloat(ptNilThreshold) || 0,
-                          pt_monthly_amount: parseFloat(ptMonthlyAmount) || 0,
-                          pt_february_amount: parseFloat(ptFebruaryAmount) || 0,
                           pf_enabled: pfEnabled,
                           esi_enabled: esiEnabled,
+                          lop_enabled: lopEnabled,
                           pay_day: parseInt(payDay, 10) || 1,
                         });
                         flashSaved();
@@ -2304,9 +2315,6 @@ export default function Settings() {
                       setSavingLetterhead(true);
                       try {
                         await api.updatePayrollSettings({
-                          pt_nil_threshold: parseFloat(ptNilThreshold) || 0,
-                          pt_monthly_amount: parseFloat(ptMonthlyAmount) || 0,
-                          pt_february_amount: parseFloat(ptFebruaryAmount) || 0,
                           company_name: companyName,
                           company_address: companyAddress,
                           company_logo_url: companyLogoUrl,

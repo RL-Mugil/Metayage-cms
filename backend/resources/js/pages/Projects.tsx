@@ -1,6 +1,7 @@
 import { ServiceChangeNotice } from "@/components/projects/service-change-notice";
 import { Head, Link, router, usePage } from "@inertiajs/react";
 import { useEffect, useState, useMemo, useRef, useCallback } from "react";
+import { DataTable3D, type Column } from "@/components/modern/data-table-3d";
 import { FitPage } from "@/components/modern/fit-page";
 import { KpiStrip } from "@/components/modern/kpi-strip";
 import { createPortal } from "react-dom";
@@ -978,7 +979,7 @@ function ProjectKpiModal({ kpi, tab, onClose, onOpenDetail }: { kpi: KpiDef; tab
                           {p.docket_number ?? p.project_code ?? "—"}
                         </button>
                       </td>
-                      <td className="px-4 py-2.5 max-w-[240px] truncate font-medium">{p.project_name}</td>
+                      <td className="px-4 py-2.5 min-w-[340px] max-w-[520px] whitespace-normal break-words font-medium leading-5">{p.project_name}</td>
                       <td className="px-4 py-2.5 text-xs text-muted-foreground">{p.patent_office_code ?? "—"}</td>
                       <td className="px-4 py-2.5 text-xs">{p.status}</td>
                       <td className={`px-4 py-2.5 text-xs font-mono whitespace-nowrap ${isOverdue ? "text-destructive font-semibold" : "text-muted-foreground"}`}>
@@ -1069,6 +1070,8 @@ export default function Projects() {
   const [activeTab, setActiveTab] = useState("");
   const [page, setPage]           = useState(1);
   const [perPage, setPerPage]     = useState(25);
+  const [sortBy, setSortBy]       = useState<string>("hard_deadline");
+  const [sortDir, setSortDir]     = useState<"asc" | "desc">("asc");
   const [serverTotal, setServerTotal]       = useState(0);
   const [serverLastPage, setServerLastPage] = useState(1);
   const [exporting, setExporting] = useState(false);
@@ -1170,9 +1173,9 @@ export default function Projects() {
   useEffect(() => { if (!stageMenu && !statusMenu) setPickerSearch(""); }, [stageMenu, statusMenu]);
 
 
-  const isClientUser   = ["client", "client_admin"].includes(currentUserRole);
+  const isClientUser   = ["client", "client_admin", "client_finance", "inventor"].includes(currentUserRole);
   const canElevate     = !isClientUser;
-  const canLinkPred    = !isClientUser;
+  const canLinkPred    = ["super_admin", "partner", "director", "manager"].includes(currentUserRole);
 
   // Reference data (clients/users, for name lookups and form dropdowns) doesn't depend on
   // the tab/status/search/page filters below — load it separately so switching tabs or
@@ -1227,6 +1230,8 @@ export default function Projects() {
     if (activeTab) params.set('tab', activeTab);
     if (filterStatus !== 'All') params.set('status', filterStatus);
     if (debouncedSearch) params.set('search', debouncedSearch);
+    params.set('sort_by', sortBy);
+    params.set('sort_dir', sortDir);
     api.getProjectsPaged(params)
       .then((res) => {
         const list = Array.isArray(res) ? res : (res as any).data || [];
@@ -1238,7 +1243,98 @@ export default function Projects() {
       .finally(() => setLoading(false));
   };
 
-  useEffect(() => { loadProjects(roleFilter); }, [roleFilter, activeTab, filterStatus, page, perPage, debouncedSearch]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { loadProjects(roleFilter); }, [roleFilter, activeTab, filterStatus, page, perPage, debouncedSearch, sortBy, sortDir]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const projectColumns: Column<any>[] = [
+    ...(!isClientUser ? [{
+      key: "select", className: "w-8",
+      header: <input type="checkbox" className="rounded border-border" aria-label="Select all on this page"
+        checked={projects.length > 0 && projects.every((p) => selectedIds.includes(p.id))}
+        onChange={(e) => setSelectedIds(e.target.checked ? projects.map((p) => p.id) : [])} />,
+      render: (p: any) => <input type="checkbox" className="rounded border-border" aria-label="Select case" checked={selectedIds.includes(p.id)}
+        onChange={(e) => setSelectedIds((prev) => (e.target.checked ? [...prev, p.id] : prev.filter((id) => id !== p.id)))} />,
+    } satisfies Column<any>] : []),
+    { key: "docket_number", header: "Case ID", sortKey: "docket_number", render: (p) => (
+      <Link href={`/projects/${p.id}`} className="block hover:opacity-75 transition-opacity">
+        <div className="font-mono text-xs text-gold font-semibold underline decoration-dotted underline-offset-2">{p.docket_number ?? p.project_code ?? "—"}</div>
+        {p.docket_number && p.project_code && p.project_code !== p.docket_number && <div className="text-[10px] text-muted-foreground font-mono">{p.project_code}</div>}
+        {p.application_number && <div className="text-[10px] text-muted-foreground font-mono">App: {p.application_number}</div>}
+        {p.docket_trak_ref && p.docket_trak_ref !== p.docket_number && <div className="text-[10px] text-muted-foreground/50 font-mono">DT: {p.docket_trak_ref}</div>}
+      </Link>) },
+    { key: "project_name", header: "Patent Title", sortKey: "project_name", className: "min-w-[340px] max-w-[520px] whitespace-normal", render: (p) => (
+      <>
+        <div className="font-medium whitespace-normal break-words leading-5">{p.project_name}</div>
+        {p.invention_title && p.invention_title.trim() !== (p.project_name ?? "").trim() && <div className="text-xs text-muted-foreground whitespace-normal break-words leading-5">{p.invention_title}</div>}
+      </>) },
+    ...(!isClientUser ? [{
+      key: "circle", header: "Circle", sortKey: "circle",
+      render: (p: any) => (
+        <button title="Toggle circle (A / B)"
+          onClick={async (e) => {
+            e.stopPropagation();
+            const next = p.circle === "A" ? "B" : p.circle === "B" ? null : "A";
+            setProjects((prev) => prev.map((x) => x.id === p.id ? { ...x, circle: next } : x));
+            try { await api.updateProject(p.id, { circle: next } as any); } catch {}
+          }}
+          className={`text-[11px] font-bold w-7 h-7 rounded-full border-2 flex items-center justify-center transition-colors ${
+            p.circle === "A" ? "bg-blue-600 text-white border-blue-600 hover:bg-blue-700" :
+            p.circle === "B" ? "bg-violet-600 text-white border-violet-600 hover:bg-violet-700" :
+            "border-dashed border-border text-muted-foreground hover:border-blue-400 hover:text-blue-500"}`}>
+          {p.circle ?? "—"}
+        </button>),
+    } satisfies Column<any>] : []),
+    { key: "patent_office_code", header: "Country", sortKey: "patent_office_code", render: (p) => p.patent_office_code
+      ? <Badge variant="outline" className="text-[10px] font-mono">{p.patent_office_code}</Badge> : <span className="text-muted-foreground text-xs">—</span> },
+    { key: "filing_date", header: "Filed", sortKey: "filing_date", className: "text-xs text-muted-foreground font-mono whitespace-nowrap", render: (p) => fmtDate(p.filing_date) },
+    { key: "status", header: "Status", sortKey: "status", render: (p) => isClientUser ? (
+      <Badge variant={statusColor(displayStatus(p))} className="text-[10px] whitespace-nowrap">{displayStatus(p)}</Badge>
+    ) : (
+      <button title="Click to change status" onClick={(e) => { e.stopPropagation(); setStatusMenu({ projectId: p.id, rect: (e.currentTarget as HTMLElement).getBoundingClientRect() }); }}>
+        <Badge variant={statusColor(displayStatus(p))} className="text-[10px] whitespace-nowrap cursor-pointer hover:opacity-80 transition-opacity">{displayStatus(p)}</Badge>
+      </button>) },
+    { key: "stage", header: "Workflow Stage", render: (p) => {
+      const stage = activeStage(p);
+      const isLocked = ["Granted", "Refused", "Abandoned"].includes(p.status);
+      if (isClientUser || isLocked) {
+        return <span className={`text-xs ${isLocked ? "text-muted-foreground/40 select-none" : ""}`}>{isLocked ? "—" : <Badge variant="secondary" className="text-[10px] whitespace-nowrap">{stage}</Badge>}</span>;
+      }
+      return (
+        <button title="Click to change stage" onClick={(e) => { e.stopPropagation(); setStageMenu({ projectId: p.id, stages: stagesForProject(p), rect: (e.currentTarget as HTMLElement).getBoundingClientRect() }); }}>
+          <Badge variant="secondary" className="text-[10px] whitespace-nowrap cursor-pointer hover:bg-gold/20 hover:text-gold transition-colors">{stage}</Badge>
+        </button>);
+    } },
+    { key: "hard_deadline", header: "Deadline", sortKey: "hard_deadline", className: "text-xs font-mono whitespace-nowrap", render: (p) => (
+      <span className={p.hard_deadline && new Date(p.hard_deadline) < new Date() ? "text-destructive font-semibold" : "text-muted-foreground"}>{fmtDate(p.hard_deadline)}</span>) },
+    ...(isClientUser ? [{
+      key: "inventors", header: "Inventor", hideBelow: "lg", className: "text-xs text-muted-foreground whitespace-nowrap",
+      render: (p: any) => (p.inventors ?? []).map((inventor: any) => inventor.full_name).filter(Boolean).join(", ") || "—",
+    } satisfies Column<any>] : []),
+    ...(!isClientUser ? [
+      { key: "manager", header: "Client Manager", hideBelow: "lg", className: "text-xs text-muted-foreground whitespace-nowrap", render: (p: any) => managerName(p) },
+      { key: "engineer", header: "Person Responsible", hideBelow: "lg", className: "text-xs text-muted-foreground whitespace-nowrap", render: (p: any) => patentEngineerName(p) },
+    ] satisfies Column<any>[] : []),
+    ...(!isClientUser ? [{
+      key: "actions", header: "Actions",
+      render: (p: any) => (
+        <div className="flex gap-1">
+          <Button size="sm" variant="outline" className="h-7 w-7 p-0 text-blue-500 border-blue-500/30 hover:bg-blue-500/10" title="Raise Invoice"
+            onClick={() => {
+              const isIndian = p.client?.gst_type !== "Export" && (p.client?.nationality ?? "india").toLowerCase() === "india";
+              if (isIndian) router.visit(`/financial?india=invoice&project_id=${p.id}`);
+              else alert("International (USD) invoicing for foreign clients is not yet available. Please raise manually in Financial Suite.");
+            }}><FileText className="h-3 w-3" /></Button>
+          <Button size="sm" variant="outline" className="h-7 w-7 p-0 text-violet-500 border-violet-500/30 hover:bg-violet-500/10" title="Raise Quotation"
+            onClick={() => {
+              const isIndian = p.client?.gst_type !== "Export" && (p.client?.nationality ?? "india").toLowerCase() === "india";
+              if (isIndian) router.visit(`/financial?india=quote&project_id=${p.id}`);
+              else alert("International (USD) quotations for foreign clients are not yet available.");
+            }}><Scroll className="h-3 w-3" /></Button>
+          <Button size="sm" variant="outline" className="h-7 w-7 p-0" title="Edit" onClick={() => openEdit(p)}><Pencil className="h-3 w-3" /></Button>
+          <Button size="sm" variant="outline" title="Delete" className="h-7 w-7 p-0 text-destructive border-destructive/30 hover:bg-destructive/10"
+            onClick={() => { setDelErr(""); setDelTarget(p); }}><Trash2 className="h-3 w-3" /></Button>
+        </div>),
+    } satisfies Column<any>] : []),
+  ];
 
   const sf = (f: keyof PF, v: string | boolean) => setForm((p) => ({ ...p, [f]: v }));
 
@@ -1567,18 +1663,39 @@ export default function Projects() {
                 // the export always covers every match, not just the visible page.
                 const rows = await api.getProjectsExport(params);
                 downloadCSV(`cases-${new Date().toISOString().slice(0, 10)}.csv`,
-                  rows.map((p: any) => ({
-                    "Docket #":       p.docket_number ?? "",
-                    "Patent Title":   p.project_name,
-                    "Country":        p.patent_office_code ?? "",
-                    "Case Type":      p.case_type ?? p.project_type ?? "",
-                    "Filed":          fmtDate(p.filing_date),
-                    "Deadline":       fmtDate(p.hard_deadline),
-                    "Status":         p.status,
-                    "Workflow Stage": activeStage(p),
-                    "Client Manager": managerName(p),
-                    "Person Responsible": patentEngineerName(p),
-                  }))
+                  rows.map((p: any) => {
+                    const day = (v: unknown) => (v ? String(v).slice(0, 10) : "");
+                    const who = (v: unknown) => (v && v !== "—" ? String(v) : "");
+                    return {
+                      "UIN / Docket (blank = auto)": p.docket_number ?? "",
+                      "Invention Title": p.invention_title || p.project_name || "",
+                      "Case Type": p.case_type ?? p.project_type ?? "",
+                      "Patent Office Code": p.patent_office_code ?? "",
+                      "Service Code": p.service_code ?? "",
+                      "Application Number": p.application_number ?? "",
+                      "Technology Field": p.technology_field ?? "",
+                      "Filing Date (YYYY-MM-DD)": day(p.filing_date),
+                      "Target Filing Date (YYYY-MM-DD)": day(p.target_filing_date),
+                      "Hard Deadline (YYYY-MM-DD)": day(p.hard_deadline),
+                      "IDF Received Date (YYYY-MM-DD)": day(p.idf_received_date),
+                      "Advance Payment Date (YYYY-MM-DD)": day(p.advance_payment_date),
+                      "Partial Payment Date (YYYY-MM-DD)": day(p.partial_payment_date),
+                      "Full Payment Date (YYYY-MM-DD)": day(p.full_payment_date),
+                      "Urgency": p.urgency ?? "",
+                      "Status": p.status ?? "",
+                      "Circle (A or B)": p.circle ?? "",
+                      "Client Manager (name or email)": who(managerName(p)),
+                      "Partner (name or email)": who(partnerName(p)),
+                      "Secondary Manager (name or email)": who(p.secondary_manager?.name ?? userName(p.secondary_manager_id)),
+                      "Person Responsible (name or email)": who(patentEngineerName(p)),
+                      "Inventors (names or emails, separated by ;)": "",
+                      "Mark Text (trademarks)": "",
+                      "Mark Type (trademarks)": "",
+                      "Nice Classes (trademarks, e.g. 9, 42)": "",
+                      "Notes": p.notes ?? "",
+                      "Workflow Stage (not imported)": activeStage(p),
+                    };
+                  })
                 );
               } catch (e: any) { alert(e.message ?? "Export failed."); }
               finally { setExporting(false); }
@@ -1764,7 +1881,7 @@ export default function Projects() {
                     <Download className="h-3.5 w-3.5 text-muted-foreground" />
                   </a>
                   <p className="text-[10px] text-muted-foreground mt-1">
-                    Dropdown columns are built in (case type, office, service, urgency, status). Dates use YYYY-MM-DD. See the Reference sheet for code descriptions.
+                    Every field of the New Case form has a column. Leave UIN blank to auto-generate it. Dropdowns are built in; dates use YYYY-MM-DD; people by name or login email. A row with a problem is skipped and listed by row number, the rest still import. The Example and Reference sheets show how.
                   </p>
                 </div>
 
@@ -2015,9 +2132,10 @@ export default function Projects() {
                   <div className="border-2 border-dashed border-border rounded-lg p-6 text-center hover:border-gold/50 transition-colors">
                     <FileSpreadsheet className="h-9 w-9 mx-auto text-muted-foreground mb-2" />
                     <p className="text-sm font-medium mb-1">Select DocketTrak Excel export</p>
-                    <p className="text-xs text-muted-foreground mb-3">The .xlsx exported from DocketTrak (up to 3,000 rows)</p>
+                    <p className="text-xs text-muted-foreground mb-3">The .xlsx, .xls or .csv exported from DocketTrak (up to 3,000 rows)</p>
+                    <a href="/api/projects/docket-import/sample" className="mb-3 inline-flex items-center gap-1 text-xs font-medium text-gold hover:underline"><Download className="h-3 w-3" />Download a sample of the expected columns</a>
                     <input
-                      type="file" accept=".xlsx,.xls" className="hidden" id="docket-file-input"
+                      type="file" accept=".xlsx,.xls,.csv" className="hidden" id="docket-file-input"
                       onChange={(e) => setDocketFile(e.target.files?.[0] ?? null)}
                     />
                     <label htmlFor="docket-file-input">
@@ -2038,8 +2156,9 @@ export default function Projects() {
                     <p className="text-xs text-muted-foreground mb-2">
                       Upload the <span className="font-mono text-foreground">ClientMapping.xlsx</span> with column B filled in to resolve unmatched clients
                     </p>
+                    <a href="/api/projects/docket-import/sample?type=mapping" className="mb-2 inline-flex items-center gap-1 text-xs font-medium text-gold hover:underline"><Download className="h-3 w-3" />Download a sample mapping file</a>
                     <input
-                      type="file" accept=".xlsx,.xls" className="hidden" id="docket-mapping-input"
+                      type="file" accept=".xlsx,.xls,.csv" className="hidden" id="docket-mapping-input"
                       onChange={(e) => setDocketMappingFile(e.target.files?.[0] ?? null)}
                     />
                     <label htmlFor="docket-mapping-input">
@@ -3063,8 +3182,9 @@ export default function Projects() {
 
       {/* ── Table ─────────────────────────────────────────────────────────── */}
       <div className="flex min-h-0 flex-1 flex-col gap-3">
-        {/* Service-code tabs (admin-configurable — Settings → System → Project Tabs) */}
-        <div className="no-scrollbar flex shrink-0 items-center gap-1.5 overflow-x-auto">
+        {/* One compact horizontal filter rail: service tabs, search and status. */}
+        <div className="no-scrollbar flex shrink-0 items-center gap-2 overflow-x-auto pb-0.5">
+          <div className="flex shrink-0 items-center gap-1.5">
           <button onClick={() => { setActiveTab(""); setPage(1); }}
             className={`px-3 h-8 text-xs rounded-md border transition-colors
               ${activeTab === "" ? "bg-gold text-black border-gold font-semibold" : "border-border text-muted-foreground hover:text-foreground"}`}>
@@ -3077,16 +3197,14 @@ export default function Projects() {
               {t.label}
             </button>
           ))}
-        </div>
-
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <div className="relative max-w-sm flex-1">
+          </div>
+          <div className="relative min-w-[220px] max-w-sm flex-1">
             <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               placeholder="Search docket, title, application #, client…"
               value={search} onChange={(e) => setSearch(e.target.value)} className="pl-9" />
           </div>
-          <div className="flex items-center gap-1.5 flex-wrap">
+          <div className="flex shrink-0 items-center gap-1.5">
             {statuses.map((s) => (
               <button key={s} onClick={() => { setFilter(s); setPage(1); }}
                 className={`px-3 h-8 text-xs rounded-md border transition-colors
@@ -3097,227 +3215,17 @@ export default function Projects() {
           </div>
         </div>
 
-        {loading ? (
-          <div className="flex items-center justify-center py-20">
-            <Loader2 className="h-8 w-8 animate-spin text-gold" />
-          </div>
-        ) : (
-          <Card className="flex min-h-[360px] flex-col overflow-hidden fit:min-h-0 fit:flex-1">
-            <CardContent className="flex min-h-0 flex-1 flex-col p-0">
-              <div className="thin-scrollbar min-h-0 flex-1 overflow-auto">
-                <table className="w-full text-sm min-w-[1100px]">
-                  <thead className="table-sticky-head text-xs uppercase tracking-wider text-muted-foreground">
-                    <tr>
-                      {!isClientUser && (
-                        <th className="px-4 py-3 w-8">
-                          <input type="checkbox" className="rounded border-border"
-                            checked={projects.length > 0 && projects.every(p => selectedIds.includes(p.id))}
-                            onChange={(e) => setSelectedIds(e.target.checked ? projects.map(p => p.id) : [])} />
-                        </th>
-                      )}
-                      <th className="px-4 py-3 text-left">Case ID</th>
-                      <th className="px-4 py-3 text-left">Patent Title</th>
-                      {!isClientUser && <th className="px-4 py-3 text-left">Circle</th>}
-                      <th className="px-4 py-3 text-left">Country</th>
-                      <th className="px-4 py-3 text-left">Filed</th>
-                      <th className="px-4 py-3 text-left">Status</th>
-                      <th className="px-4 py-3 text-left">Workflow Stage</th>
-                      <th className="px-4 py-3 text-left">Deadline</th>
-                      <th className="px-4 py-3 text-left">Client Manager</th>
-                      <th className="px-4 py-3 text-left">Person Responsible</th>
-                      {!isClientUser && <th className="px-4 py-3 text-left">Actions</th>}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {projects.map((p) => {
-                      const stage = activeStage(p);
-                      const isOverdue = p.hard_deadline && new Date(p.hard_deadline) < new Date();
-                      return (
-                        <tr key={p.id} className={`border-t border-border hover:bg-muted/30 ${selectedIds.includes(p.id) ? "bg-gold/5" : ""}`}>
-                          {!isClientUser && (
-                            <td className="px-4 py-3 w-8">
-                              <input type="checkbox" className="rounded border-border"
-                                checked={selectedIds.includes(p.id)}
-                                onChange={(e) => setSelectedIds(prev => e.target.checked ? [...prev, p.id] : prev.filter(id => id !== p.id))} />
-                            </td>
-                          )}
-                          <td className="px-4 py-3">
-                            <Link href={`/projects/${p.id}`} className="block hover:opacity-75 transition-opacity">
-                              <div className="font-mono text-xs text-gold font-semibold underline decoration-dotted underline-offset-2">
-                                {p.docket_number ?? p.project_code ?? "—"}
-                              </div>
-                              {p.docket_number && p.project_code && p.project_code !== p.docket_number && (
-                                <div className="text-[10px] text-muted-foreground font-mono">{p.project_code}</div>
-                              )}
-                              {(p as any).docket_trak_ref && (p as any).docket_trak_ref !== p.docket_number && (
-                                <div className="text-[10px] text-muted-foreground/50 font-mono">DT: {(p as any).docket_trak_ref}</div>
-                              )}
-                            </Link>
-                          </td>
-                          <td className="px-4 py-3 max-w-[200px]">
-                            <div className="font-medium truncate">{p.project_name}</div>
-                            {p.invention_title && p.invention_title.trim() !== (p.project_name ?? "").trim() && (
-                              <div className="text-xs text-muted-foreground truncate">{p.invention_title}</div>
-                            )}
-                          </td>
-                          {!isClientUser && (
-                            <td className="px-4 py-3">
-                              <button
-                                title="Toggle circle (A / B)"
-                                onClick={async (e) => {
-                                  e.stopPropagation();
-                                  const next = p.circle === "A" ? "B" : p.circle === "B" ? null : "A";
-                                  setProjects((prev) => prev.map((x) => x.id === p.id ? { ...x, circle: next } : x));
-                                  try { await api.updateProject(p.id, { circle: next } as any); } catch {}
-                                }}
-                                className={`text-[11px] font-bold w-7 h-7 rounded-full border-2 flex items-center justify-center transition-colors ${
-                                  p.circle === "A" ? "bg-blue-600 text-white border-blue-600 hover:bg-blue-700" :
-                                  p.circle === "B" ? "bg-violet-600 text-white border-violet-600 hover:bg-violet-700" :
-                                  "border-dashed border-border text-muted-foreground hover:border-blue-400 hover:text-blue-500"
-                                }`}
-                              >
-                                {p.circle ?? "—"}
-                              </button>
-                            </td>
-                          )}
-                          <td className="px-4 py-3">
-                            {p.patent_office_code
-                              ? <Badge variant="outline" className="text-[10px] font-mono">{p.patent_office_code}</Badge>
-                              : <span className="text-muted-foreground text-xs">—</span>}
-                          </td>
-                          <td className="px-4 py-3 text-xs text-muted-foreground font-mono whitespace-nowrap">
-                            {fmtDate(p.filing_date)}
-                          </td>
-                          <td className="px-4 py-3">
-                            {isClientUser ? (
-                              <Badge variant={statusColor(displayStatus(p))} className="text-[10px] whitespace-nowrap">
-                                {displayStatus(p)}
-                              </Badge>
-                            ) : (
-                              <button
-                                title="Click to change status"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                                  setStatusMenu({ projectId: p.id, rect });
-                                }}
-                              >
-                                <Badge variant={statusColor(displayStatus(p))} className="text-[10px] whitespace-nowrap cursor-pointer hover:opacity-80 transition-opacity">
-                                  {displayStatus(p)}
-                                </Badge>
-                              </button>
-                            )}
-                          </td>
-                          <td className="px-4 py-3">
-                            {(() => {
-                              const isLocked = ['Granted', 'Refused', 'Abandoned'].includes(p.status);
-                              if (isClientUser || isLocked) {
-                                return (
-                                  <span className={`text-xs ${isLocked ? 'text-muted-foreground/40 select-none' : ''}`}>
-                                    {isLocked ? '—' : <Badge variant="secondary" className="text-[10px] whitespace-nowrap">{stage}</Badge>}
-                                  </span>
-                                );
-                              }
-                              return (
-                                <button
-                                  title="Click to change stage"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                                    const stages = stagesForProject(p);
-                                    setStageMenu({ projectId: p.id, stages, rect });
-                                  }}
-                                >
-                                  <Badge variant="secondary" className="text-[10px] whitespace-nowrap cursor-pointer hover:bg-gold/20 hover:text-gold transition-colors">
-                                    {stage}
-                                  </Badge>
-                                </button>
-                              );
-                            })()}
-                          </td>
-                          <td className={`px-4 py-3 text-xs font-mono whitespace-nowrap ${isOverdue ? "text-destructive font-semibold" : "text-muted-foreground"}`}>
-                            {fmtDate(p.hard_deadline)}
-                          </td>
-                          <td className="px-4 py-3 text-xs text-muted-foreground whitespace-nowrap">
-                            {managerName(p)}
-                          </td>
-                          <td className="px-4 py-3 text-xs text-muted-foreground whitespace-nowrap">
-                            {patentEngineerName(p)}
-                          </td>
-                          {!isClientUser && (
-                            <td className="px-4 py-3">
-                              <div className="flex gap-1">
-                                <Button size="sm" variant="outline" className="h-7 w-7 p-0 text-blue-500 border-blue-500/30 hover:bg-blue-500/10" title="Raise Invoice"
-                                  onClick={() => {
-                                    const isIndian = p.client?.gst_type !== "Export" && (p.client?.nationality ?? "india").toLowerCase() === "india";
-                                    if (isIndian) router.visit(`/financial?india=invoice&project_id=${p.id}`);
-                                    else alert("International (USD) invoicing for foreign clients is not yet available. Please raise manually in Financial Suite.");
-                                  }}>
-                                  <FileText className="h-3 w-3" />
-                                </Button>
-                                <Button size="sm" variant="outline" className="h-7 w-7 p-0 text-violet-500 border-violet-500/30 hover:bg-violet-500/10" title="Raise Quotation"
-                                  onClick={() => {
-                                    const isIndian = p.client?.gst_type !== "Export" && (p.client?.nationality ?? "india").toLowerCase() === "india";
-                                    if (isIndian) router.visit(`/financial?india=quote&project_id=${p.id}`);
-                                    else alert("International (USD) quotations for foreign clients are not yet available.");
-                                  }}>
-                                  <Scroll className="h-3 w-3" />
-                                </Button>
-                                <Button size="sm" variant="outline" className="h-7 w-7 p-0" title="Edit" onClick={() => openEdit(p)}>
-                                  <Pencil className="h-3 w-3" />
-                                </Button>
-                                <Button size="sm" variant="outline" title="Delete"
-                                  className="h-7 w-7 p-0 text-destructive border-destructive/30 hover:bg-destructive/10"
-                                  onClick={() => { setDelErr(""); setDelTarget(p); }}>
-                                  <Trash2 className="h-3 w-3" />
-                                </Button>
-                              </div>
-                            </td>
-                          )}
-                        </tr>
-                      );
-                    })}
-                    {projects.length === 0 && (
-                      <tr>
-                        <td colSpan={10} className="px-4 py-12 text-center text-muted-foreground">
-                          {serverTotal === 0 && !activeTab && filterStatus === "All" && !debouncedSearch
-                            ? "No cases yet. Create your first case above."
-                            : "No cases match your search."}
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-                {/* Pagination bar */}
-                {serverTotal > 0 && (
-                  <div className="sticky bottom-0 left-0 z-10 flex items-center justify-between border-t border-border bg-background/90 px-4 py-2 text-xs text-muted-foreground backdrop-blur">
-                    <span>Showing {Math.min((page-1)*perPage+1, serverTotal)}–{Math.min(page*perPage, serverTotal)} of {serverTotal}</span>
-                    <div className="flex items-center gap-3">
-                      <span>Rows per page:</span>
-                      {[10,25,50].map(n=>(
-                        <button key={n} onClick={()=>{setPerPage(n);setPage(1);}}
-                          className={`px-2 py-0.5 rounded border text-xs transition-colors ${perPage===n?"border-gold text-gold bg-gold/10":"border-border hover:border-gold/40"}`}>
-                          {n}
-                        </button>
-                      ))}
-                      <div className="flex items-center gap-1 ml-2">
-                        <button disabled={page===1} onClick={()=>setPage(p=>p-1)}
-                          className="px-2 py-0.5 rounded border border-border disabled:opacity-40 hover:bg-muted/40">‹</button>
-                        {Array.from({length:Math.min(5,totalPages)},(_,i)=>{
-                          const pg = totalPages<=5 ? i+1 : page<=3 ? i+1 : page>=totalPages-2 ? totalPages-4+i : page-2+i;
-                          return <button key={pg} onClick={()=>setPage(pg)}
-                            className={`px-2 py-0.5 rounded border text-xs ${pg===page?"border-gold bg-gold/10 text-gold":"border-border hover:bg-muted/40"}`}>{pg}</button>;
-                        })}
-                        <button disabled={page===totalPages} onClick={()=>setPage(p=>p+1)}
-                          className="px-2 py-0.5 rounded border border-border disabled:opacity-40 hover:bg-muted/40">›</button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </CardContent>
-          </Card>
-        )}
+        <DataTable3D<any> mode="server" rows={projects} total={serverTotal} loading={loading} densityKey="projects"
+          query={{ page, perPage, sortBy, sortDir, search: "" }}
+          onQuery={(n) => {
+            if (n.perPage !== undefined) setPerPage(n.perPage);
+            if (n.sortBy) setSortBy(n.sortBy);
+            if (n.sortDir !== undefined) setSortDir(n.sortDir);
+            if (n.page !== undefined) setPage(n.page);
+          }}
+          rowKey={(p) => p.id} rowClassName={(p) => (selectedIds.includes(p.id) ? "bg-gold/5" : undefined)}
+          empty={serverTotal === 0 && !activeTab && filterStatus === "All" && !debouncedSearch ? "No cases yet. Create your first case above." : "No cases match your search."}
+          columns={projectColumns} />
       </div>
       </div>
       </FitPage>
@@ -3740,7 +3648,7 @@ export default function Projects() {
         </div>
       )}
       {backfillNotice && backfillNotice.length > 0 && (
-        <div className="fixed bottom-4 right-4 z-[100] max-w-sm rounded-md border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-700 shadow-lg dark:text-emerald-400">
+        <div className="fixed bottom-24 right-4 z-[100] max-w-sm rounded-md border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-700 shadow-lg dark:text-emerald-400">
           <div className="flex items-start justify-between gap-2">
             <p>
               Application number also applied to: <span className="font-mono font-semibold">{backfillNotice.join(", ")}</span>

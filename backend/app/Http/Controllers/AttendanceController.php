@@ -48,6 +48,9 @@ class AttendanceController extends Controller
         if (! $employee) {
             return response()->json(['message' => 'No employee profile linked to your account. Contact HR.'], 422);
         }
+        if (! in_array($employee->employment_status, ['Active', 'On Probation'], true)) {
+            return response()->json(['message' => 'Only active employees can clock in.'], 403);
+        }
 
         $today       = $this->istToday();
         $now         = $this->istNow()->format('H:i:s');
@@ -113,10 +116,13 @@ class AttendanceController extends Controller
         if (! $employee) {
             return response()->json(['message' => 'No employee profile linked to your account.'], 422);
         }
+        if (! in_array($employee->employment_status, ['Active', 'On Probation'], true)) {
+            return response()->json(['message' => 'Only active employees can clock out.'], 403);
+        }
 
         $logs = Attendance::where('employee_id', $employee->id)
+            ->whereDate('attendance_date', $this->istToday())
             ->orderBy('attendance_date', 'desc')
-            ->take(3)
             ->get();
 
         $log = null;

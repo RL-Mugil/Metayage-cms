@@ -75,15 +75,22 @@ class PaymentsReceived
         }
 
         // Marked paid in the portal and not yet recorded in Zoho.
-        $portal = RegisterPayment::cash()->where('source', 'portal')->where('zoho_payment_id', 'like', 'portal:%')
-            ->with('invoice:id,invoice_uin,client_id')->get();
+        $portal = RegisterPayment::cash()->where('source', 'portal')->where(fn ($q) => $q->where('zoho_payment_id', 'like', 'portal:%')->orWhere('zoho_payment_id', 'like', 'razorpay:%'))
+            ->with('invoice:id,invoice_uin,client_id,type,total_bcy,invoice_amount,converted_invoice_id')->get();
         foreach ($portal as $p) {
             if ($allowed !== null && ! isset($allowed[$p->patent_invoice_in_id])) {
                 continue;
             }
-            $rows->push($this->row($p->zoho_payment_id, 'Marked in portal', $p->payment_date?->toDateString(), $clients[$p->invoice?->client_id] ?? null, null,
+            $row = $this->row($p->zoho_payment_id, str_starts_with((string) $p->zoho_payment_id, 'razorpay:') ? 'Razorpay' : 'Marked in portal', $p->payment_date?->toDateString(), $clients[$p->invoice?->client_id] ?? null, null,
                 $p->payment_mode, $p->reference, (float) $p->amount_bcy, 'INR',
-                [['invoice_id' => $p->patent_invoice_in_id, 'invoice' => $p->invoice?->invoice_uin, 'amount' => (float) $p->amount_bcy, 'tds' => 0.0]], 0.0, collect(), 'portal'));
+                [['invoice_id' => $p->patent_invoice_in_id, 'invoice' => $p->invoice?->invoice_uin, 'amount' => (float) $p->amount_bcy, 'tds' => 0.0]], 0.0, collect(), 'portal');
+            $row['reversible'] = str_starts_with((string) $p->zoho_payment_id, 'razorpay:');
+            $row['gateway_payment_id'] = $row['reversible'] ? substr((string) $p->zoho_payment_id, strlen('razorpay:')) : null;
+            if ($p->invoice?->type === 'quote' && ! $p->invoice?->converted_invoice_id) {
+                $row['portal_quote_action'] = ['id' => $p->invoice->id, 'number' => $p->invoice->invoice_uin ?: "Q-{$p->invoice->id}",
+                    'amount' => (float) $p->amount_bcy];
+            }
+            $rows->push($row);
         }
 
         return $rows->sortByDesc(fn ($r) => $r['date'].'|'.$r['number'])->values();

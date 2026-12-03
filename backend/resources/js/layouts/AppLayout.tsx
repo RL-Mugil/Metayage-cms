@@ -12,8 +12,10 @@ import { api } from "@/lib/api-client";
 import type { SearchResult } from "@/lib/api-client";
 import { toast } from "sonner";
 import { Toaster } from "@/components/ui/sonner";
+import { AiChatWidget } from "@/components/ai/ai-chat-widget";
 import echo from "@/lib/echo";
 import { CommandPalette } from "@/components/command-palette";
+import { GuidedTour, TourRestartIcon } from "@/components/guided-tour";
 
 interface Props {
   children: ReactNode;
@@ -40,6 +42,7 @@ const SHORTCUTS = [
     group: "Search",
     items: [
       { keys: ["Ctrl", "K"],  label: "Open the command palette" },
+      { keys: ["Ctrl", "J"],  label: "Open the AI Assistant chat" },
       { keys: ["/"],           label: "Focus global search (when not in a text field)" },
       { keys: ["↑", "↓"],     label: "Navigate search results" },
       { keys: ["Enter"],       label: "Open selected result" },
@@ -87,7 +90,10 @@ export default function AppLayout({ children }: Props) {
   // ── Help modal ──
   const [helpOpen, setHelpOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [tourRequest, setTourRequest] = useState(0);
   const isPortalUser = ["client", "client_admin", "client_finance", "inventor"].includes(props.auth?.user?.role ?? "");
+  const currentPath = String(props.url ?? (typeof window !== "undefined" ? window.location.pathname : "/")).split("?")[0] || "/";
+  const tourUserKey = String(props.auth?.user?.id ?? props.auth?.user?.role ?? "anonymous");
 
   // Bell polling (fallback for reconnect scenarios)
   useEffect(() => {
@@ -105,12 +111,12 @@ export default function AppLayout({ children }: Props) {
   useEffect(() => {
     if (!authUserId) return;
     try {
-      const channel = echo.channel(`user.${authUserId}`);
+      const channel = echo.private(`user.${authUserId}`);
       channel.listen(".notification", (e: { title: string; body: string }) => {
         setNotifCount(c => c + 1);
         toast(e.title, { description: e.body });
       });
-      return () => { echo.leaveChannel(`user.${authUserId}`); };
+      return () => { echo.leave(`user.${authUserId}`); };
     } catch { /* Reverb not configured — fall back to polling silently */ }
   }, [authUserId]);
 
@@ -237,6 +243,9 @@ export default function AppLayout({ children }: Props) {
                 onFocus={() => { if (results.length) setOpen(true); }}
                 onKeyDown={handleKeyDown}
                 placeholder="Search matters, clients, invoices… (/ · Ctrl+K for commands)"
+                data-tour="global-search"
+                data-tour-label="Global search"
+                data-tour-description="Search the records you are allowed to access, including matters, clients, invoices, and tasks."
                 className="h-9 pl-9 pr-8 bg-secondary/60 border-transparent focus-visible:bg-background"
               />
               {query && (
@@ -289,13 +298,13 @@ export default function AppLayout({ children }: Props) {
               <EnvBadge />
 
               {/* Help button */}
-              <Button variant="ghost" size="icon" onClick={() => setHelpOpen(true)} aria-label="Keyboard shortcuts">
+              <Button variant="ghost" size="icon" onClick={() => setHelpOpen(true)} aria-label="Help and guided tour" data-tour="help-menu" data-tour-label="Help and guided tour" data-tour-description="Open keyboard shortcuts or restart the guided tour for this page.">
                 <HelpCircle className="h-4 w-4" />
               </Button>
 
               {/* Bell */}
               <Button variant="ghost" size="icon" className="relative" asChild>
-                <Link href="/notifications" aria-label="Notifications">
+                <Link href="/notifications" aria-label="Notifications" data-tour="notifications" data-tour-label="Notifications" data-tour-description="Open your notifications, including payment, deadline, task, message, approval, and system updates.">
                   <Bell className="h-4 w-4" />
                   {notifCount > 0 && (
                     <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-gold px-1 text-[10px] font-semibold text-black">
@@ -306,7 +315,7 @@ export default function AppLayout({ children }: Props) {
               </Button>
 
               {/* User avatar → Settings */}
-              <Link href="/settings" aria-label="Profile settings" title={`${props.auth?.user?.name ?? "Profile"} · Settings`}>
+              <Link href="/settings" aria-label="Profile settings" title={`${props.auth?.user?.name ?? "Profile"} · Settings`} data-tour="profile-settings" data-tour-label="Profile settings" data-tour-description="Open your profile and permitted account settings.">
                 {props.auth?.user?.avatar_url ? (
                   <img
                     src={props.auth.user.avatar_url}
@@ -323,17 +332,24 @@ export default function AppLayout({ children }: Props) {
           </header>
 
           <main className="surface-mesh flex-1 min-w-0">{children}</main>
-          <Toaster position="bottom-right" richColors />
+          <Toaster position="bottom-center" richColors />
         </div>
       </div>
+
+      <AiChatWidget />
+      <GuidedTour pageKey={currentPath} userKey={tourUserKey} request={tourRequest} />
 
       {/* ── Help / keyboard shortcuts modal ── */}
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} isClient={isPortalUser} />
       <Dialog open={helpOpen} onOpenChange={setHelpOpen}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Keyboard shortcuts</DialogTitle>
+            <DialogTitle>Help and keyboard shortcuts</DialogTitle>
           </DialogHeader>
+          <Button variant="outline" className="w-full justify-start" onClick={() => { setHelpOpen(false); setTourRequest((value) => value + 1); }}>
+            <TourRestartIcon />
+            Take this page tour again
+          </Button>
           <div className="space-y-5 pt-1 max-h-[60vh] overflow-y-auto pr-1">
             {SHORTCUTS.map(({ group, items }) => (
               <div key={group}>

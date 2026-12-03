@@ -272,7 +272,7 @@ class ClientPortalUsers
      * Change a login's designation (and so its access). An inventor login stays an inventor; a
      * login cannot change its own designation (another admin or the firm does).
      */
-    public function changeDesignation(Client $client, User $user, \App\Models\ClientDesignation $designation, User $actor, ?string $ip = null): array
+    public function changeDesignation(Client $client, User $user, \App\Models\ClientDesignation $designation, User $actor, ?string $ip = null, array $data = []): array
     {
         if (! $this->belongsTo($client, $user)) {
             throw ValidationException::withMessages(['user' => 'This user is not linked to this client.']);
@@ -280,14 +280,32 @@ class ClientPortalUsers
         if ($actor->id === $user->id) {
             throw ValidationException::withMessages(['user' => 'You cannot change your own access. Ask another admin or the firm.']);
         }
-        if ((bool) $designation->is_inventor !== ($user->role === 'inventor')) {
+        if ((bool) $designation->is_inventor !== ($user->role === 'inventor') && ! $designation->is_inventor) {
             throw ValidationException::withMessages(['designation' => 'An inventor login keeps the Inventor designation; other logins cannot become inventors here.']);
         }
+        if ($designation->is_inventor && $user->role !== 'inventor') {
+            if ((int) $client->portal_user_id === (int) $user->id) {
+                throw ValidationException::withMessages(['designation' => 'The primary Manager login cannot be converted to an Inventor. Add a separate Inventor login.']);
+            }
+            $particulars = self::inventorParticulars($data);
+        } else {
+            $particulars = [];
+        }
         $before = ['role' => $user->role, 'designation_id' => $user->client_designation_id];
-        DB::transaction(function () use ($client, $user, $designation, $actor, $ip, $before) {
+        DB::transaction(function () use ($client, $user, $designation, $actor, $ip, $before, $particulars) {
             $user->role = \App\Support\ClientAccess::roleFor((array) $designation->permissions, (bool) $designation->is_inventor);
             $user->client_designation_id = $designation->id;
             $user->save();
+            if ($designation->is_inventor && $before['role'] !== 'inventor') {
+                Inventor::create($particulars + [
+                    'client_id' => $client->id,
+                    'full_name' => $user->name,
+                    'email' => $user->email,
+                    'phone' => $user->mobile,
+                    'user_id' => $user->id,
+                    'created_by_id' => $actor->id,
+                ]);
+            }
             ClientContact::where('client_id', $client->id)->whereRaw('LOWER(email) = ?', [strtolower($user->email)])
                 ->update(['designation' => $designation->name, 'title' => $designation->name]);
             AuditLog::create(['user_id' => $actor->id, 'action' => 'portal_user_access_changed', 'subject_type' => 'Client', 'subject_id' => $client->id,

@@ -145,6 +145,8 @@ class ActionItemService
         // Nth year") no longer contain the word "Renewal", so the RNF/REN service-code
         // check is now the only reliable signal here, not the str_contains fallback.
         $isRenewal = str_contains($stageName, 'Renewal') || in_array($svcCode, ['RNF', 'REN'], true);
+        $owner = $this->ownerFor($stageName, $svcCode, $isRenewal);
+        $service = \App\Support\ServiceExplainer::for($svcCode, $p->patent_office_code) ?? \App\Support\ServiceExplainer::fromDocket($p->docket_number);
 
         return [
             'id' => $p->id,
@@ -160,23 +162,45 @@ class ActionItemService
             'patent_office_code' => $p->patent_office_code,
             'pending_action' => $pendingAction,
             'is_renewal' => $isRenewal,
-            'owner' => $this->ownerFor($stageName, $svcCode, $isRenewal),
+            'owner' => $owner,
+            // Who has to act next, in the words each side reads: 'you' (the client) or 'us' (the firm).
+            'waiting_on' => $owner === 'client' ? 'you' : 'us',
+            // What the service is and why it is being done, in plain words (the docket alone means nothing to a client).
+            'service_label' => $service['label'] ?? null,
+            'service_what' => $service['what'] ?? null,
+            'service_why' => $service['why'] ?? null,
+            'office_name' => $service['office'] ?? null,
             'finance_relevant' => $isRenewal,
             'action_target' => $this->actionTarget($p, $stageName, $svcCode, $pendingAction, $isRenewal),
-            'plain_status' => $this->plainStatus($p, $stageName, $pendingAction, $isRenewal, $this->ownerFor($stageName, $svcCode, $isRenewal)),
+            'plain_status' => $this->plainStatus($p, $stageName, $pendingAction, $isRenewal, $owner, $service['label'] ?? null),
         ];
     }
 
+    /**
+     * Who the case's next step is with ('client' or 'internal'), from its current step. The project must have its
+     * 'In Progress' stages loaded. Used by DeadlineRisk to give a deadline the owner of its case.
+     */
+    public function ownerOfProject(Project $p): string
+    {
+        $stage = $p->relationLoaded('stages') ? $p->stages->first() : null;
+        $svcCode = strtoupper($p->service_code ?? substr($p->docket_number ?? '', -3));
+        $stageName = $stage?->stage_name ?? '';
+        $isRenewal = str_contains($stageName, 'Renewal') || in_array($svcCode, ['RNF', 'REN'], true);
+
+        return $this->ownerFor($stageName, $svcCode, $isRenewal);
+    }
+
     /** One plain sentence a client understands: where the case is and who acts next. */
-    public function plainStatus(Project $p, string $stageName, string $pendingAction, bool $isRenewal, ?string $owner): string
+    public function plainStatus(Project $p, string $stageName, string $pendingAction, bool $isRenewal, ?string $owner, ?string $service = null): string
     {
         $due = $p->hard_deadline ? ' (due '.\Carbon\Carbon::parse($p->hard_deadline)->format('j M Y').')' : '';
         $action = lcfirst(trim($pendingAction));
+        $for = $service ? ' for '.lcfirst($service) : '';
         if ($isRenewal) {
             return "The renewal fee is due{$due}. Approve it to keep the patent in force.";
         }
         if ($owner === 'client') {
-            return "Waiting for you: {$action}{$due}.";
+            return "Waiting for you{$for}: {$action}{$due}. We continue as soon as we hear from you.";
         }
         if (str_contains($action, 'fer') || str_contains($action, 'examination') || str_contains($action, 'office action')) {
             return "The patent office has raised objections. We are preparing the response{$due}.";
@@ -188,8 +212,9 @@ class ActionItemService
             return 'Your patent has been granted.';
         }
         $stage = $stageName !== '' ? lcfirst($stageName) : $action;
+        $what = $service ? lcfirst($service) : 'this matter';
 
-        return "We are working on it — current step: {$stage}{$due}.";
+        return "Nothing is needed from you right now. Our team is working on {$what}; the current step is {$stage}{$due}.";
     }
 
     /**
