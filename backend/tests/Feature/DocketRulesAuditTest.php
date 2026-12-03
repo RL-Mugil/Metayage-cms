@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Client;
 use App\Models\PatentApplication;
+use App\Models\Project;
 use App\Models\RenewalSchedule;
 use App\Support\DocketRules;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -86,7 +87,7 @@ class DocketRulesAuditTest extends TestCase
         $client = Client::create(['client_code' => '941M', 'client_type' => 'organization', 'legal_name' => 'Ca Co', 'company_name' => 'Ca Co', 'nationality' => 'India', 'status' => 'Active']);
         $filing = now()->subMonths(10)->startOfDay();
         $app = PatentApplication::create(['client_id' => $client->id, 'application_number' => 'CA3100001', 'jurisdiction' => 'CA', 'legal_status' => 'Pending', 'title' => 'T', 'filing_date' => $filing]);
-        AppModelsProject::create(['client_id' => $client->id, 'project_name' => 'T', 'project_code' => 'PRJ-2026-97001', 'docket_number' => '941M001CANPV', 'invention_number' => '001',
+        Project::create(['client_id' => $client->id, 'project_name' => 'T', 'project_code' => 'PRJ-2026-97001', 'docket_number' => '941M001CANPV', 'invention_number' => '001',
             'project_type' => 'Patent', 'service_code' => 'NPV', 'patent_office_code' => 'CA', 'status' => 'In Progress', 'patent_application_id' => $app->id]);
 
         $this->artisan('renewals:sync-calendars', ['--dry-run' => true])->assertSuccessful();
