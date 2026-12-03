@@ -566,7 +566,7 @@ class ModuleActionsTest extends TestCase
         // The general employee editor no longer sets pay: a change goes through a salary revision (Salary management, with approval).
         $this->putJson('/api/hrms/employees/' . $emp->id, [
             'base_pay_monthly' => 999999,
-            'hra_monthly' => 999999,
+            'hra_monthly' => 1000,
         ])->assertOk();
         $this->assertNull(\DB::table('employees')->where('id', $emp->id)->value('base_pay_monthly'), 'the editor must not bypass a salary revision');
 

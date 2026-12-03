@@ -266,6 +266,7 @@ class PayrollProcessingTest extends TestCase
 
         $slip = PayrollRun::find($runId)->payslips()->first();
 
+        \Illuminate\Support\Facades\DB::table('system_settings')->updateOrInsert(['key' => 'payroll_lop_enabled'], ['value' => 'true']);   // LOP is a firm switch, off by default
         // By design (see PayrollController::updatePayslip) payroll roles may correct a run after approval.
         $this->putJson("/api/payroll/payslips/{$slip->id}", ['lop_days' => 5])->assertOk();
 
