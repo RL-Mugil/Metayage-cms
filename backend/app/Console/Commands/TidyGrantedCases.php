@@ -19,6 +19,9 @@ class TidyGrantedCases extends Command
     protected $signature = 'patents:tidy-granted-cases {--dry-run : Report only}';
     protected $description = 'Clear placeholder stage dates and elapsed third-party windows on cases with a corrected grant date';
 
+    /** Indian-only grant deadlines that were generated on foreign cases by mistake. */
+    private const INDIA_ONLY = ['Accumulated Renewal Fees Due', 'First Form 27 Statement of Working Due'];
+
     private const WINDOWS = ['Post-grant review window closes (third parties)', 'Post-Grant Opposition Window Closes'];
 
     public function handle(): int
@@ -39,7 +42,7 @@ class TidyGrantedCases extends Command
             }
             $ss = $project->stages()->get()->filter(fn ($s) => ($s->actual_end_at && $s->end_source !== 'manual' && $s->actual_end_at->toDateString() > $grantDate)
                 || ($s->actual_start_at && $s->start_source !== 'manual' && $s->actual_start_at->toDateString() > $grantDate));
-            $ws = DocketDeadline::where('project_id', $project->id)->where('status', 'Open')->whereDate('due_date', '<', now())->whereIn('title', self::WINDOWS)->get();
+            $ws = DocketDeadline::where('project_id', $project->id)->where('status', 'Open')->whereDate('due_date', '<', now())->whereIn('title', strtoupper((string) $project->patent_office_code) === 'IN' ? self::WINDOWS : array_merge(self::WINDOWS, self::INDIA_ONLY))->get();
             if ($ss->isEmpty() && $ws->isEmpty()) {
                 continue;
             }
@@ -61,7 +64,7 @@ class TidyGrantedCases extends Command
                     $s->update($c);
                 }
                 foreach ($ws as $d) {
-                    $d->update(['status' => 'Waived', 'notes' => trim(($d->notes ? $d->notes."\n" : '').'Third-party window elapsed; no action by us. Closed after the grant date was corrected from the public record.')]);
+                    $d->update(['status' => 'Waived', 'notes' => trim(($d->notes ? $d->notes."\n" : '').'Waived: not applicable (third-party window already elapsed, or an Indian-only rule generated on a '.$project->patent_office_code.' case). Closed after the grant date was corrected from the public record.')]);
                 }
                 AuditLog::create(['user_id' => null, 'action' => 'update', 'subject_type' => 'Project', 'subject_id' => $project->id,
                     'metadata' => ['source' => 'patents:tidy-granted-cases', 'docket' => $project->docket_number, 'stage_dates_cleared' => $ss->pluck('stage_name')->all(), 'windows_waived' => $ws->pluck('id')->all()],

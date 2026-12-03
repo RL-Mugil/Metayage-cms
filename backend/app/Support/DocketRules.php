@@ -106,6 +106,11 @@ class DocketRules
         if ($jurisdiction === 'US') {
             return self::usDeadlinesFor($eventType, $eventDate, $app);
         }
+        // Grant deadlines below (renewal accumulation, Form 27, S.25 opposition) are Indian Patent Act rules; a grant at any other
+        // office (EP, KR, GB, EA ...) must not inherit them. Other offices' own rules are not built in, so nothing is generated.
+        if ($eventType === 'granted' && $jurisdiction !== 'IN') {
+            return [];
+        }
         $priority = $app?->priority_date ? Carbon::parse($app->priority_date) : null;
 
         return match ($eventType) {
@@ -524,6 +529,9 @@ class DocketRules
             }
 
             return;
+        }
+        if ($jurisdiction !== 'IN') {
+            return; // the schedule below is India's S.53 / Rule 80; other offices have their own fee rules
         }
         if (!$app->filing_date) {
             return;
