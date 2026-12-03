@@ -165,8 +165,24 @@ const BRAND_LOGOS: Record<string, () => JSX.Element> = {
   qb:       LogoQuickBooks,
 };
 
+// Logos that ship as image files (public/images/integrations). Anthropic's mark is dark, so it sits on the white tile like the others.
+const IMAGE_LOGOS: Record<string, string> = {
+  anthropic: "/images/integrations/anthropic.svg",
+  claude_mcp: "/images/integrations/claude.svg",
+  groq: "/images/integrations/groq.png",
+  api_setu: "/images/integrations/api-setu.png",
+  digilocker: "/images/integrations/digilocker.png",
+};
+
 function IntegrationLogo({ slug, initials, color }: { slug: string; initials: string; color: string }) {
   const Logo = BRAND_LOGOS[slug];
+  if (!Logo && IMAGE_LOGOS[slug]) {
+    return (
+      <div className="h-12 w-12 rounded-xl bg-white border border-border flex items-center justify-center flex-shrink-0 shadow-sm">
+        <img src={IMAGE_LOGOS[slug]} alt="" className="h-7 w-7 object-contain" />
+      </div>
+    );
+  }
   if (Logo) {
     return (
       <div className="h-12 w-12 rounded-xl bg-white border border-border flex items-center justify-center flex-shrink-0 shadow-sm">
