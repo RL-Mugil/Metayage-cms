@@ -49,7 +49,8 @@ class ImportTemplatesTest extends TestCase
         $path = tempnam(sys_get_temp_dir(), 'tpl').'.xlsx';
         file_put_contents($path, $response->streamedContent() ?: $response->getContent());
         $book = \PhpOffice\PhpSpreadsheet\IOFactory::load($path);
-        $this->assertSame(['Cases', 'Example', 'Reference', 'Lists'], $book->getSheetNames());
+        $this->assertSame('Cases', $book->getSheetNames()[0]);                                       // the sheet to fill in comes first
+        $this->assertEqualsCanonicalizing(['Cases', 'Example', 'Reference', 'Lists'], $book->getSheetNames());
         $headers = array_values(array_filter($book->getSheetByName('Cases')->rangeToArray('A1:Z1', null, true, true, false)[0]));
         $this->assertSame(array_values(ProjectImportController::COLUMNS), $headers);
         foreach (['Circle', 'Client Manager', 'Partner', 'Secondary Manager', 'Person Responsible', 'Inventors', 'Mark Text', 'Mark Type', 'Nice Classes', 'Hard Deadline', 'Notes'] as $needle) {
@@ -117,7 +118,7 @@ class ImportTemplatesTest extends TestCase
 
         $result = $this->post('/api/clients/import', ['file' => $file], ['Accept' => 'application/json'])->assertOk()->json();
 
-        $this->assertSame(1, $result['imported']);
+        $this->assertSame(1, $result['imported'], 'import result: '.json_encode($result));
         $this->assertSame(2, $result['skipped']);
         $this->assertTrue(collect($result['errors'])->contains(fn ($e) => str_starts_with($e, 'Row 3:')));
         $this->assertTrue(collect($result['errors'])->contains(fn ($e) => str_starts_with($e, 'Row 4:') && str_contains($e, 'ghost@nowhere.test')));

@@ -75,36 +75,38 @@ class AiStreamTest extends TestCase
         $this->assertDatabaseHas('audit_logs', ['action' => 'ai_query']);
     }
 
-    public function test_a_rate_limited_key_rests_and_the_next_key_answers(): void
+    public function test_a_staff_429_rests_the_key_and_one_bounded_retry_answers_on_the_same_key(): void
     {
+        // Staff use only the first key (keys 2-4 are reserved for client logins), so there is no other key to fail over to.
         $this->saveKeys('groq', ['gsk_one', 'gsk_two']);
-        Http::fake(function ($request) {
-            return $request->hasHeader('Authorization', 'Bearer gsk_one')
-                ? Http::response(['error' => 'rate limit'], 429, ['Retry-After' => '20'])
-                : Http::response($this->groqBody(['Answered by the second key.']), 200);
-        });
+        config(['ai.pool.wait_seconds' => 8]);   // a resting key is free again after 5 seconds
+        Http::fake(['api.groq.com/*' => Http::sequence()
+            ->push(['error' => 'rate limit'], 429, ['Retry-After' => '1'])
+            ->push($this->groqBody(['Answered on the retry.']), 200)]);
 
         Sanctum::actingAs($this->user());
-        // Slot 0 is picked first (both idle, lowest index wins) and answers 429.
         $events = $this->events($this->post('/api/ai/stream', ['query' => 'hi', 'provider' => 'groq'])->streamedContent());
-        $this->assertSame('Answered by the second key.', implode('', array_column(array_column(array_filter($events, fn ($e) => $e[0] === 'token'), 1), 't')));
-        $this->assertSame('done', end($events)[0]);
 
-        $status = KeyPool::status('groq', 2);
-        $this->assertTrue($status[0]['resting'], 'the 429 key rests');
-        $this->assertFalse($status[1]['resting']);
-        $this->assertSame(0, $status[1]['in_flight'], 'slots are released after the answer');
+        $this->assertSame('Answered on the retry.', implode('', array_column(array_column(array_filter($events, fn ($e) => $e[0] === 'token'), 1), 't')));
+        $this->assertSame('done', end($events)[0]);
+        $this->assertCount(2, Http::recorded());
+        foreach (Http::recorded() as [$request]) {
+            $this->assertTrue($request->hasHeader('Authorization', 'Bearer gsk_one'), 'a staff question never touches the client keys');
+        }
+        $this->assertSame(0, KeyPool::status('groq', 1, 'groq-staff')[0]['in_flight'], 'the slot is released after the answer');
     }
 
-    public function test_every_key_failing_before_the_first_token_ends_in_an_error_event(): void
+    public function test_a_failing_staff_key_is_not_hammered_while_it_rests(): void
     {
         $this->saveKeys('groq', ['gsk_one', 'gsk_two']);
+        config(['ai.pool.wait_seconds' => 1]);
         Http::fake(['api.groq.com/*' => Http::response('boom', 503)]);
 
         Sanctum::actingAs($this->user());
         $events = $this->events($this->post('/api/ai/stream', ['query' => 'hi', 'provider' => 'groq'])->streamedContent());
+
         $this->assertSame('error', end($events)[0]);
-        $this->assertCount(2, Http::recorded(), 'each key was tried once');
+        $this->assertCount(1, Http::recorded(), 'the resting key is left alone and the question ends with a clear error');
     }
 
     public function test_pool_picks_the_least_busy_key_and_never_overfills_one(): void

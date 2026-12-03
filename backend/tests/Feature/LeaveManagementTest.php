@@ -143,7 +143,7 @@ class LeaveManagementTest extends TestCase
         ])->assertStatus(422);
     }
 
-    public function test_any_leave_type_accepted(): void
+    public function test_unknown_leave_type_is_rejected(): void
     {
         $user = $this->user('associate');
         $employee = $this->employeeFor($user);
@@ -158,14 +158,13 @@ class LeaveManagementTest extends TestCase
 
         Sanctum::actingAs($user);
 
-        // Backend accepts any leave type string (validation not strict)
-        $response = $this->postJson('/api/hrms/leaves', [
+        // Only the firm's leave types are accepted; anything else would have no balance column to deduct from.
+        $this->postJson('/api/hrms/leaves', [
             'leave_type' => 'Custom Leave',
             'from_date'  => now()->addDays(10)->toDateString(),
             'to_date'    => now()->addDays(12)->toDateString(),
             'reason'     => 'Test',
-        ])->assertCreated();
-        $this->assertNotNull($response->json()['id']);
+        ])->assertStatus(422)->assertJsonValidationErrors('leave_type');
     }
 
     public function test_future_leave_accepted(): void

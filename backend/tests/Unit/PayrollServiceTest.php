@@ -91,8 +91,24 @@ class PayrollServiceTest extends TestCase
         $this->assertSame(0.0, $this->slip($this->employee(40000, 10000), ptExempt: true)['professional_tax']);
     }
 
+    /** Loss of Pay is a firm policy switch (off by default); the LOP tests turn it on. */
+    private function enableLop(): void
+    {
+        DB::table('system_settings')->updateOrInsert(['key' => 'payroll_lop_enabled'], ['value' => 'true']);
+    }
+
+    public function test_lop_is_ignored_while_the_firm_switch_is_off(): void
+    {
+        $slip = $this->slip($this->employee(40000, 10000), lop: 15);
+
+        $this->assertSame(0.0, $slip['lop_days']);
+        $this->assertSame(0.0, $slip['lop_deduction']);
+        $this->assertSame(60000.0, $slip['payable_gross']);
+    }
+
     public function test_lop_prorates_every_earning_and_reports_the_deduction(): void
     {
+        $this->enableLop();
         // 15 LOP days of 30 -> half of the 60,000 gross is payable.
         $slip = $this->slip($this->employee(40000, 10000), lop: 15);
 
@@ -106,6 +122,7 @@ class PayrollServiceTest extends TestCase
 
     public function test_full_month_lop_produces_zero_pay_and_no_professional_tax(): void
     {
+        $this->enableLop();
         $slip = $this->slip($this->employee(40000, 10000), lop: 31, days: 31);
 
         $this->assertSame(0.0, $slip['payable_gross']);
@@ -117,6 +134,7 @@ class PayrollServiceTest extends TestCase
 
     public function test_lop_days_are_clamped_to_the_month_and_negative_tds_is_ignored(): void
     {
+        $this->enableLop();
         $this->assertSame(30.0, $this->slip($this->employee(30000), lop: 99)['lop_days']);
 
         $neg = $this->slip($this->employee(30000), lop: -5, tds: -100);

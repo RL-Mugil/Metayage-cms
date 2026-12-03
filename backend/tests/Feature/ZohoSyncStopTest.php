@@ -55,6 +55,7 @@ class ZohoSyncStopTest extends TestCase
 
     public function test_while_stopped_the_manual_sync_buttons_are_refused(): void
     {
+        $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);   // the full-sync routes allow one call an hour
         Http::fake();
         Sanctum::actingAs($this->user('super_admin'));
         $this->putJson('/api/settings/switches', ['zoho_sync_paused' => true])->assertOk();

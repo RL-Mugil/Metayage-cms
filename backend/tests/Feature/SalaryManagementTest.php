@@ -125,7 +125,9 @@ class SalaryManagementTest extends TestCase
         $this->postJson('/api/salary-revisions/bulk-resolve', ['ids' => [$ra->id, $rb->id], 'action' => 'Approved'])->assertOk()->assertJson(['resolved' => 2]);
         $this->assertSame('Approved', $ra->fresh()->status);
         $this->assertDatabaseHas('audit_logs', ['action' => 'resolve_approval', 'subject_id' => $rb->id]);
-        $this->assertEquals(26000, $this->getJson('/api/salary-management/sheet?month=2026-10')->json('rows.0.base_pay'));
+        $rows = collect($this->getJson('/api/salary-management/sheet?month=2026-10')->json('rows'));   // row order is not guaranteed
+        $this->assertEquals(26000, $rows->firstWhere('id', $a->id)['base_pay']);
+        $this->assertEquals(27000, $rows->firstWhere('id', $b->id)['base_pay']);
 
         // Already resolved ones are skipped, not re-approved.
         $this->postJson('/api/salary-revisions/bulk-resolve', ['ids' => [$ra->id], 'action' => 'Rejected'])->assertOk()->assertJson(['resolved' => 0]);

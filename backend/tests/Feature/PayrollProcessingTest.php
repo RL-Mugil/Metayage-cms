@@ -62,8 +62,26 @@ class PayrollProcessingTest extends TestCase
     /** Helper: Draft -> PendingApproval -> Finalized (there's no direct "finalize" endpoint). */
     private function finalizeRun(int $runId): void
     {
+        $submitter = auth('sanctum')->user();
         $this->postJson("/api/payroll/runs/{$runId}/submit-for-approval", [])->assertOk();
+
+        // Separation of duties: whoever submitted a run cannot approve it (a super admin can), so a second person approves.
+        Sanctum::actingAs($this->user('super_admin'));
         $this->postJson("/api/payroll/runs/{$runId}/approve", [])->assertOk();
+
+        if ($submitter) {
+            Sanctum::actingAs($submitter);
+        }
+    }
+
+    public function test_the_person_who_submitted_a_run_cannot_approve_it(): void
+    {
+        Sanctum::actingAs($this->user('finance'));
+        $runId = $this->createRun($this->user('finance'));
+        $this->postJson("/api/payroll/runs/{$runId}/submit-for-approval", [])->assertOk();
+
+        $this->postJson("/api/payroll/runs/{$runId}/approve", [])->assertStatus(422);
+        $this->assertSame('PendingApproval', PayrollRun::find($runId)->status);
     }
 
     protected function setUp(): void
@@ -207,6 +225,7 @@ class PayrollProcessingTest extends TestCase
     // ──── LOP (Loss of Pay) Handling ────
     public function test_lop_deducts_from_gross_salary(): void
     {
+        \Illuminate\Support\Facades\DB::table('system_settings')->updateOrInsert(['key' => 'payroll_lop_enabled'], ['value' => 'true']);
         $hr = $this->user('finance');
         Sanctum::actingAs($hr);
 

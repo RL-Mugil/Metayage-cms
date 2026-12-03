@@ -49,7 +49,9 @@ class ChatConversationsTest extends TestCase
 
         $this->assertSame(['group'], array_unique(array_column($this->getJson('/api/conversations?filter=groups')->json('data'), 'kind')));
         $this->assertSame(1, $this->getJson('/api/conversations?filter=unread')->json('total'));
-        $this->assertSame(1, $this->getJson('/api/conversations?q=fer%20draft')->json('total'));      // search reads the last message too
+        $this->assertSame(1, $this->getJson('/api/conversations?q=thanks')->json('total'));          // search reads the last message too
+        $this->assertSame(1, $this->getJson('/api/conversations?q=q4%20filing')->json('total'));      // ... and the title
+        $this->assertSame(0, $this->getJson('/api/conversations?q=fer%20draft')->json('total'));      // an earlier message is not searched
         $this->assertSame(1, $this->getJson('/api/chat/unread-count')->assertOk()->json('count') > 0 ? 1 : 0);
 
         // Reading it clears the badge.

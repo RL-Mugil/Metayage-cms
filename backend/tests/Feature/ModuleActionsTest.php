@@ -247,6 +247,8 @@ class ModuleActionsTest extends TestCase
     public function test_offboarding_checklist_completion_flow(): void
     {
         Sanctum::actingAs($this->user('hr'));
+        // An exit case must be about one real employee (the name alone is not enough).
+        $this->employee('Test Person', 'EMP090', $this->user('associate'));
 
         $id = $this->postJson('/api/offboarding', [
             'employee' => 'Test Person', 'dept' => 'Ops', 'last_day' => '2026-07-31', 'exit_type' => 'Resignation',
@@ -426,6 +428,8 @@ class ModuleActionsTest extends TestCase
 
     public function test_shortfall_days_accrue_as_lop(): void
     {
+        // Loss of Pay is a firm switch (off by default); with it on, the shortfall becomes LOP days.
+        \DB::table('system_settings')->updateOrInsert(['key' => 'payroll_lop_enabled'], ['value' => 'true']);
         $user = $this->user('hr');
         $emp_user = $this->user('associate');
         $emp = $this->employee('Priya Sharma', 'EMP003', $emp_user);
@@ -460,6 +464,22 @@ class ModuleActionsTest extends TestCase
         $balance = \App\Models\LeaveBalance::where('employee_id', $emp->id)->first();
         $this->assertEquals(0, $balance->earned_leave);
         $this->assertEquals(3, $balance->lop_days);
+    }
+
+    public function test_a_shortfall_is_refused_while_loss_of_pay_is_disabled(): void
+    {
+        $user = $this->user('hr');
+        $emp = $this->employee('Meera Iyer', 'EMP091', $this->user('associate'));
+        \App\Models\LeaveBalance::create(['employee_id' => $emp->id, 'year' => date('Y'), 'earned_leave' => 2, 'casual_leave' => 5, 'sick_leave' => 3]);
+        $leave = \App\Models\LeaveRequest::create([
+            'employee_id' => $emp->id, 'leave_type' => 'Annual', 'from_date' => now()->addDays(10)->toDateString(),
+            'to_date' => now()->addDays(14)->toDateString(), 'total_days' => 5, 'status' => 'Pending',
+        ]);
+
+        Sanctum::actingAs($user);
+        $this->postJson('/api/approvals/resolve', ['type' => 'Leave', 'id' => $leave->id, 'action' => 'Approved'])
+            ->assertStatus(422)->assertJsonValidationErrors('leave_type');
+        $this->assertSame('Pending', $leave->fresh()->status);
     }
 
     public function test_rejected_leave_does_not_deduct_balance(): void
@@ -543,12 +563,17 @@ class ModuleActionsTest extends TestCase
         $emp = $this->employee('Test Employee', 'EMP005', $user);
 
         Sanctum::actingAs($user);
+        // The general employee editor no longer sets pay: a change goes through a salary revision (Salary management, with approval).
         $this->putJson('/api/hrms/employees/' . $emp->id, [
-            'base_pay_monthly' => 500000,
-            'hra_monthly' => 100000,
+            'base_pay_monthly' => 999999,
+            'hra_monthly' => 999999,
         ])->assertOk();
+        $this->assertNull(\DB::table('employees')->where('id', $emp->id)->value('base_pay_monthly'), 'the editor must not bypass a salary revision');
 
-        // Verify Base Pay and HRA are encrypted at rest
+        // What a revision stores: Base Pay and HRA are encrypted at rest.
+        $emp->base_pay_monthly = 500000;
+        $emp->hra_monthly = 100000;
+        $emp->save();
         $rawBasePay = \DB::table('employees')->where('id', $emp->id)->value('base_pay_monthly');
         $rawHra = \DB::table('employees')->where('id', $emp->id)->value('hra_monthly');
         $this->assertNotNull($rawBasePay);
