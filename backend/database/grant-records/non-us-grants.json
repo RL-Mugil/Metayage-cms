@@ -1,0 +1,62 @@
+[
+  {
+    "docket": "940M003ESCPT",
+    "office": "ES",
+    "patent": "EP4263358B1",
+    "grant_number": "EP4263358",
+    "grant_date": "2025-07-23",
+    "application_number": "EP21847781.8",
+    "note": "EP grant (mention published 2025-07-23); validated/unitary effect in this office"
+  },
+  {
+    "docket": "940M003GBCPT",
+    "office": "GB",
+    "patent": "EP4263358B1",
+    "grant_number": "EP4263358",
+    "grant_date": "2025-07-23",
+    "application_number": "EP21847781.8",
+    "note": "EP grant (mention published 2025-07-23); validated/unitary effect in this office"
+  },
+  {
+    "docket": "940M003UPCPT",
+    "office": "UP",
+    "patent": "EP4263358B1",
+    "grant_number": "EP4263358",
+    "grant_date": "2025-07-23",
+    "application_number": "EP21847781.8",
+    "note": "EP grant (mention published 2025-07-23); validated/unitary effect in this office"
+  },
+  {
+    "docket": "940M004EACPT",
+    "office": "EA",
+    "patent": "EA051698B1",
+    "grant_number": "EA051698",
+    "grant_date": "2025-11-28",
+    "application_number": "202391264"
+  },
+  {
+    "docket": "269M001EPNPV",
+    "office": "EP",
+    "patent": "EP3472667B1",
+    "grant_number": "EP3472667",
+    "grant_date": "2021-05-19",
+    "application_number": "EP17814909.2"
+  },
+  {
+    "docket": "269M001DENPV",
+    "office": "DE",
+    "patent": "EP3472667B1",
+    "grant_number": "EP3472667",
+    "grant_date": "2021-05-19",
+    "application_number": "DE602017038936.6",
+    "note": "German validation of EP3472667B1; matched by family, application number is the DE number"
+  },
+  {
+    "docket": "269M001KRNPV",
+    "office": "KR",
+    "patent": "KR102176963B1",
+    "grant_number": "KR102176963",
+    "grant_date": "2020-11-10",
+    "application_number": "10-2018-7033309"
+  }
+]
