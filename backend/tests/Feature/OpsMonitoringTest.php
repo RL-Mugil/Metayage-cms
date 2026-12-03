@@ -192,7 +192,7 @@ class OpsMonitoringTest extends TestCase
 
     // ---- housekeeping ------------------------------------------------------------------------------------------------
 
-    public function test_prune_removes_old_operational_rows_and_never_touches_audit_or_business_data(): void
+    public function test_prune_removes_old_operational_rows_and_audit_logs_but_never_business_data(): void
     {
         $user = User::create(['name' => 'Admin', 'email' => 'admin@test.local', 'password' => bcrypt('secret-pass-1'), 'role' => 'super_admin', 'status' => 'Active']);
         $old = now()->subDays(10);
@@ -203,7 +203,12 @@ class OpsMonitoringTest extends TestCase
             ['user_id' => $user->id, 'type' => 'x', 'title' => 'old unread', 'description' => 'd', 'read_at' => null, 'created_at' => $old, 'updated_at' => $old],
             ['user_id' => $user->id, 'type' => 'x', 'title' => 'recent read', 'description' => 'd', 'read_at' => $recent, 'created_at' => $recent, 'updated_at' => $recent],
         ]);
-        DB::table('audit_logs')->insert(['user_id' => $user->id, 'action' => 'create', 'subject_type' => 'Client', 'subject_id' => 1, 'created_at' => $old]);
+        DB::table('audit_logs')->insert([
+            ['user_id' => $user->id, 'action' => 'old', 'subject_type' => 'Client', 'subject_id' => 1, 'created_at' => $old],
+            ['user_id' => $user->id, 'action' => 'recent', 'subject_type' => 'Client', 'subject_id' => 1, 'created_at' => $recent],
+        ]);
+        $client = \App\Models\Client::create(['client_code' => '123M', 'client_type' => 'organization', 'legal_name' => 'Keep Co', 'company_name' => 'Keep Co', 'nationality' => 'India', 'status' => 'Active']);
+        DB::table('clients')->where('id', $client->id)->update(['created_at' => $old, 'updated_at' => $old]);
 
         $this->artisan('ops:prune-operational', ['--days' => 7, '--dry-run' => true])->assertSuccessful();
         $this->assertSame(3, DB::table('ip_notifications')->count(), 'dry run must not delete');
@@ -211,6 +216,9 @@ class OpsMonitoringTest extends TestCase
         $this->artisan('ops:prune-operational', ['--days' => 7])->assertSuccessful();
 
         $this->assertEqualsCanonicalizing(['old unread', 'recent read'], DB::table('ip_notifications')->pluck('title')->all());
-        $this->assertSame(1, DB::table('audit_logs')->count(), 'audit logs are never pruned');
+        $actions = DB::table('audit_logs')->pluck('action')->all();
+        $this->assertNotContains('old', $actions, 'audit logs follow the same retention as the other logs (7 days here)');
+        $this->assertContains('recent', $actions);
+        $this->assertSame(1, \App\Models\Client::where('legal_name', 'Keep Co')->count(), 'business records are never pruned, however old');
     }
 }
