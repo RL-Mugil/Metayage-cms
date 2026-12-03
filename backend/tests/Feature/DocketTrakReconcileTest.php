@@ -5,6 +5,8 @@ namespace Tests\Feature;
 use App\Models\Client;
 use App\Models\PatentApplication;
 use App\Models\Project;
+use App\Models\ProjectStage;
+use Carbon\Carbon;
 use App\Services\DocketTrak\DocketReference;
 use App\Services\DocketTrak\DocketTrakMatcher;
 use App\Services\DocketTrak\DocketTrakMerger;
@@ -260,11 +262,11 @@ class DocketTrakReconcileTest extends TestCase
         $us = $this->portalCase($c, '940M004USCPT', 'US', '18707147', 'CPT', ['grant_date' => '2025-05-27', 'legal_status' => 'Granted']);
         $au = $this->portalCase($c, '940M001AUCPT', 'AU', '2022338306');
         foreach (['Matter Created', 'Draft Completed', 'Filed with IPO', 'Completed — Awaiting Publication'] as $i => $name) {
-            AppModelsProjectStage::create(['project_id' => $au->id, 'stage_name' => $name, 'sequence_order' => $i, 'status' => $i === 0 ? 'In Progress' : 'Pending']);
+            ProjectStage::create(['project_id' => $au->id, 'stage_name' => $name, 'sequence_order' => $i, 'status' => $i === 0 ? 'In Progress' : 'Pending']);
         }
         $rows = [
             ['940M004 US', 'United States', 'AGNIKUL COSMOS PRIVATE LIMITED', '18707147', 'Patent granted', $this->serial('2025-05-14'), '12345678', '', ''],
-            ['940M001 AU', 'Australia', 'AGNIKUL COSMOS PRIVATE LIMITED', '2022338306', 'First examination report received', '', '', 'First examination report Actual', $this->serial(CarbonCarbon::today()->addDays(40)->toDateString())],
+            ['940M001 AU', 'Australia', 'AGNIKUL COSMOS PRIVATE LIMITED', '2022338306', 'First examination report received', '', '', 'First examination report Actual', $this->serial(Carbon::today()->addDays(40)->toDateString())],
         ];
         Sanctum::actingAs(User::create(['name' => 'p', 'email' => 'p@t.test', 'password' => bcrypt('x'), 'role' => 'super_admin', 'status' => 'Active']));
         $res = $this->post('/api/projects/docket-import/reconcile/preview', ['files' => [$this->upload($rows)]], ['Accept' => 'application/json'])->assertOk();
