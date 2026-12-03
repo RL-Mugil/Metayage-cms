@@ -14,7 +14,7 @@ class EpoEventMapper
         $prev = libxml_use_internal_errors(true);
         $doc = simplexml_load_string($xml);
         libxml_use_internal_errors($prev);
-        if (! $doc) {
+        if ($doc === false) {
             return [];
         }
         $out = [];
