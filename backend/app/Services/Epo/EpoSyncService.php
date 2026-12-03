@@ -38,6 +38,11 @@ class EpoSyncService
             }
             $raw = $app->application_number ?: $group->first()->application_number;
             $ep = self::epNumber($raw);
+            // A bare 8-digit number can be a US application (17/526,712) or an EP one; only trust it at a non-US, non-IN office or with an EP prefix / check digit.
+            if ($ep && ! preg_match('/^\s*EP|\.\d\s*$/i', (string) $raw)
+                && ! $group->contains(fn ($p) => ! in_array(strtoupper((string) $p->patent_office_code), ['US', 'IN', ''], true))) {
+                continue;
+            }
             if ($only !== null && $ep !== self::epNumber($only) && $raw !== $only) {
                 continue;
             }

@@ -190,6 +190,16 @@ class EpoIntegrationTest extends TestCase
         }
     }
 
+    public function test_a_bare_eight_digit_number_on_a_us_case_is_not_looked_up_at_the_epo(): void
+    {
+        $app = $this->epCase('17526712');
+        Project::query()->update(['patent_office_code' => 'US']);
+        $this->card();
+        Http::fake();
+        $this->artisan('epo:sync')->assertSuccessful();
+        Http::assertNothingSent();
+    }
+
     public function test_a_number_that_is_not_in_ep_form_is_queued_for_a_manual_match_never_linked(): void
     {
         $this->epCase('not-a-number');
