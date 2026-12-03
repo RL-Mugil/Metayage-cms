@@ -135,3 +135,32 @@ export interface IpoSettings {
   service: IpoServiceAddress
   agents: IpoPatentAgent[]
 }
+
+/** The shorter filing forms generated from the case's saved Form 1 details. */
+export type FilingFormName = "form5" | "form9" | "form18" | "form18a"
+
+export interface FilingPrefill {
+  application_number: string | null
+  /** ISO date (yyyy-mm-dd) for the date input. */
+  filing_date: string | null
+  title: string | null
+  is_pct: boolean
+  pct: { application_number: string | null; filing_date: string | null }
+  missing: Record<FilingFormName, string[]>
+}
+
+export interface FilingOptions {
+  application_number?: string | null
+  filing_date?: string | null
+  /** Form 18: the PCT express request. */
+  express?: boolean
+  pct_country?: string | null
+  /** Form 5, box 3 / box 4: kept (not struck out) when true. */
+  convention_declaration?: boolean
+  additional_inventors?: boolean
+  /** Form 18A: which of the three requests applies. */
+  variant?: "examine" | "pct" | "convert"
+  request_number?: string | null
+  startup?: boolean
+  india_isa?: boolean
+}

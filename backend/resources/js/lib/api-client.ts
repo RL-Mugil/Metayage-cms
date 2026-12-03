@@ -9,7 +9,7 @@ import type {
 import type { MatterWorkspace, MatterWorkspaceResponse, StageDateSuggestion, StageEvent } from '@/types/matter-workspace'
 import type { ZohoQuotePreview } from '@/types/zoho'
 import type { TrademarkDetails, TrademarkInput } from '@/types/trademark'
-import type { Form1Input, Form1Prefill, InventorInput, InventorRecord, IpoAddress, IpoServiceAddress, IpoSettings } from '@/types/ipo-forms'
+import type { FilingFormName, FilingOptions, FilingPrefill, Form1Input, Form1Prefill, InventorInput, InventorRecord, IpoAddress, IpoServiceAddress, IpoSettings } from '@/types/ipo-forms'
 
 /**
  * Quote-first billing: raising a tax invoice before the client has paid is allowed only with a
@@ -975,6 +975,12 @@ export const api = {
   },
   async generateForm2(projectId: number | string, specification: 'provisional' | 'complete'): Promise<void> {
     return downloadIpoForm(`/projects/${projectId}/ipo-forms/form2/generate`, { specification }, 'Form2.docx')
+  },
+  async getFilingPrefill(projectId: number | string): Promise<FilingPrefill> {
+    return this.request(`/projects/${projectId}/ipo-forms/filing`)
+  },
+  async generateFilingForm(projectId: number | string, form: FilingFormName, options: FilingOptions): Promise<void> {
+    return downloadIpoForm(`/projects/${projectId}/ipo-forms/${form}/generate`, options, `${form}.docx`)
   },
   async updateIpoApplicant(projectId: number | string, data: IpoAddress & { nationality?: string | null; contact_email?: string | null; phone?: string | null }): Promise<{ ok: boolean }> {
     return this.request(`/projects/${projectId}/ipo-forms/applicant`, { method: 'PUT', body: JSON.stringify(data) })

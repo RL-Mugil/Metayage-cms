@@ -1,11 +1,13 @@
 import { useState } from "react"
 import { useMutation, useQuery } from "@tanstack/react-query"
-import { CheckCircle2, FileDown, FileText, Loader2, TriangleAlert } from "lucide-react"
+import { CheckCircle2, FileDown, Loader2, TriangleAlert } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { api } from "@/lib/api-client"
 import { Form1Panel } from "@/components/ipo/form1-panel"
+import { FilingForms } from "@/components/ipo/filing-forms"
+import { FormCard } from "@/components/ipo/form-card"
 import type { Form1Prefill } from "@/types/ipo-forms"
 
 type Specification = "provisional" | "complete"
@@ -19,26 +21,8 @@ export function FormsWorkspace({ projectId, serviceCode }: { projectId: number; 
       </p>
       <Form1Card projectId={projectId} />
       <Form2Card projectId={projectId} serviceCode={serviceCode} />
+      <FilingForms projectId={projectId} />
     </div>
-  )
-}
-
-function FormCard({ name, description, status, children }: {
-  name: string
-  description: string
-  status?: React.ReactNode
-  children: React.ReactNode
-}) {
-  return (
-    <section className="flex flex-col gap-3 rounded-md border border-border p-4 sm:flex-row sm:items-center">
-      <FileText className="hidden h-5 w-5 shrink-0 text-gold sm:block" />
-      <div className="min-w-0 flex-1">
-        <h3 className="font-display text-sm font-semibold">{name}</h3>
-        <p className="text-xs text-muted-foreground">{description}</p>
-        {status && <div className="mt-1 text-xs">{status}</div>}
-      </div>
-      <div className="flex shrink-0 flex-wrap items-center gap-2">{children}</div>
-    </section>
   )
 }
 
