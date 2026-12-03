@@ -170,6 +170,12 @@ export function ZohoExportImport({ onClose, onImported }: { onClose: () => void;
                     {report.kind === "contacts" && (report.unlinked ?? 0) > 0 && (
                       <p className="mt-2 text-[11px] text-muted-foreground">{report.unlinked} customer(s) have no portal client linked (shown only; the Clients tab is not changed).</p>
                     )}
+                    {(report.newer_than_export ?? 0) > 0 && (
+                      <p className="mt-2 flex items-start gap-1 text-[11px] text-amber-600">
+                        <TriangleAlert className="mt-0.5 h-3 w-3 shrink-0" />
+                        {report.newer_than_export} in the portal {report.newer_than_export === 1 ? "is" : "are"} dated after this file's newest record ({report.export_latest_date}), so the file predates {report.newer_than_export === 1 ? "it" : "them"}. Kept, never removed. Export again from Zoho to bring {report.newer_than_export === 1 ? "it" : "them"} in.
+                      </p>
+                    )}
                     {(report.missing ?? 0) > 0 && (
                       <details className="mt-2">
                         <summary className={`cursor-pointer ${report.removed ? "text-red-600" : "text-amber-600"}`}>

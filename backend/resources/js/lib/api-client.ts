@@ -279,6 +279,9 @@ export interface ZohoExportReport {
   /** Records the portal has that this export does not (removed only for a full export, when plausible). */
   missing?: number
   missing_sample?: string[]
+  /** Invoices / quotes dated after the export's newest record: kept, since the file predates them. */
+  newer_than_export?: number
+  export_latest_date?: string | null
   removable?: boolean
   removed?: number
   /** Contacts: customers with no portal client linked (shown only). */

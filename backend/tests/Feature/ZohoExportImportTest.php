@@ -219,6 +219,34 @@ class ZohoExportImportTest extends TestCase
         $this->assertSame(1, \App\Models\Client::count());
     }
 
+    public function test_a_full_export_never_removes_invoices_dated_after_its_newest_record(): void
+    {
+        $scope = app(\App\Services\ZohoBooksService::class)->scope();
+        $rows = [];
+        foreach (range(1, 12) as $n) {
+            $rows[] = ['Invoice Date' => '05 Oct 2026', 'Invoice ID' => "z-inv-{$n}", 'Invoice Number' => sprintf('940M%03dINFER612', $n), 'Invoice Status' => 'Overdue',
+                'Customer ID' => 'cust-9', 'Customer Name' => 'Agnikul Cosmos', 'Currency Code' => 'INR', 'Exchange Rate' => '1', 'SubTotal' => '1000',
+                'Total' => '1000', 'Balance' => '1000', 'Item Name' => 'FER', 'Account' => 'Service Fees INR', 'Quantity' => '1', 'Item Total' => '1000'];
+        }
+        $file = fn () => $this->csv('Invoice.csv', self::INVOICE_HEADER, $rows);
+        $this->import([$file()]);
+        // Created in Zoho after the export was taken (dated 30 Nov), and one genuinely deleted (dated before the export's newest).
+        \App\Models\ZohoInvoice::create(['scope' => $scope, 'zoho_id' => 'z-new', 'zoho_type' => 'invoice', 'number' => '940M001SARNF710', 'status' => 'sent',
+            'total' => 97278, 'balance' => 97278, 'currency' => 'INR', 'txn_date' => '2026-11-30']);
+        \App\Models\ZohoInvoice::create(['scope' => $scope, 'zoho_id' => 'z-gone', 'zoho_type' => 'invoice', 'number' => '940M099INFER612', 'status' => 'overdue',
+            'total' => 500, 'balance' => 500, 'currency' => 'INR', 'txn_date' => '2026-10-01']);
+
+        $preview = $this->preview([$file()]);
+        $this->assertSame(1, $preview['reports'][0]['newer_than_export']);
+        $this->assertSame(1, $preview['reports'][0]['missing']);
+        $this->assertSame(['940M099INFER612'], $preview['reports'][0]['missing_sample']);
+
+        $done = $this->import([$file()], true);
+        $this->assertSame(1, $done['reports'][0]['removed']);
+        $this->assertDatabaseHas('zoho_invoices', ['zoho_id' => 'z-new', 'deleted_at' => null]);
+        $this->assertSoftDeleted('zoho_invoices', ['zoho_id' => 'z-gone']);
+    }
+
     public function test_a_full_export_removes_records_zoho_no_longer_has_only_when_plausible(): void
     {
         $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);   // many uploads in one test

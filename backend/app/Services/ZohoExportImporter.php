@@ -182,9 +182,20 @@ class ZohoExportImporter
     {
         $resource = ['invoices' => 'invoices', 'quotes' => 'estimates', 'payments' => 'customerpayments', 'creditnotes' => 'creditnotes'][$kind];
         $inFile = array_flip(array_map(fn ($d) => (string) $d['id'], $documents));
+        $newer = 0;
         if (in_array($kind, ['invoices', 'quotes'], true)) {
-            $portal = ZohoInvoice::where('scope', $this->scope())->where('zoho_type', $kind === 'quotes' ? 'quote' : 'invoice')
-                ->pluck('number', 'zoho_id')->mapWithKeys(fn ($n, $id) => [(string) $id => (string) $n])->all();
+            // An export is a photograph of one day: anything dated after its newest record was created
+            // after it was taken, so it is absent from the file without being deleted in Zoho.
+            $latest = collect($documents)->pluck('date')->filter()->max();
+            $portal = [];
+            foreach (ZohoInvoice::where('scope', $this->scope())->where('zoho_type', $kind === 'quotes' ? 'quote' : 'invoice')->get(['zoho_id', 'number', 'txn_date']) as $row) {
+                if ($latest && $row->txn_date && Carbon::parse($row->txn_date)->toDateString() > $latest && ! isset($inFile[(string) $row->zoho_id])) {
+                    $newer++;
+                    continue;
+                }
+                $portal[(string) $row->zoho_id] = (string) $row->number;
+            }
+            $report['export_latest_date'] = $latest;
         } else {
             $portal = [];
             foreach (ZohoSnapshot::where('scope', $this->scope())->where('resource', $resource)->get() as $s) {
@@ -195,6 +206,7 @@ class ZohoExportImporter
         $missing = array_diff_key($portal, $inFile);
         $removable = $documents !== [] && $missing !== [] && count($missing) <= self::MAX_REMOVALS && count($missing) <= max(1, (int) floor(count($portal) * 0.1));
         $report['missing'] = count($missing);
+        $report['newer_than_export'] = $newer;
         $report['missing_sample'] = array_slice(array_values($missing), 0, 50);
         $report['removable'] = $removable;
         $report['removed'] = 0;
