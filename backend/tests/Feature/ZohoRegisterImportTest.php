@@ -77,6 +77,24 @@ class ZohoRegisterImportTest extends TestCase
         $this->assertSame('Cancelled', $row->fresh()->status);
     }
 
+    public function test_an_rnf_renewal_line_is_a_patent_office_fee(): void
+    {
+        $this->snapshot('invoices', 'inv-rnf', [
+            'line_items' => [
+                ['name' => '', 'description' => 'JP 2018-567044 Renewal till 20-Aug-2026', 'item_total' => 21884],
+                ['name' => 'RNF', 'description' => 'Pay renewal fee', 'item_total' => 13443],
+            ],
+            'taxes' => [['tax_name' => 'GST18', 'tax_amount' => 3939.12]],
+            'exchange_rate' => 1,
+        ]);
+        $mirror = ZohoInvoice::create(['zoho_id' => 'inv-rnf', 'zoho_type' => 'invoice', 'number' => '329M010JPRNF160', 'status' => 'paid',
+            'total' => 39266, 'balance' => 0, 'currency' => 'INR', 'txn_date' => now()->subDays(30)->toDateString(), 'due_date' => now()->subDays(15)->toDateString()]);
+
+        $row = PatentInvoiceIn::where('zoho_invoice_id', $mirror->id)->firstOrFail();
+        $this->assertSame('13443.00', $row->patent_office_fees);
+        $this->assertSame('21884.00', $row->service_fees);
+    }
+
     public function test_dashboards_count_the_register(): void
     {
         $this->paidInvoice();

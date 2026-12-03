@@ -28,7 +28,7 @@ class ZohoRegisterImporter
      * POI (Indian Patent Office), POF (foreign patent offices), or the "Patent Office Fees
      * Reimbursement" account / "fixed by ... Patent Office" description.
      */
-    public const OFFICE_FEE_CODES = ['POI', 'POF', 'PATENT OFFICES FEES', 'PATENT OFFICE FEES'];
+    public const OFFICE_FEE_CODES = ['POI', 'POF', 'RNF', 'PATENT OFFICES FEES', 'PATENT OFFICE FEES'];
     public const OFFICE_FEE_WORDS = ['patent office fees reimbursement', 'payable to indian patent office', 'fixed by patent office', 'fees fixed by patent office', 'patent office fee', 'official fee', 'government fee'];
 
     /** Disbursements: STP (stamp papers) and out-of-pocket costs. */
