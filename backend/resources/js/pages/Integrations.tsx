@@ -160,7 +160,7 @@ const BRAND_LOGOS: Record<string, () => JSX.Element> = {
   teams:    LogoMicrosoftTeams,
   docusign: LogoDocuSign,
   uspto:    LogoUSPTO,
-  epo:      LogoEPO,
+  epo_ops:  LogoEPO,
   zoho:     LogoZohoBooks,
   qb:       LogoQuickBooks,
 };

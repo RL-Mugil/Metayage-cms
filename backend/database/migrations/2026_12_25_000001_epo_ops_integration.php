@@ -11,7 +11,7 @@ return new class extends Migration
     {
         $now = now();
         DB::table('integrations')->updateOrInsert(['slug' => 'epo_ops'], [
-            'name' => 'EPO Open Patent Services', 'description' => 'European Patent Office data: grant and publication dates for EP cases, proposed to staff for approval',
+            'name' => 'EPO OPS', 'description' => 'European Patent Office data: grant and publication dates for EP cases, proposed to staff for approval',
             'category' => 'IP Offices', 'initials' => 'EP', 'color' => 'bg-blue-700',
             'connected' => false, 'last_sync' => null, 'sync_freq' => 'Daily', 'created_at' => $now, 'updated_at' => $now,
         ]);

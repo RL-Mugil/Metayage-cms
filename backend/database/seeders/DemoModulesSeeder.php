@@ -20,7 +20,6 @@ class DemoModulesSeeder extends Seeder
                 ['gmail', 'Gmail / SMTP', 'Send emails and client communications', 'Email', 'GM', 'bg-red-500', true, '2 hours ago', 'On demand'],
                 ['qb', 'QuickBooks', 'Sync invoices and financial records', 'Accounting', 'QB', 'bg-green-600', false, null, null],
                 ['uspto', 'USPTO API', 'Fetch patent filing and examination status', 'IP Office', 'US', 'bg-blue-800', true, '1 hour ago', 'Hourly'],
-                ['epo', 'EPO OPS', 'European patent data and family information', 'IP Office', 'EP', 'bg-indigo-600', true, '2 hours ago', 'Every 6 hours'],
                 ['docusign', 'DocuSign', 'E-signature for contracts and agreements', 'Legal', 'DS', 'bg-amber-600', false, null, null],
                 ['teams', 'Microsoft Teams', 'Meeting scheduling and notifications', 'Communication', 'MT', 'bg-blue-700', false, null, null],
             ];
