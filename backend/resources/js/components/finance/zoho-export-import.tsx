@@ -9,6 +9,23 @@ const KIND_LABEL: Record<ZohoExportReport["kind"], string> = {
   bills: "Bills (matter costs)", expenses: "Expenses (matter costs)",
 }
 const KIND_ORDER: ZohoExportReport["kind"][] = ["invoices", "quotes", "payments", "creditnotes", "contacts", "bills", "expenses"]
+/** The first column each Zoho export is recognised by (the portal reads the rest by name), and what to export from Zoho Books. */
+const FORMAT_GUIDE: { kind: string; column: string; menu: string; sample: string[] }[] = [
+  { kind: "Invoices", column: "Invoice ID", menu: "Sales > Invoices > Export Invoices", sample: ["Invoice ID", "Invoice Number", "Invoice Date", "Due Date", "Customer ID", "Customer Name", "Invoice Status", "Total", "Balance", "Currency Code", "Exchange Rate"] },
+  { kind: "Quotes", column: "Quote ID", menu: "Sales > Quotes > Export Quotes", sample: ["Quote ID", "Quote Number", "Quote Date", "Customer ID", "Customer Name", "Quote Status", "Total", "Currency Code"] },
+  { kind: "Customer payments", column: "CustomerPayment ID", menu: "Sales > Payments Received > Export", sample: ["CustomerPayment ID", "Payment Number", "Date", "Customer ID", "Invoice Number", "Amount", "Mode", "Reference#"] },
+  { kind: "Credit notes", column: "CreditNotes ID", menu: "Sales > Credit Notes > Export", sample: ["CreditNotes ID", "Credit Note Number", "Credit Note Date", "Customer ID", "Credit Note Status", "Total", "Applied Invoice Number"] },
+  { kind: "Customers (opening balances)", column: "Contact ID", menu: "Sales > Customers > Export Customers", sample: ["Contact ID", "Contact Name", "Opening Balance", "Currency Code"] },
+  { kind: "Bills (matter costs)", column: "Bill ID", menu: "Purchases > Bills > Export", sample: ["Bill ID", "Bill Number", "Bill Date", "Vendor Name", "Total"] },
+  { kind: "Expenses (matter costs)", column: "Expense Reference ID", menu: "Purchases > Expenses > Export", sample: ["Expense Reference ID", "Expense Date", "Vendor", "Total"] },
+]
+const downloadSample = (g: (typeof FORMAT_GUIDE)[number]) => {
+  const blob = new Blob(["\uFEFF" + g.sample.join(",") + "\n"], { type: "text/csv;charset=utf-8" })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement("a")
+  a.href = url; a.download = `zoho-${g.kind.split(" ")[0].toLowerCase()}-sample-headers.csv`; a.click()
+  URL.revokeObjectURL(url)
+}
 const ago = (iso: string) => {
   const days = Math.floor((Date.now() - new Date(iso).getTime()) / 86400000)
   return days <= 0 ? "today" : days === 1 ? "yesterday" : `${days} days ago`
@@ -109,6 +126,21 @@ export function ZohoExportImport({ onClose, onImported }: { onClose: () => void;
             </div>
           )}
 
+          {!result && (
+            <details className="rounded-md border border-border text-xs">
+              <summary className="cursor-pointer px-3 py-2 font-medium">File format guide: which Zoho exports, and the columns each is recognised by</summary>
+              <div className="space-y-1.5 border-t border-border px-3 py-2">
+                <p className="text-muted-foreground">Export each list from Zoho Books as CSV (Export, then All data, CSV) and drop them together. The portal recognises each file by its ID column, so the file names do not matter. Sample headers below show what the first columns look like.</p>
+                {FORMAT_GUIDE.map((g) => (
+                  <div key={g.kind} className="flex flex-wrap items-center justify-between gap-2 rounded bg-muted/40 px-2 py-1.5">
+                    <span><span className="font-semibold">{g.kind}</span> · recognised by <span className="font-mono">{g.column}</span> · {g.menu}</span>
+                    <button type="button" onClick={() => downloadSample(g)} className="font-medium text-gold hover:underline">Sample headers (.csv)</button>
+                  </div>
+                ))}
+              </div>
+            </details>
+          )}
+
           {shown && (
             <>
               {result && <p className="flex items-center gap-1.5 text-sm font-medium text-emerald-600"><CheckCircle2 className="h-4 w-4" />Import finished.</p>}
@@ -150,8 +182,14 @@ export function ZohoExportImport({ onClose, onImported }: { onClose: () => void;
                       </details>
                     )}
                     {report.cross_check.length > 0 && (
-                      <details className="mt-2">
-                        <summary className="flex cursor-pointer items-center gap-1 text-amber-600"><TriangleAlert className="h-3 w-3" />Fee split differs from Zoho's fields ({report.cross_check.length})</summary>
+                      <details className="mt-2" open>
+                        <summary className="flex cursor-pointer items-center gap-1 text-amber-600"><TriangleAlert className="h-3 w-3 shrink-0" />
+                          {report.cross_check.length} {report.cross_check.length === 1 ? "invoice has" : "invoices have"} a different office/service split than Zoho's fee fields
+                        </summary>
+                        <p className="mt-1 text-[11px] text-muted-foreground">
+                          {report.new + report.changed === 0 ? "Totals match, so there is nothing to import. " : ""}
+                          This is for your information only. Nothing is changed: the portal splits each invoice by its line items, and Zoho's custom fee fields (often left at a default) are not used.
+                        </p>
                         <ul className="mt-1 max-h-40 space-y-0.5 overflow-auto text-muted-foreground">
                           {report.cross_check.map((c) => (
                             <li key={c.number}><span className="font-mono">{c.number}</span>: office {inr(c.zoho_office_fee)} in Zoho vs {inr(c.portal_office_fee)}; service {inr(c.zoho_service_fee)} vs {inr(c.portal_service_fee)}</li>
@@ -206,6 +244,12 @@ export function ZohoExportImport({ onClose, onImported }: { onClose: () => void;
         </div>
 
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border px-5 py-3">
+          {preview && !result && nothingToDo && preview.reports.some((r) => r.cross_check.length > 0) && (
+            <span className="mr-auto flex items-center gap-1 text-[11px] text-amber-600">
+              <TriangleAlert className="h-3 w-3 shrink-0" />
+              Up to date, but {preview.reports.reduce((n, r) => n + r.cross_check.length, 0)} invoice(s) show a fee-split note above. Nothing will be changed.
+            </span>
+          )}
           {preview && canRemove && (
             <label className="mr-auto flex items-center gap-1.5 text-xs">
               <input type="checkbox" checked={removeMissing} onChange={(e) => setRemoveMissing(e.target.checked)} />
