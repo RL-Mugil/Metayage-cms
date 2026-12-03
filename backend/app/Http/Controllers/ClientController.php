@@ -726,7 +726,7 @@ class ClientController extends Controller
         if (($handle = fopen($path, 'r')) !== false) {
             // Skip a UTF-8 byte-order mark BEFORE parsing: left in place it sits in front of a quoted first header (how Excel saves
             // a CSV), so fgetcsv keeps the quote characters and the first column (legal_name) is never recognised.
-            if (fread($handle, 3) !== "ï»¿") {
+            if (fread($handle, 3) !== "\xEF\xBB\xBF") {
                 rewind($handle);
             }
             while (($line = fgetcsv($handle, 0, ',', '"', '')) !== false) {
