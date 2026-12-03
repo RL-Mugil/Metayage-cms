@@ -27,7 +27,7 @@ class RealignIndianForm27 extends Command
         foreach ($rows as $d) {
             $project = $d->project;
             $app = $project?->patentApplication;
-            if (! $project || strtoupper((string) $project->patent_office_code) !== 'IN' || ! $app?->grant_date) {
+            if (! $project || strtoupper((string) $project->patent_office_code) !== 'IN' || ! str_contains((string) $project->project_type, 'Patent') || ! $app?->grant_date) {
                 continue;
             }
             $due = DocketRules::firstForm27Due($app->grant_date);
