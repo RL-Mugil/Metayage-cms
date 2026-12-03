@@ -13,6 +13,10 @@ class ReconcileZohoPayments extends Command
 
     public function handle(ZohoMirrorSync $sync): int
     {
+        if (\App\Support\ZohoSyncSwitch::paused()) {
+            $this->warn(\App\Support\ZohoSyncSwitch::MESSAGE);
+            return self::SUCCESS;
+        }
         $result = $sync->reconcilePayments(max(1, (int) $this->option('details')));
         $this->line($result['message']);
 

@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\DB;
 class FeatureSwitchController extends Controller
 {
     /** key => default */
-    public const SWITCHES = ['weekly_digest_enabled' => false, 'leaderboard_enabled' => false];
+    public const SWITCHES = ['weekly_digest_enabled' => false, 'leaderboard_enabled' => false, 'zoho_sync_paused' => false];
 
     public static function on(string $key): bool
     {

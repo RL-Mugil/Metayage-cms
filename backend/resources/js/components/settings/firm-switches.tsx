@@ -47,6 +47,54 @@ export function FirmSwitches() {
   )
 }
 
+/**
+ * Stop / resume reading from Zoho Books (super admin only). While stopped, nothing is pulled from Zoho
+ * (scheduled and manual sync, polling, deleted-in-Zoho checks); a quote created in the portal still goes
+ * to Zoho Quotes as a draft, and CSV imports still work.
+ */
+export function ZohoSyncCard() {
+  const [paused, setPaused] = useState<boolean | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => { api.getSwitches().then((v) => setPaused(!!v.zoho_sync_paused)).catch(() => setPaused(false)) }, [])
+
+  const set = async (value: boolean) => {
+    setBusy(true)
+    try {
+      const next = await api.updateSwitches({ zoho_sync_paused: value })
+      setPaused(!!next.zoho_sync_paused)
+      toast.success(value ? "Zoho sync stopped" : "Zoho sync resumed")
+    } catch (e) {
+      toast.error((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Card className="mt-6 border-border">
+      <CardHeader><CardTitle className="font-display">Zoho Books sync</CardTitle></CardHeader>
+      <CardContent className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2 text-sm font-medium">
+              <span className={`h-2 w-2 rounded-full ${paused ? "bg-red-500" : "bg-emerald-500"}`} />
+              {paused === null ? "Checking…" : paused ? "Stopped: nothing is read from Zoho" : "Running: the portal reads changes from Zoho"}
+            </div>
+            <p className="mt-1 max-w-xl text-xs text-muted-foreground">
+              Stopping pauses the nightly and 5-minute sync, the deleted-in-Zoho and payment checks, and the manual sync buttons.
+              Quotes created in the portal still go to Zoho Quotes as a draft, and CSV imports still work. Resuming picks up where it left off.
+            </p>
+          </div>
+          <Button size="sm" variant={paused ? "default" : "destructive"} disabled={busy || paused === null} onClick={() => set(!paused)}>
+            {paused ? "Resume Zoho sync" : "Stop Zoho sync"}
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
+  )
+}
+
 /** Name and tagline of the floating AI chat (super admin only). */
 export function AiBrandingCard() {
   const [brand, setBrand] = useState<{ name: string; tagline: string; icon_url?: string | null }>({ name: "", tagline: "" })

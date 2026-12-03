@@ -36,6 +36,9 @@ class ZohoSyncController extends Controller
     public function refresh(ZohoInvoice $record, ZohoMirrorSync $sync): JsonResponse
     {
         $this->authorize('refresh', $record);
+        if (\App\Support\ZohoSyncSwitch::paused()) {
+            return response()->json(['status' => 'stopped', 'message' => \App\Support\ZohoSyncSwitch::MESSAGE], 423);
+        }
         $result = $sync->run($record);
         $response = (new ZohoSyncResource($result))->response()->setStatusCode(match ($result['status']) {
             'ok' => 200, 'paused' => 429, 'busy' => 409, 'unconfigured' => 422, default => 502,

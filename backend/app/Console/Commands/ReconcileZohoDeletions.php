@@ -12,6 +12,10 @@ class ReconcileZohoDeletions extends Command
 
     public function handle(ZohoMirrorSync $sync): int
     {
+        if (\App\Support\ZohoSyncSwitch::paused()) {
+            $this->warn(\App\Support\ZohoSyncSwitch::MESSAGE);
+            return self::SUCCESS;
+        }
         $result = $sync->reconcileDeleted();
         $this->line($result['message']);
 

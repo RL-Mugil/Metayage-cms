@@ -13,6 +13,10 @@ class ProcessZohoDeletions extends Command
 
     public function handle(ZohoRecordLifecycle $lifecycle): int
     {
+        if (\App\Support\ZohoSyncSwitch::paused()) {
+            $this->warn(\App\Support\ZohoSyncSwitch::MESSAGE);   // notices stay saved and are applied after resuming
+            return self::SUCCESS;
+        }
         $lock = Cache::lock('zoho_delete_worker', 120);
         if (! $lock->get()) {
             return self::SUCCESS;

@@ -276,6 +276,9 @@ class ZohoBooksController extends Controller
     /** On-demand refresh for the "Sync Now" button in Integrations. */
     public function sync(Request $request): JsonResponse
     {
+        if (\App\Support\ZohoSyncSwitch::paused()) {
+            return response()->json(['message' => \App\Support\ZohoSyncSwitch::MESSAGE], 423);
+        }
         if (! in_array($request->user()->role, self::WRITE_ROLES, true)) {
             return response()->json(['message' => 'Forbidden'], 403);
         }
@@ -291,6 +294,9 @@ class ZohoBooksController extends Controller
     /** Resume the saved cursor using the one-time 200-call emergency reserve. */
     public function emergencySync(Request $request): JsonResponse
     {
+        if (\App\Support\ZohoSyncSwitch::paused()) {
+            return response()->json(['message' => \App\Support\ZohoSyncSwitch::MESSAGE], 423);
+        }
         if (! in_array($request->user()->role, self::WRITE_ROLES, true)) {
             return response()->json(['message' => 'Forbidden'], 403);
         }
@@ -314,6 +320,9 @@ class ZohoBooksController extends Controller
 
     public function addonSync(Request $request): JsonResponse
     {
+        if (\App\Support\ZohoSyncSwitch::paused()) {
+            return response()->json(['message' => \App\Support\ZohoSyncSwitch::MESSAGE], 423);
+        }
         if (! in_array($request->user()->role, self::WRITE_ROLES, true)) return response()->json(['message' => 'Forbidden'], 403);
         if (! $this->zoho->isConfigured()) return response()->json(['message' => 'Zoho Books is not connected.'], 422);
         $exit = Artisan::call('zoho:sync', ['--addon' => true]);

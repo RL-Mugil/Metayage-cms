@@ -13,7 +13,7 @@ import { api } from "@/lib/api-client";
 import { isAllCountries, taggedCountries, type CodeItem } from "@/lib/service-codes";
 import { SiteAdminPanel } from "@/components/site-admin-panel";
 import { IpoSettingsPanel } from "@/components/ipo/ipo-settings-panel";
-import { FirmSwitches, AiBrandingCard } from "@/components/settings/firm-switches";
+import { FirmSwitches, AiBrandingCard, ZohoSyncCard } from "@/components/settings/firm-switches";
 import { NotificationChannels } from "@/components/settings/notification-channels";
 import { PaymentDetailsCard } from "@/components/settings/payment-details-card";
 import { SettingsShell, type SettingsSection } from "@/components/settings/settings-shell";
@@ -1490,6 +1490,7 @@ export default function Settings() {
           )}
           {tab === "notifications" && <NotificationChannels />}
           {tab === "notifications" && isSuperAdmin && <FirmSwitches />}
+          {tab === "notifications" && isSuperAdmin && <ZohoSyncCard />}
 
           {/* ── Security ── */}
           {tab === "security" && (

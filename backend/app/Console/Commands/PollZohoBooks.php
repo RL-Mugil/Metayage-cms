@@ -18,6 +18,10 @@ class PollZohoBooks extends Command
 
     public function handle(ZohoBooksService $zoho, ZohoMirrorSync $mirror, ZohoApiBudget $budget): int
     {
+        if (\App\Support\ZohoSyncSwitch::paused()) {
+            $this->warn(\App\Support\ZohoSyncSwitch::MESSAGE);
+            return self::SUCCESS;
+        }
         if (! $zoho->isConfigured()) {
             $this->warn('Zoho Books is not configured.');
             return self::SUCCESS;
