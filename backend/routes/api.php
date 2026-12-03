@@ -212,6 +212,8 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::get('/projects/docket-import/sample', [\App\Http\Controllers\ProjectDocketImportController::class, 'sample']);
     Route::post('/projects/docket-import/preview', [\App\Http\Controllers\ProjectDocketImportController::class, 'preview'])->middleware('throttle:60,1,post-projects-docket-import-preview');
     Route::post('/projects/docket-import/import', [\App\Http\Controllers\ProjectDocketImportController::class, 'import'])->middleware('throttle:30,1,post-projects-docket-import-import');
+    Route::post('/projects/docket-import/reconcile/preview', [\App\Http\Controllers\DocketTrakReconcileController::class, 'preview'])->middleware('throttle:20,1,post-projects-docket-reconcile-preview');
+    Route::post('/projects/docket-import/reconcile/apply', [\App\Http\Controllers\DocketTrakReconcileController::class, 'apply'])->middleware('throttle:20,1,post-projects-docket-reconcile-apply');
 
 
     // Docketing engine — events, statutory deadlines, renewals

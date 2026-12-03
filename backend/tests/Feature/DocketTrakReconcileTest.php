@@ -9,7 +9,9 @@ use App\Services\DocketTrak\DocketReference;
 use App\Services\DocketTrak\DocketTrakMatcher;
 use App\Services\DocketTrak\DocketTrakMerger;
 use App\Services\DocketTrak\DocketTrakReader;
+use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Laravel\Sanctum\Sanctum;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Tests\TestCase;
@@ -167,5 +169,88 @@ class DocketTrakReconcileTest extends TestCase
         $this->assertNull($none['project']);
 
         $this->assertSame('unmatched', $m->match($this->rec('940M001 AU', 'Australia', '', 'Nobody Ltd'))['status']);
+    }
+
+    public function test_event_names_and_pto_status_are_classified(): void
+    {
+        $k = fn ($n) => \App\Services\DocketTrak\DocketTrakEvents::classify($n)['kind'];
+        $this->assertSame('internal_target', $k('First examination report desired'));
+        $this->assertSame('deadline', $k('First examination report Actual'));
+        $this->assertSame('annuity', $k('5th Annuity due'));
+        $this->assertSame('annuity', $k('4th Maintenance fee'));
+        $this->assertSame('rule_window', $k('3 1/2 year maintenance fee window open'));
+        $this->assertSame('occurrence', $k('Notice of Allowance'));
+        $this->assertSame('unmapped', $k('Something unusual'));
+        $paid = fn ($t) => \App\Services\DocketTrak\DocketTrakEvents::paidThrough($t);
+        $this->assertSame(20, $paid('RNF paid upto 20th Year'));
+        $this->assertSame(6, $paid('1st-6th annuities paid'));
+        $this->assertSame(5, $paid('5th Annuity paid'));
+        $this->assertSame(3, $paid('3rd MF paid'));
+        $this->assertNull($paid('Under examination'));
+        $flags = fn ($t, $p = '') => \App\Services\DocketTrak\DocketTrakEvents::statusFlags($t, $p);
+        $this->assertTrue($flags('Patent granted')['granted']);
+        $this->assertTrue($flags('we are not handling this case')['close']);
+        $this->assertFalse($flags('we are not handling this case')['granted']);
+    }
+
+    private function serial(string $date): int
+    {
+        return (int) \Carbon\Carbon::create(1899, 12, 30)->diffInDays(\Carbon\Carbon::parse($date));
+    }
+
+    private function upload(array $rows): \Illuminate\Http\UploadedFile
+    {
+        $book = new Spreadsheet();
+        $book->getActiveSheet()->fromArray(array_merge([['Reference Number', 'Country', 'Client', 'Application Number', 'PTO Status', 'PTO Status Date', 'Patent Number', 'Event', 'Event Date']], $rows));
+        $path = tempnam(sys_get_temp_dir(), 'dt').'.xlsx';
+        (new Xlsx($book))->save($path);
+
+        return new \Illuminate\Http\UploadedFile($path, 'dt.xlsx', null, null, true);
+    }
+
+    public function test_preview_writes_nothing_and_apply_updates_through_portal_events_once(): void
+    {
+        $c = $this->agnikul();
+        $in = $this->portalCase($c, '940M001INCPT', 'IN', '202041054598');
+        $gb = $this->portalCase($c, '940M003GBCPT', 'GB', 'EP21847781.8', 'CPT', ['grant_date' => '2025-01-01', 'legal_status' => 'Granted']);
+        foreach ([4, 5, 6] as $y) {
+            \App\Models\RenewalSchedule::create(['patent_application_id' => $gb->patent_application_id, 'renewal_year' => $y, 'due_date' => '2027-0'.$y.'-15', 'status' => 'Unpaid']);
+        }
+        $due = \Carbon\Carbon::today()->addDays(60)->toDateString();
+        $rows = [
+            ['940M001 IN', 'India', 'AGNIKUL COSMOS PRIVATE LIMITED', '202041054598', 'Patent granted', $this->serial('2025-01-23'), '524757', 'Response to examination report Actual', $this->serial($due)],
+            ['940M003 UK', 'United Kingdom', 'AGNIKUL COSMOS PRIVATE LIMITED', 'EP21847781.8', '5th Annuity paid', $this->serial('2026-11-20'), '', '', ''],
+        ];
+        Sanctum::actingAs(User::create(['name' => 'p', 'email' => 'p@t.test', 'password' => bcrypt('x'), 'role' => 'partner', 'status' => 'Active']));
+
+        $before = [\App\Models\DocketEvent::count(), \App\Models\DocketDeadline::count(), \App\Models\AuditLog::count()];
+        $res = $this->post('/api/projects/docket-import/reconcile/preview', ['files' => [$this->upload($rows)]], ['Accept' => 'application/json'])->assertOk();
+        $this->assertSame($before, [\App\Models\DocketEvent::count(), \App\Models\DocketDeadline::count(), \App\Models\AuditLog::count()], 'preview writes nothing');
+        $kinds = collect($res->json('items'))->groupBy('docket_number')->map(fn ($g) => $g->pluck('kind')->sort()->values()->all());
+        $this->assertEqualsCanonicalizing(['deadline_add', 'grant', 'patent_number'], $kinds['940M001INCPT']);
+        $this->assertSame(['renewal_paid'], $kinds['940M003GBCPT']->all());
+
+        $ids = collect($res->json('items'))->pluck('id')->all();
+        $this->postJson('/api/projects/docket-import/reconcile/apply', ['token' => $res->json('token'), 'accepted' => $ids])->assertOk()->assertJsonCount(4, 'applied');
+
+        $app = $in->patentApplication->fresh();
+        $this->assertSame('2025-01-23', $app->grant_date->toDateString());
+        $this->assertSame('524757', $app->grant_number);
+        $this->assertSame('Granted', $app->legal_status);
+        $this->assertTrue(\App\Models\DocketDeadline::where('project_id', $in->id)->whereDate('due_date', $due)->exists());
+        $gbRows = \App\Models\RenewalSchedule::where('patent_application_id', $gb->patent_application_id)->orderBy('renewal_year')->pluck('status', 'renewal_year')->all();
+        $this->assertSame(['Paid', 'Paid', 'Unpaid'], array_values($gbRows));
+        $this->assertSame('2027-06-15', \App\Models\RenewalSchedule::where('patent_application_id', $gb->patent_application_id)->where('renewal_year', 6)->first()->due_date->toDateString(), 'calendar dates are not re-dated');
+        $this->assertGreaterThanOrEqual(4, \App\Models\AuditLog::where('action', 'dockettrak_reconcile')->count());
+
+        $again = $this->post('/api/projects/docket-import/reconcile/preview', ['files' => [$this->upload($rows)]], ['Accept' => 'application/json'])->assertOk();
+        $this->assertSame([], collect($again->json('items'))->pluck('kind')->all(), 'nothing left to change on a second run');
+    }
+
+    public function test_only_admin_or_partner_may_reconcile_and_the_token_belongs_to_the_previewer(): void
+    {
+        Sanctum::actingAs(User::create(['name' => 'a', 'email' => 'a@t.test', 'password' => bcrypt('x'), 'role' => 'associate', 'status' => 'Active']));
+        $this->post('/api/projects/docket-import/reconcile/preview', ['files' => [$this->upload([])]], ['Accept' => 'application/json'])->assertStatus(403);
+        $this->postJson('/api/projects/docket-import/reconcile/apply', ['token' => 'x', 'accepted' => [1]])->assertStatus(403);
     }
 }
