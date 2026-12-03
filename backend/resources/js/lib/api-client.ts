@@ -2560,6 +2560,6 @@ export function downloadCSV(filename: string, rows: Record<string, unknown>[]): 
 }
 
 export interface EpoProposal {
-  id: number; docket: string | null; kind: 'event' | 'needs_match'; event: string | null; reference: string
+  id: number; docket: string | null; kind: 'event' | 'legal_status' | 'renewal_paid' | 'needs_match'; event: string | null; reference: string
   current_date: string | null; proposed_date: string | null; status: 'pending' | 'approved' | 'rejected'; note: string | null
 }

@@ -25,7 +25,7 @@ class EpoSyncController extends Controller
             ->orderByDesc('id')->limit(100)->get()->map(fn ($p) => [
                 'id' => $p->id, 'docket' => $p->project?->docket_number, 'kind' => $p->kind, 'event' => $p->event_type, 'reference' => $p->reference,
                 'current_date' => $p->current_date?->toDateString(), 'proposed_date' => $p->proposed_date?->toDateString(), 'status' => $p->status,
-                'note' => $p->payload['reason'] ?? null,
+                'note' => $p->payload['reason'] ?? ($p->payload['status_text'] ?? (isset($p->payload['renewal_year']) ? 'Renewal year '.$p->payload['renewal_year'] : null)),
             ]));
     }
 

@@ -171,6 +171,14 @@ class EpoOpsClient
         $this->integration->save();
     }
 
+    /** Register status and dossier events of an EP application. @return array{status:string,code:string,changed:?string,events:array}|null */
+    public function register(string $epApplicationNumber): ?array
+    {
+        $body = $this->get('register/application/epodoc/'.rawurlencode($epApplicationNumber).'/events');
+
+        return $body ? EpoEventMapper::parseRegister($body) : null;
+    }
+
     /** Publications (kind code, number, date) of an EP application, from the OPS biblio service. @return array<int, array{kind:string,number:string,date:string}> */
     public function publications(string $epApplicationNumber): array
     {

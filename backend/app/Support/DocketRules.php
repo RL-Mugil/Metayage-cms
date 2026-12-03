@@ -556,10 +556,17 @@ class DocketRules
         if (! $cal || ! $app->filing_date) {
             return;
         }
+        // EP: renewal fees to the EPO end once the patent is granted (they are then paid to the national offices).
+        if (! empty($cal['stop_at_grant']) && ($app->grant_date || $app->legal_status === 'Granted')) {
+            return;
+        }
         $filing = Carbon::parse($app->filing_date);
         $today = Carbon::today();
         for ($n = (int) $cal['first']; $n <= (int) $cal['last']; $n++) {
             $due = $filing->copy()->addYearsNoOverflow($n);
+            if (($cal['due_rule'] ?? null) === 'month_end') {
+                $due = $due->endOfMonth()->startOfDay();
+            }
             if ($due->lt($today)) {
                 continue;
             }

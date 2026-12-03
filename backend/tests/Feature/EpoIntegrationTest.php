@@ -69,6 +69,18 @@ class EpoIntegrationTest extends TestCase
     }
 
     private array $ops = [200, []];
+    private string $biblioXml = self::XML;
+    private string $registerXml = '';
+
+    private function register(string $status, string $code, array $paidDates = [], string $changed = '20260101'): void
+    {
+        $events = '';
+        foreach ($paidDates as $i => $d) {
+            $events .= '<reg:dossier-event id="E'.$i.'" event-type="new"><reg:event-date><reg:date>'.$d.'</reg:date></reg:event-date><reg:event-code>EPIDOSNRFE2</reg:event-code><reg:event-text event-text-type="DESCRIPTION">New entry: Renewal fee paid</reg:event-text></reg:dossier-event>';
+        }
+        $this->registerXml = '<ops:world-patent-data xmlns:ops="http://ops.epo.org" xmlns:reg="http://www.epo.org/register"><ops:register-search><reg:register-documents><reg:register-document status="'.$status.'">'
+            .'<reg:ep-patent-statuses><reg:ep-patent-status change-date="'.$changed.'" status-code="'.$code.'">'.$status.'</reg:ep-patent-status></reg:ep-patent-statuses><reg:events-data>'.$events.'</reg:events-data></reg:register-document></reg:register-documents></ops:register-search></ops:world-patent-data>';
+    }
 
     /** Sets what the fake EPO answers from now on (a later call replaces an earlier one). */
     private function fakeOps(int $status = 200, array $headers = []): void
@@ -79,7 +91,12 @@ class EpoIntegrationTest extends TestCase
                 return Http::response(['access_token' => 'tok', 'expires_in' => 1200]);
             }
 
-            return Http::response($this->ops[0] === 200 ? self::XML : '', $this->ops[0], $this->ops[1]);
+            if ($this->ops[0] !== 200) {
+                return Http::response('', $this->ops[0], $this->ops[1]);
+            }
+            $body = str_contains($request->url(), '/register/') ? $this->registerXml : $this->biblioXml;
+
+            return Http::response($body, 200, $this->ops[1]);
         });
     }
 
@@ -175,6 +192,99 @@ class EpoIntegrationTest extends TestCase
         Cache::flush();
         $this->artisan('epo:sync')->assertSuccessful();
         $this->assertSame(1, ExternalSyncProposal::count());
+    }
+
+    private function pendingEpCase(string $filed): PatentApplication
+    {
+        $app = $this->epCase();
+        $app->update(['grant_date' => null, 'legal_status' => 'Pending', 'filing_date' => $filed]);
+        $this->biblioXml = str_replace('B1', 'A9', self::XML); // published only, no grant mention
+        $this->card();
+
+        return $app;
+    }
+
+    public function test_a_refused_application_is_proposed_as_refused_and_approval_records_it(): void
+    {
+        $app = $this->pendingEpCase('2022-03-10');
+        $this->register('The application has been refused', '12');
+        $this->fakeOps();
+        $this->artisan('epo:sync')->assertSuccessful();
+        $p = ExternalSyncProposal::where('kind', 'legal_status')->first();
+        $this->assertSame('refused', $p->event_type);
+        $this->assertSame('Pending', $app->fresh()->legal_status, 'nothing changes before approval');
+
+        Sanctum::actingAs($this->user('super_admin'));
+        $this->postJson("/api/integrations/epo/proposals/{$p->id}/approve")->assertOk();
+        $this->assertSame('Refused', $app->fresh()->legal_status);
+    }
+
+    public function test_a_live_application_proposes_nothing_and_a_withdrawn_one_is_marked_abandoned(): void
+    {
+        $app = $this->pendingEpCase('2022-03-10');
+        $this->register('Examination is in progress', '14');
+        $this->fakeOps();
+        $this->artisan('epo:sync')->assertSuccessful();
+        $this->assertSame(0, ExternalSyncProposal::where('kind', 'legal_status')->count());
+
+        Cache::flush();
+        $this->register('The application is deemed to be withdrawn', '16');
+        $this->artisan('epo:sync')->assertSuccessful();
+        $p = ExternalSyncProposal::where('kind', 'legal_status')->firstOrFail();
+        Sanctum::actingAs($this->user('super_admin'));
+        $this->postJson("/api/integrations/epo/proposals/{$p->id}/approve")->assertOk();
+        $this->assertSame('Abandoned', $app->fresh()->legal_status);
+    }
+
+    public function test_pending_ep_applications_get_the_ep_renewal_calendar_due_at_month_end_and_granted_ones_do_not(): void
+    {
+        $filed = now()->subYears(2)->subMonths(2)->startOfDay()->toDateString();
+        $app = $this->pendingEpCase($filed);
+        $this->register('Examination is in progress', '14');
+        $this->fakeOps();
+        $this->artisan('epo:sync')->assertSuccessful();
+        $rows = \App\Models\RenewalSchedule::where('patent_application_id', $app->id)->orderBy('renewal_year')->get();
+        $this->assertSame(3, $rows->first()->renewal_year);
+        $this->assertTrue($rows->first()->due_date->isSameDay($rows->first()->due_date->copy()->endOfMonth()));
+        $this->assertSame(\Illuminate\Support\Carbon::parse($filed)->addYears(3)->month, $rows->first()->due_date->month);
+        $this->assertNotNull($rows->first()->grace_ends_on);
+
+        \App\Models\RenewalSchedule::query()->delete();
+        $app->update(['grant_date' => '2026-01-01', 'legal_status' => 'Granted']);
+        \App\Support\DocketRules::generateCalendarRenewals($app->fresh(), 'EP');
+        $this->assertSame(0, \App\Models\RenewalSchedule::count(), 'EPO renewal fees end at grant');
+    }
+
+    public function test_a_renewal_fee_the_epo_shows_as_paid_is_proposed_and_approval_marks_the_row_paid(): void
+    {
+        $filed = now()->subYears(2)->subMonths(2)->startOfDay()->toDateString();
+        $app = $this->pendingEpCase($filed);
+        $due = \Illuminate\Support\Carbon::parse($filed)->addYears(3)->endOfMonth();
+        $this->register('Examination is in progress', '14', [$due->copy()->subMonth()->format('Ymd')]);
+        $this->fakeOps();
+        $this->artisan('epo:sync')->assertSuccessful();
+        $p = ExternalSyncProposal::where('kind', 'renewal_paid')->firstOrFail();
+        $row = \App\Models\RenewalSchedule::find($p->payload['renewal_schedule_id']);
+        $this->assertSame('Unpaid', $row->status);
+
+        Sanctum::actingAs($this->user('super_admin'));
+        $this->postJson("/api/integrations/epo/proposals/{$p->id}/approve")->assertOk();
+        $this->assertSame('Paid', $row->fresh()->status);
+        $this->assertSame($due->copy()->subMonth()->toDateString(), $row->fresh()->paid_at->toDateString());
+    }
+
+    public function test_register_parsing_and_status_classification(): void
+    {
+        $this->register('The application has been refused', '12', ['20260602']);
+        $r = EpoEventMapper::parseRegister($this->registerXml);
+        $this->assertSame('12', $r['code']);
+        $this->assertSame('2026-01-01', $r['changed']);
+        $this->assertSame(['2026-06-02'], EpoEventMapper::renewalPaidDates($r['events']));
+        $this->assertSame('refused', EpoEventMapper::endedStatus('The application has been refused'));
+        $this->assertSame('withdrawn', EpoEventMapper::endedStatus('Application deemed to be withdrawn'));
+        $this->assertNull(EpoEventMapper::endedStatus('Examination is in progress'));
+        $this->assertTrue(EpoEventMapper::isGrantedStatus('No opposition filed within time limit'));
+        $this->assertNull(EpoEventMapper::parseRegister('<x/>'));
     }
 
     public function test_only_staff_can_see_or_decide_proposals(): void

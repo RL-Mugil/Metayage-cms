@@ -4,6 +4,12 @@ import { Button } from "@/components/ui/button"
 import { api, type EpoProposal } from "@/lib/api-client"
 
 const fmt = (d: string | null) => (d ? new Date(d + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "none")
+const LABELS: Record<EpoProposal["kind"], (r: EpoProposal) => string> = {
+  event: (r) => `${r.event} ${r.reference}`,
+  legal_status: (r) => `EPO status: ${r.event}`,
+  renewal_paid: () => "EPO shows a renewal fee as paid",
+  needs_match: () => "needs a manual match",
+}
 const input = "w-full h-8 rounded border border-border bg-background px-3 text-xs focus:outline-none focus:ring-1 focus:ring-gold"
 
 /** EPO Open Patent Services card body: the consumer key and secret, and the changes the EPO found that wait for a staff decision. */
@@ -52,10 +58,10 @@ export function EpoPanel({ hasKey, onSaved, onError }: { hasKey: boolean; onSave
         {pending.map((r) => (
           <div key={r.id} className="flex items-center justify-between gap-2 rounded border border-border px-2 py-1.5 text-[11px]">
             <div className="min-w-0">
-              <div className="truncate font-medium">{r.docket ?? "Case"} · {r.kind === "needs_match" ? "needs a manual match" : `${r.event} ${r.reference}`}</div>
-              <div className="text-muted-foreground">{r.kind === "needs_match" ? r.note : `${fmt(r.current_date)} → ${fmt(r.proposed_date)}`}</div>
+              <div className="truncate font-medium">{r.docket ?? "Case"} · {LABELS[r.kind](r)}</div>
+              <div className="text-muted-foreground">{r.kind === "needs_match" ? r.note : `${r.note ? r.note + " · " : ""}${fmt(r.current_date)} → ${fmt(r.proposed_date)}`}</div>
             </div>
-            {r.kind === "event" && (
+            {r.kind !== "needs_match" && (
               <div className="flex shrink-0 gap-1">
                 <Button size="icon" variant="ghost" className="h-7 w-7" disabled={busy === r.id} onClick={() => decide(r.id, "approve")} aria-label="Approve"><CheckCircle className="h-4 w-4 text-green-600" /></Button>
                 <Button size="icon" variant="ghost" className="h-7 w-7" disabled={busy === r.id} onClick={() => decide(r.id, "reject")} aria-label="Reject"><X className="h-4 w-4 text-destructive" /></Button>

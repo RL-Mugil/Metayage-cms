@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\DB;
 
 class EpoSync extends Command
 {
-    protected $signature = 'epo:sync {--application= : Only this application number} {--dry-run : Show what would be proposed}';
+    protected $signature = 'epo:sync {--application= : Only this application number} {--dry-run : Show what would be proposed} {--report : List the EPO Register status of every EP application}';
     protected $description = 'Look up EP applications at the EPO and queue grant/publication changes for staff approval';
 
     public function handle(): int
@@ -24,6 +24,11 @@ class EpoSync extends Command
         $stats = (new EpoSyncService($client))->run($dry, $this->option('application') ?: null);
         $summary = sprintf('EPO sync: %d checked, %d proposed, %d need a manual match%s%s', $stats['checked'], $stats['proposed'], $stats['unmatched'],
             $stats['stopped'] ? ' — stopped: '.$stats['stopped'] : '', $dry ? ' (dry run)' : '');
+        if ($this->option('report')) {
+            foreach ($stats['report'] as $line) {
+                $this->line($line);
+            }
+        }
         $this->info($summary);
         if (! $dry) {
             DB::table('integration_logs')->insert(['slug' => 'epo_ops', 'event_type' => 'sync', 'status' => $stats['stopped'] ? 'fail' : 'ok',
