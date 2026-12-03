@@ -22,4 +22,18 @@ class DocketRulesJurisdictionTest extends TestCase
         $this->assertContains('Accumulated Renewal Fees Due', $titles);
         $this->assertContains('First Form 27 Statement of Working Due', $titles);
     }
+
+    /** docket_deadlines.title and legal_basis are varchar(255): a longer rule text made the insert fail on a real grant. */
+    public function test_every_generated_rule_text_fits_its_column(): void
+    {
+        $events = array_unique(array_merge(array_keys(DocketRules::EVENT_TYPES), ['us_patent_issued', 'us_notice_of_allowance']));
+        foreach (['IN', 'US'] as $office) {
+            foreach ($events as $event) {
+                foreach (DocketRules::deadlinesFor($event, Carbon::parse('2025-05-27'), null, $office) as $d) {
+                    $this->assertLessThanOrEqual(255, mb_strlen((string) ($d['legal_basis'] ?? '')), "$office $event: ".$d['title']);
+                    $this->assertLessThanOrEqual(255, mb_strlen((string) $d['title']), "$office $event title");
+                }
+            }
+        }
+    }
 }

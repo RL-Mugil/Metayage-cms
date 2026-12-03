@@ -170,7 +170,7 @@ class DocketRules
                 ],
                 [
                     'title'             => 'First Form 27 Statement of Working Due',
-                    'legal_basis'       => 'Patents (Amendment) Rules 2024 and IP India FAQ 26.08.2024 — one Form 27 per 3 financial years from the FY after grant, due by 30 Sept after the block; patents granted before FY 2023-24: block FY 2023-24 to 2025-26, due 30.09.2026. 3 months more by Form 4 (Rule 131(2))',
+                    'legal_basis'       => 'Patents (Amendment) Rules 2024; IP India FAQ 26.08.2024: one Form 27 per 3 financial years, due 30 Sept after the block (grants before FY 2023-24: due 30.09.2026). 3 months more by Form 4 (Rule 131(2))',
                     'due_date'          => self::firstForm27Due($eventDate),
                     'extended_due_date' => Carbon::create(self::firstForm27Due($eventDate)->year, 12, 31),
                 ],
