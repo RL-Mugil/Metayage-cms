@@ -580,6 +580,17 @@ class ProjectDocketImportController extends Controller
         return null;
     }
 
+    /** The client a DocketTrak name refers to (exact, normalised or fuzzy), for the reconcile import. */
+    public function clientForName(string $name): ?Client
+    {
+        $this->clientIndexCache ??= $this->buildClientIndex(Client::select('id', 'client_code', 'company_name', 'legal_name')->get());
+
+        return $this->resolveClient($name, $this->clientIndexCache)['client'] ?? null;
+    }
+
+    /** @var array<int,array<string,mixed>>|null */
+    private ?array $clientIndexCache = null;
+
     // ── Row parsing ────────────────────────────────────────────────────────
 
     private function parseRow(array $row): array
