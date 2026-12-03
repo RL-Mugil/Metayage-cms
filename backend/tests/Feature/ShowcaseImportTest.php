@@ -71,4 +71,18 @@ class ShowcaseImportTest extends TestCase
         $this->assertSame('Imported text', InventionShowcase::sole()->abstract);
         $this->assertTrue(InventionShowcase::sole()->published);
     }
+
+    public function test_a_missing_figure_is_added_to_existing_text_without_touching_the_text(): void
+    {
+        $project = Project::where('docket_number', '940M003INCPT')->first();
+        InventionShowcase::create(['client_id' => $project->client_id, 'invention_number' => '003', 'abstract' => 'Staff wrote this', 'published' => false]);
+        $this->write(['docket' => '940M003INCPT', 'abstract' => 'Imported text', 'figure' => 'fig.png']);
+
+        $this->artisan('showcases:import', ['--path' => $this->dir])->assertSuccessful();
+
+        $s = InventionShowcase::sole();
+        $this->assertSame('Staff wrote this', $s->abstract);
+        $this->assertFalse($s->published);
+        Storage::disk('public')->assertExists($s->main_figure_path);
+    }
 }

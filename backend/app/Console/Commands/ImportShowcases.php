@@ -57,24 +57,32 @@ class ImportShowcases extends Command
         $key = IpAssetService::inventionKey($project);
 
         $existing = InventionShowcase::where('client_id', $project->client_id)->where('invention_number', $key)->first();
+        $textOnlyKept = false;
         if ($existing && ! $this->option('force') && collect(self::TEXT)->contains(fn ($f) => filled($existing->{$f}))) {
-            return ['status' => 'kept', 'note' => 'staff already wrote this showcase'];
+            if (! ($hasFigure && ! $existing->main_figure_path)) {
+                return ['status' => 'kept', 'note' => 'staff already wrote this showcase'];
+            }
+            $textOnlyKept = true;   // keep the written text, but a missing figure may still be added
         }
         if ($dry) {
             return ['status' => 'imported', 'note' => "-> client {$project->client_id}, invention {$key}", 'no_figure' => $noFigure];
         }
 
-        DB::transaction(function () use ($project, $key, $text, $hasFigure, $figurePath) {
+        DB::transaction(function () use ($project, $key, $text, $hasFigure, $figurePath, $textOnlyKept) {
             $showcase = InventionShowcase::where('client_id', $project->client_id)->where('invention_number', $key)->lockForUpdate()->first()
                 ?? InventionShowcase::create(['client_id' => $project->client_id, 'invention_number' => $key]);
             $old = $showcase->main_figure_path;
-            $showcase->fill($text);
+            if (! $textOnlyKept) {
+                $showcase->fill($text);
+            }
             if ($hasFigure) {
                 $ext = strtolower(pathinfo($figurePath, PATHINFO_EXTENSION)) ?: 'png';
                 $showcase->main_figure_path = Storage::disk('public')->putFileAs('showcase', new \Illuminate\Http\File($figurePath), 'fig-'.Str::uuid().'.'.$ext);
             }
-            $showcase->published = true;
-            $showcase->published_at ??= now();
+            if (! $textOnlyKept) {
+                $showcase->published = true;
+                $showcase->published_at ??= now();
+            }
             $showcase->save();
             AuditLog::create(['user_id' => null, 'action' => 'import', 'subject_type' => 'InventionShowcase', 'subject_id' => $showcase->id,
                 'metadata' => ['project_id' => $project->id, 'docket' => $project->docket_number, 'source' => 'showcases:import'], 'ip_address' => null, 'user_agent' => 'artisan']);

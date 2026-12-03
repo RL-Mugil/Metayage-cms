@@ -22,8 +22,8 @@ export function IpAssetsTab() {
   const shown = data.granted.slice(page * PAGE, page * PAGE + PAGE)
 
   return (
-    <div className="space-y-6">
-      <section>
+    <div className="flex flex-col gap-5 fit:h-full fit:min-h-0 fit:gap-3">
+      <section className="fit:shrink-0">
         <div className="mb-3 flex items-end justify-between">
           <div>
             <h2 className="flex items-center gap-2 font-display text-lg font-semibold"><Award className="h-5 w-5 text-gold" /> Granted patents</h2>
@@ -43,9 +43,9 @@ export function IpAssetsTab() {
       </section>
 
       {data.in_progress.length > 0 && (
-        <section>
-          <h2 className="mb-3 flex items-center gap-2 font-display text-lg font-semibold"><Hourglass className="h-5 w-5 text-gold" /> On the way to grant</h2>
-          <div className="grid gap-3 lg:grid-cols-2">{data.in_progress.map((a) => <ProgressCard key={a.project_id} asset={a} onOpen={() => setOpenId(a.project_id)} />)}</div>
+        <section className="fit:flex fit:min-h-0 fit:flex-1 fit:flex-col">
+          <h2 className="mb-2 flex shrink-0 items-center gap-2 font-display text-lg font-semibold"><Hourglass className="h-5 w-5 text-gold" /> On the way to grant</h2>
+          <div className="grid gap-3 fit:min-h-0 fit:flex-1 fit:content-start fit:overflow-y-auto fit:pr-1 lg:grid-cols-2">{data.in_progress.map((a) => <ProgressCard key={a.project_id} asset={a} onOpen={() => setOpenId(a.project_id)} />)}</div>
         </section>
       )}
 
@@ -63,7 +63,7 @@ function Figure({ url, alt, className = "" }: { url: string | null; alt: string;
 function GrantedCard({ asset, onOpen }: { asset: IpAssetEntry; onOpen: () => void }) {
   return (
     <button onClick={onOpen} className="group flex flex-col overflow-hidden rounded-xl border border-border bg-card text-left shadow-sm transition hover:-translate-y-0.5 hover:border-gold/50 hover:shadow-md">
-      <Figure url={asset.figure_url} alt={asset.title ?? "Patent figure"} className="h-40 w-full border-b border-border p-2" />
+      <Figure url={asset.figure_url} alt={asset.title ?? "Patent figure"} className="h-40 w-full border-b border-border p-2 fit:h-28 2xl:fit:h-36" />
       <div className="flex flex-1 flex-col gap-2 p-3">
         <CountryBadge office={asset.office} className="self-start" />
         <p className="line-clamp-2 text-sm font-semibold leading-snug group-hover:text-gold">{asset.title ?? "Untitled invention"}</p>
