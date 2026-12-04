@@ -48,13 +48,10 @@ class DocketTrakMatcher
         $hasApp = fn (Project $p) => $appNo !== '' && ($appNo === DocketReference::normalizeApplicationNumber($p->application_number)
             || $appNo === DocketReference::normalizeApplicationNumber($p->patentApplication?->application_number));
 
-        $pool = $docketPool;
-        if ($pool->count() > 1) {
-            $pool = $parsed['divisional'] ? $pool->filter($isDiv) : $pool->reject($isDiv);
-            if ($pool->isEmpty()) {
-                $pool = $docketPool;
-            }
-        }
+        // A divisional record belongs to a divisional case only, and any other record never to one: a missing divisional
+        // is reported as unmatched (to be created), never folded into its parent.
+        $side = fn (Collection $c) => $parsed['divisional'] ? $c->filter($isDiv) : $c->reject($isDiv);
+        $pool = $side($docketPool);
         if ($pool->count() > 1) {
             $byApp = $pool->filter($hasApp);
             if ($byApp->isNotEmpty()) {
@@ -79,7 +76,7 @@ class DocketTrakMatcher
         }
         // No docket fit: the application number alone (same client, same office when known)
         if ($appNo !== '') {
-            $byApp = Project::with('patentApplication')->where('client_id', $client->id)->when($office, fn ($q) => $q->where('patent_office_code', $office))->get()->filter($hasApp);
+            $byApp = $side(Project::with('patentApplication')->where('client_id', $client->id)->when($office, fn ($q) => $q->where('patent_office_code', $office))->get())->filter($hasApp);
             if ($byApp->count() === 1) {
                 $out['project'] = $byApp->first();
                 $out['status'] = 'matched';
@@ -96,7 +93,7 @@ class DocketTrakMatcher
                 return $out;
             }
         }
-        $out['reason'] = 'No portal case for '.$client->client_code.($parsed['seq'] ?? '???').' at '.($office ?: 'an unknown office').'.';
+        $out['reason'] = 'No portal case for '.$client->client_code.($parsed['seq'] ?? '???').' at '.($office ?: 'an unknown office').($parsed['divisional'] ? ' as a divisional: create it (e.g. '.$client->client_code.($parsed['seq'] ?? '???').$office.'DIV).' : '.');
 
         return $out;
     }

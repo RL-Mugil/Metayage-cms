@@ -5,6 +5,7 @@ namespace App\Services\DocketTrak;
 use App\Models\AuditLog;
 use App\Models\DocketDeadline;
 use App\Models\DocketEvent;
+use App\Models\ExternalSyncProposal;
 use App\Models\PatentApplication;
 use App\Models\Project;
 use App\Models\ProjectStage;
@@ -22,18 +23,24 @@ use Illuminate\Support\Str;
  * Compares merged DocketTrak records with the portal and lists the changes, each with before / after / evidence.
  * Applying goes through the portal's own engines (DocketRules::recordEvent, RenewalPaymentService, StageDates) so
  * legal status, deadlines, renewals and workflow stages stay consistent. Nothing is written by preview().
+ *
+ * DocketTrak may fill empty fields and replace placeholders, never overwrite verified data: every proposed value is
+ * checked (sanity) and the provenance of the value it would replace decides whether it is offered at all.
  */
 class DocketTrakReconciler
 {
     /** Offices whose renewal dates come from a fixed calendar: paying marks rows Paid and never re-dates later years. */
     private const CALENDAR_OFFICES = ['GB', 'AU', 'NZ', 'SG', 'CA', 'EP', 'ES', 'UP'];
 
-    private const ORDER = ['application_number', 'patent_number', 'grant', 'close', 'renewal_paid', 'annuity_date', 'occurrence', 'deadline_add', 'deadline_change', 'stage'];
+    private const ORDER = ['application_number', 'patent_number', 'grant', 'close', 'rebase', 'renewal_paid', 'annuity_basis', 'occurrence', 'deadline_add', 'deadline_change', 'stage'];
 
     private const STAGE_WORDS = [
         'examination' => ['examination', 'office action', 'objection', 'fer'],
         'filed' => ['filed', 'filing', 'publication'],
     ];
+
+    /** Ids of records an applied item created, written to the audit so the item can be retracted exactly. */
+    private array $created = [];
 
     public function __construct(private DocketTrakMatcher $matcher, private DocketTrakMerger $merger, private DocketTrakReader $reader)
     {
@@ -55,6 +62,7 @@ class DocketTrakReconciler
         $cases = [];
         $unmatched = [];
         $unmapped = [];
+        $seen = [];
         $n = 0;
         foreach ($merged['records'] as $rec) {
             $m = $this->matcher->match($rec);
@@ -65,14 +73,21 @@ class DocketTrakReconciler
                 $cases[] = $row + ['change_count' => 0];
                 continue;
             }
-            $found = $this->diff($rec, $m['project'], $unmapped);
-            foreach ($found as $it) {
+            $count = 0;
+            foreach ($this->diff($rec, $m['project'], $unmapped) as $it) {
+                // two records of one case (or the same fact twice) never produce the same change twice
+                $key = $m['project']->id.'|'.$it['kind'].'|'.$it['label'].'|'.$it['after'];
+                if (isset($seen[$key])) {
+                    continue;
+                }
+                $seen[$key] = true;
                 $it['id'] = ++$n;
                 $it['project_id'] = $m['project']->id;
                 $it['docket_number'] = $m['project']->docket_number;
                 $items[] = $it;
+                $count++;
             }
-            $cases[] = $row + ['change_count' => count($found)];
+            $cases[] = $row + ['change_count' => $count];
         }
 
         $token = (string) Str::uuid();
@@ -93,7 +108,29 @@ class DocketTrakReconciler
         ];
     }
 
-    /** @param array<int,array<string,mixed>> $unmapped @return array<int,array<string,mixed>> */
+    /** none | placeholder | verified | manual: where the portal's current grant date came from. */
+    private function grantProvenance(PatentApplication $app): string
+    {
+        if (! $app->grant_date) {
+            return 'none';
+        }
+        $event = DocketEvent::where('patent_application_id', $app->id)->whereIn('event_type', ['granted', 'us_patent_issued'])->orderByDesc('id')->first();
+        $notes = strtolower((string) $event?->notes);
+        if ($notes !== '' && str_starts_with($notes, 'auto: project status set to')) {
+            return 'placeholder';
+        }
+        $synced = ExternalSyncProposal::where('patent_application_id', $app->id)->where('status', 'approved')->whereIn('event_type', ['granted', 'us_patent_issued'])->exists();
+        if ($synced || preg_match('/public (patent )?record|corrected from|epo register|uspto/', $notes)) {
+            return 'verified';
+        }
+
+        return 'manual';
+    }
+
+    /**
+     * @param array<int,array<string,mixed>> $unmapped
+     * @return array<int,array<string,mixed>>
+     */
     private function diff(array $rec, Project $project, array &$unmapped): array
     {
         $project->loadMissing('patentApplication');
@@ -129,20 +166,29 @@ class DocketTrakReconciler
                 $add('patent_number', 'Patent number differs', $have, $rec['patent_number'], 'Different patent number in DocketTrak.', false, ['before_raw' => $have]);
             }
         }
-        $grantOk = false;
+        $grantOk = (bool) ($app && $app->grant_date);
         $grantPending = false;
         if ($app && $granted && $statusDate) {
-            $grantOk = true;
             $type = $office === 'US' ? 'us_patent_issued' : 'granted';
             $current = $app->grant_date?->toDateString();
-            if ($current !== $statusDate) {
-                $dead = $this->regeneratedList($office);
-                $notTuesday = $office === 'US' && Carbon::parse($statusDate)->dayOfWeekIso !== 2;
-                $grantPending = true;
-                $add('grant', $current ? 'Grant date corrected' : 'Grant recorded', $current ?? ($app->legal_status ?: 'not granted'), $statusDate,
-                    'PTO status "'.Str::limit($status, 70).'" dated '.$statusDate.'. Recorded as the portal event "'.$type.'"; regenerates '.$dead.' and completes the grant stages.'
-                    .($notTuesday ? ' Left unticked: US patents issue on Tuesdays and this date is not one, so it may not be the issue date.' : ''), ! $notTuesday,
-                    ['event_type' => $type, 'date' => $statusDate, 'before_raw' => (string) $current, 'note' => 'DocketTrak PTO status: '.Str::limit($status, 120)]);
+            $d = Carbon::parse($statusDate);
+            // The PTO status date is the date DocketTrak last updated the status: it is only a grant date when it can be one.
+            $sane = $d->lessThanOrEqualTo($today) && (! $app->filing_date || $d->greaterThanOrEqualTo($app->filing_date))
+                && ! ($office === 'US' && $d->dayOfWeekIso !== 2);
+            if ($current !== $statusDate && $sane) {
+                $prov = $this->grantProvenance($app);
+                $base = 'PTO status "'.Str::limit($status, 70).'" dated '.$statusDate.'. Recorded as the portal event "'.$type.'"; regenerates '.$this->regeneratedList($office).' and completes the grant stages.';
+                if ($prov === 'none' || $prov === 'placeholder') {
+                    $grantPending = true;
+                    $grantOk = true;
+                    $add('grant', $current ? 'Grant date corrected' : 'Grant recorded', $current ?? ($app->legal_status ?: 'not granted'), $statusDate,
+                        $base.($prov === 'placeholder' ? ' The portal date was set automatically when the status was changed, not taken from the office.' : '').($office === 'IN' ? ' Confirm on the IPO e-register.' : ''), true,
+                        ['event_type' => $type, 'date' => $statusDate, 'before_raw' => (string) $current, 'note' => 'DocketTrak PTO status: '.Str::limit($status, 120)]);
+                } elseif ($prov === 'manual') {
+                    $add('grant', 'Grant date conflict', $current, $statusDate, $base.' The portal date was entered by a person: left unticked.', false,
+                        ['event_type' => $type, 'date' => $statusDate, 'before_raw' => (string) $current, 'note' => 'DocketTrak PTO status: '.Str::limit($status, 120)]);
+                }
+                // verified (public record, office sync): DocketTrak never replaces it, no item
             }
         }
 
@@ -151,27 +197,63 @@ class DocketTrakReconciler
             $add('close', 'Close the case', $project->status, 'Closed', 'PTO status "'.Str::limit($status, 80).'". Closing a case is left unticked.', false, ['before_raw' => (string) $project->status]);
         }
 
+        // annuity events and the renewal calendar basis
+        $annuities = [];
+        foreach ($rec['events'] as $e) {
+            $c = DocketTrakEvents::classify($e['name']);
+            if ($c['kind'] === 'annuity' && $c['annuity_no'] && Carbon::parse($e['date'])->greaterThanOrEqualTo($today)) {
+                $annuities[$c['annuity_no']] = $e['date'];
+            }
+        }
+        $calendar = $office !== 'US' && config('renewal_calendars.'.$office) !== null;
+        $rebasePending = false;
+        if ($app && $calendar && $annuities) {
+            $bases = array_map(fn ($no, $date) => Carbon::parse($date)->subYears($no), array_keys($annuities), $annuities);
+            $first = $bases[0];
+            $agree = collect($bases)->every(fn ($b) => abs($b->diffInDays($first, false)) <= 45);
+            $current = $app->renewal_base_date ?? $app->filing_date;
+            if ($agree && $current && abs($first->diffInDays(Carbon::parse($current), false)) > 45 && $first->lessThanOrEqualTo(Carbon::parse($current)->addDays(7))) {
+                $rebasePending = true;
+                $add('rebase', 'Renewal calendar base', Carbon::parse($current)->toDateString(), $first->toDateString(),
+                    'DocketTrak annuity dates ('.collect($annuities)->map(fn ($d, $no) => $no.': '.$d)->implode(', ').') imply fees count from '.$first->toDateString().' (the international filing date of a PCT case), not from '.Carbon::parse($current)->toDateString().'. Future unpaid renewal rows are regenerated from the new base; Paid rows are untouched.',
+                    count($bases) >= 2, ['before_raw' => Carbon::parse($current)->toDateString(), 'office' => $office]);
+            }
+        }
+
         // 5. renewals paid
         $paid = DocketTrakEvents::paidThrough($status);
         if ($app && $paid && ! $flags['close']) {
             $year = $office === 'US' ? [1 => 4, 2 => 8, 3 => 12][$paid] ?? null : $paid;
             $max = (int) RenewalSchedule::where('patent_application_id', $app->id)->where('status', 'Paid')->max('renewal_year');
             if ($year && $year > $max && $statusDate) {
-                $add('renewal_paid', $office === 'US' ? DocketRules::maintenanceLabel($year).' paid' : 'Renewals paid through year '.$paid,
-                    $max ? 'paid through year '.$max : 'no payment recorded', 'paid through year '.$year,
-                    'PTO status "'.Str::limit($status, 80).'" dated '.$statusDate.'.'.(in_array($office, self::CALENDAR_OFFICES, true) ? ' Fixed calendar: later years keep their dates.' : ''), true,
-                    ['year' => $year, 'date' => $statusDate]);
+                $conflict = null;
+                if ($calendar && ! $rebasePending) {
+                    $row = RenewalSchedule::where('patent_application_id', $app->id)->where('renewal_year', $year)->first();
+                    $implied = isset($annuities[$paid + 1]) ? Carbon::parse($annuities[$paid + 1])->subYear() : (isset($annuities[$paid]) ? Carbon::parse($annuities[$paid]) : null);
+                    if ($row && $implied && abs($row->due_date->diffInDays($implied, false)) > 45) {
+                        $conflict = 'The portal fee for year '.$year.' is due '.$row->due_date->toDateString().' but DocketTrak\'s dates imply '.$implied->toDateString().'.';
+                    } elseif ($row && ! $implied && Carbon::parse($statusDate)->lessThan($row->due_date->copy()->subMonths(4))) {
+                        $conflict = 'The portal fee for year '.$year.' is not due until '.$row->due_date->toDateString().', so it cannot have been paid on '.$statusDate.'.';
+                    }
+                }
+                if ($conflict) {
+                    $add('annuity_basis', 'Renewals paid: calendar basis differs', $max ? 'paid through year '.$max : 'no payment recorded', 'paid through year '.$paid,
+                        'PTO status "'.Str::limit($status, 80).'". '.$conflict.' Nothing is marked paid; fix the calendar base first.', false, ['year' => $paid]);
+                } else {
+                    $add('renewal_paid', $office === 'US' ? DocketRules::maintenanceLabel($year).' paid' : 'Renewals paid through year '.$paid,
+                        $max ? 'paid through year '.$max : 'no payment recorded', 'paid through year '.$year,
+                        'PTO status "'.Str::limit($status, 80).'" dated '.$statusDate.'.'.(in_array($office, self::CALENDAR_OFFICES, true) ? ' Fixed calendar: later years keep their dates.' : ''), true,
+                        ['year' => $year, 'date' => $statusDate]);
+                }
             }
         }
 
         // events
-        $kindCounts = [];
         $levelExam = $flags['examined'];
         foreach ($rec['events'] as $e) {
             $c = DocketTrakEvents::classify($e['name']);
             $date = Carbon::parse($e['date']);
             $future = $date->greaterThanOrEqualTo($today);
-            $kindCounts[$c['kind']] = ($kindCounts[$c['kind']] ?? 0) + 1;
             if ($c['class'] === 'office_action') {
                 $levelExam = true;
             }
@@ -180,15 +262,13 @@ class DocketTrakReconciler
                 case 'rule_window':
                     break;
                 case 'annuity':
-                    if ($app && $c['annuity_no'] && $future && $office !== 'US') {
-                        $row = RenewalSchedule::where('patent_application_id', $app->id)->where('renewal_year', $c['annuity_no'])->first();
-                        if ($row && $row->status === 'Unpaid' && abs($row->due_date->diffInDays($date, false)) > 31) {
-                            $other = RenewalSchedule::where('patent_application_id', $app->id)->get()->first(fn ($r) => abs($r->due_date->diffInDays($date, false)) <= 31);
-                            $hint = $other ? ' The portal has this date as year '.$other->renewal_year.', so the year numbering differs (check the national-phase basis).' : '';
-                            $add('annuity_date', 'Year '.$c['annuity_no'].' renewal date differs', $row->due_date->toDateString(), $e['date'],
-                                'DocketTrak "'.$e['name'].'".'.$hint.' Left unticked: the portal date comes from a rule.', false, ['year' => $c['annuity_no'], 'before_raw' => $row->due_date->toDateString()]);
-                        } elseif (! $row) {
-                            $add('annuity_date', 'Year '.$c['annuity_no'].' renewal missing in the portal', null, $e['date'], 'DocketTrak "'.$e['name'].'" has no portal row. Add it from the case, or confirm the basis first.', false, ['year' => 0]);
+                    if ($app && $c['annuity_no'] && $future && $office !== 'US' && $c['annuity_no'] <= 20 && ! $rebasePending) {
+                        $near = RenewalSchedule::where('patent_application_id', $app->id)->get()->first(fn ($r) => abs($r->due_date->diffInDays($date, false)) <= 45);
+                        $has = DocketDeadline::where('project_id', $project->id)->whereDate('due_date', $e['date'])->exists();
+                        if (! $near && ! $has) {
+                            $add('deadline_add', 'Add deadline: '.$c['annuity_no'].DocketRules::ordinalSuffix($c['annuity_no']).' annuity due', null, $e['date'],
+                                'DocketTrak "'.$e['name'].'": the portal has no renewal fee near this date'.($calendar ? ' (its calendar counts from another base)' : ' (no portal calendar for this office)').'.', true,
+                                ['title' => $c['annuity_no'].DocketRules::ordinalSuffix($c['annuity_no']).' annuity due', 'date' => $e['date']]);
                         }
                     }
                     break;
@@ -199,7 +279,8 @@ class DocketTrakReconciler
                     }
                     break;
                 case 'deadline':
-                    if (! $future || ($grantPending && $c['class'] === 'form27')) {
+                    // the rule engine decides Form 27; a date already in the portal is not repeated
+                    if (! $future || $c['class'] === 'form27') {
                         break;
                     }
                     $same = DocketDeadline::where(fn ($q) => $q->where('project_id', $project->id)->when($app, fn ($qq) => $qq->orWhere('patent_application_id', $app->id)))
@@ -222,7 +303,7 @@ class DocketTrakReconciler
         }
 
         // workflow stage: forward only, from the strongest evidence that is not already a grant
-        if (! $grantOk) {
+        if (! $grantOk && ! $grantPending) {
             $level = $levelExam ? 'examination' : ($dtApp !== '' || $portalApp !== '' ? 'filed' : null);
             if ($level) {
                 [, $current, $target] = $this->stageFit($project, $level);
@@ -260,6 +341,9 @@ class DocketTrakReconciler
     }
 
     /**
+     * Each accepted item is applied on its own (a savepoint): one that fails is skipped with its reason and never undoes
+     * the others. Items of a case run in a fixed order so a renewal sees the grant that came before it.
+     *
      * @param int[] $accepted item ids
      * @return array{applied:array<int,array<string,mixed>>,skipped:array<int,array<string,mixed>>}
      */
@@ -278,25 +362,29 @@ class DocketTrakReconciler
         $skipped = [];
         foreach ($byProject as $projectId => $list) {
             usort($list, fn ($a, $b) => array_search($a['kind'], self::ORDER, true) <=> array_search($b['kind'], self::ORDER, true));
-            try {
-                DB::transaction(function () use ($projectId, $list, $user, $ip, $agent, &$applied, &$skipped) {
-                    foreach ($list as $it) {
+            foreach ($list as $it) {
+                $this->created = [];
+                try {
+                    $why = DB::transaction(function () use ($projectId, $it, $user, $ip, $agent) {
                         $project = Project::with('patentApplication')->findOrFail($projectId);
                         $why = $this->applyOne($it, $project, $user, $ip, $agent);
                         if ($why === null) {
-                            $applied[] = ['id' => $it['id'], 'docket_number' => $it['docket_number'], 'label' => $it['label']];
                             AuditLog::create(['user_id' => $user->id, 'action' => 'dockettrak_reconcile', 'subject_type' => 'Project', 'subject_id' => $projectId,
-                                'metadata' => ['kind' => $it['kind'], 'before' => $it['before'], 'after' => $it['after'], 'evidence' => $it['evidence']], 'ip_address' => $ip, 'user_agent' => $agent]);
-                        } else {
-                            $skipped[] = ['id' => $it['id'], 'docket_number' => $it['docket_number'], 'label' => $it['label'], 'reason' => $why];
+                                'metadata' => ['kind' => $it['kind'], 'before' => $it['before'], 'after' => $it['after'], 'evidence' => $it['evidence'], 'created' => $this->created],
+                                'ip_address' => $ip, 'user_agent' => $agent]);
                         }
-                    }
-                });
-            } catch (\Throwable $e) {
-                foreach ($list as $it) {
-                    $skipped[] = ['id' => $it['id'], 'docket_number' => $it['docket_number'], 'label' => $it['label'], 'reason' => 'Failed and rolled back: '.$e->getMessage()];
+
+                        return $why;
+                    });
+                } catch (\Throwable $e) {
+                    $why = 'Failed and rolled back: '.$e->getMessage();
                 }
-                $applied = array_values(array_filter($applied, fn ($a) => ! in_array($a['id'], array_column($list, 'id'), true)));
+                $row = ['id' => $it['id'], 'docket_number' => $it['docket_number'], 'label' => $it['label']];
+                if ($why === null) {
+                    $applied[] = $row;
+                } else {
+                    $skipped[] = $row + ['reason' => $why];
+                }
             }
         }
 
@@ -333,7 +421,8 @@ class DocketTrakReconciler
                 if ($it['kind'] === 'grant' && (string) $app->grant_date?->toDateString() !== (string) $p['before_raw']) {
                     return 'The grant date changed in the portal after the preview.';
                 }
-                DocketRules::recordEvent($p['event_type'], Carbon::parse($p['date']), $project->id, $app->id, $p['note'] ?? 'From DocketTrak export', $user->id);
+                $event = DocketRules::recordEvent($p['event_type'], Carbon::parse($p['date']), $project->id, $app->id, $p['note'] ?? 'From DocketTrak export', $user->id);
+                $this->created['docket_event_id'] = $event->id;
 
                 return null;
             case 'close':
@@ -341,6 +430,19 @@ class DocketTrakReconciler
                     return 'The case status changed in the portal after the preview.';
                 }
                 $project->update(['status' => 'Closed']);
+
+                return null;
+            case 'rebase':
+                if (! $app) {
+                    return 'No patent application on the case.';
+                }
+                $currentBase = ($app->renewal_base_date ?? $app->filing_date)?->toDateString();
+                if ($currentBase !== (string) $p['before_raw']) {
+                    return 'The renewal base changed in the portal after the preview.';
+                }
+                $app->update(['renewal_base_date' => $it['after']]);
+                RenewalSchedule::where('patent_application_id', $app->id)->where('status', 'Unpaid')->whereDate('due_date', '>=', Carbon::today())->delete();
+                DocketRules::generateCalendarRenewals($app->fresh(), $office);
 
                 return null;
             case 'renewal_paid':
@@ -354,29 +456,27 @@ class DocketTrakReconciler
                 } elseif (in_array($office, self::CALENDAR_OFFICES, true)) {
                     $svc->recordOnCalendar($project, $app, (int) $p['year'], $date, 'From DocketTrak PTO status', $user, $ip, $agent);
                 } else {
-                    $svc->record($project, $app, (int) $p['year'], $date, 'From DocketTrak PTO status', $user, $ip, $agent);
+                    try {
+                        // a savepoint inside the item's own transaction: a refused renewal engagement leaves nothing behind
+                        DB::transaction(fn () => $svc->record($project, $app, (int) $p['year'], $date, 'From DocketTrak PTO status', $user, $ip, $agent));
+                    } catch (\Illuminate\Validation\ValidationException) {
+                        // no renewal engagement can be created from this case: record the payment on the case itself
+                        $svc->recordOnCalendar($project, $app, (int) $p['year'], $date, 'From DocketTrak PTO status', $user, $ip, $agent);
+                    }
                 }
 
                 return null;
-            case 'annuity_date':
-                $row = $app && $p['year'] ? RenewalSchedule::where('patent_application_id', $app->id)->where('renewal_year', $p['year'])->first() : null;
-                if (! $row) {
-                    return 'There is no portal row for this year; add it from the case.';
-                }
-                if ($row->status !== 'Unpaid' || $row->due_date->toDateString() !== (string) $p['before_raw']) {
-                    return 'The renewal row changed in the portal after the preview.';
-                }
-                $row->update(['due_date' => $it['after']]);
-
-                return null;
+            case 'annuity_basis':
+                return 'Not applied: the renewal calendar basis must be corrected first.';
             case 'deadline_add':
-                DocketDeadline::create([
+                $d = DocketDeadline::create([
                     'project_id' => $project->id, 'ip_record_id' => $project->ip_record_id, 'patent_application_id' => $app?->id,
                     'title' => $p['title'], 'legal_basis' => 'DocketTrak export', 'due_date' => $p['date'], 'statutory_due_date' => $p['date'],
                     'source_type' => 'Manual', 'review_status' => 'Approved', 'status' => 'Open',
                     'risk_level' => Carbon::parse($p['date'])->lessThanOrEqualTo(Carbon::today()->addDays(30)) ? 'High' : 'Medium',
                     'notes' => 'Added from the DocketTrak export',
                 ]);
+                $this->created['deadline_id'] = $d->id;
 
                 return null;
             case 'deadline_change':

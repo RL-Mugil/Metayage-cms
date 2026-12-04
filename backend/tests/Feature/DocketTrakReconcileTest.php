@@ -3,6 +3,12 @@
 namespace Tests\Feature;
 
 use App\Models\Client;
+use App\Models\DocketDeadline;
+use App\Models\DocketEvent;
+use App\Models\RenewalSchedule;
+use App\Services\JurisdictionLifecycleService;
+use App\Services\ServiceTransitionService;
+use Illuminate\Support\Facades\Cache;
 use App\Models\PatentApplication;
 use App\Models\Project;
 use App\Models\ProjectStage;
@@ -215,8 +221,8 @@ class DocketTrakReconcileTest extends TestCase
         $c = $this->agnikul();
         $in = $this->portalCase($c, '940M001INCPT', 'IN', '202041054598');
         $gb = $this->portalCase($c, '940M003GBCPT', 'GB', 'EP21847781.8', 'CPT', ['grant_date' => '2025-01-01', 'legal_status' => 'Granted']);
-        foreach ([4, 5, 6] as $y) {
-            \App\Models\RenewalSchedule::create(['patent_application_id' => $gb->patent_application_id, 'renewal_year' => $y, 'due_date' => '2027-0'.$y.'-15', 'status' => 'Unpaid']);
+        foreach ([4 => '2025-12-15', 5 => '2026-12-15', 6 => '2027-12-15'] as $y => $dueOn) {
+            \App\Models\RenewalSchedule::create(['patent_application_id' => $gb->patent_application_id, 'renewal_year' => $y, 'due_date' => $dueOn, 'status' => 'Unpaid']);
         }
         $due = \Carbon\Carbon::today()->addDays(60)->toDateString();
         $rows = [
@@ -242,7 +248,7 @@ class DocketTrakReconcileTest extends TestCase
         $this->assertTrue(\App\Models\DocketDeadline::where('project_id', $in->id)->whereDate('due_date', $due)->exists());
         $gbRows = \App\Models\RenewalSchedule::where('patent_application_id', $gb->patent_application_id)->orderBy('renewal_year')->pluck('status', 'renewal_year')->all();
         $this->assertSame(['Paid', 'Paid', 'Unpaid'], array_values($gbRows));
-        $this->assertSame('2027-06-15', \App\Models\RenewalSchedule::where('patent_application_id', $gb->patent_application_id)->where('renewal_year', 6)->first()->due_date->toDateString(), 'calendar dates are not re-dated');
+        $this->assertSame('2027-12-15', \App\Models\RenewalSchedule::where('patent_application_id', $gb->patent_application_id)->where('renewal_year', 6)->first()->due_date->toDateString(), 'calendar dates are not re-dated');
         $this->assertGreaterThanOrEqual(4, \App\Models\AuditLog::where('action', 'dockettrak_reconcile')->count());
 
         $again = $this->post('/api/projects/docket-import/reconcile/preview', ['files' => [$this->upload($rows)]], ['Accept' => 'application/json'])->assertOk();
@@ -271,13 +277,140 @@ class DocketTrakReconcileTest extends TestCase
         Sanctum::actingAs(User::create(['name' => 'p', 'email' => 'p@t.test', 'password' => bcrypt('x'), 'role' => 'super_admin', 'status' => 'Active']));
         $res = $this->post('/api/projects/docket-import/reconcile/preview', ['files' => [$this->upload($rows)]], ['Accept' => 'application/json'])->assertOk();
         $items = collect($res->json('items'));
-        $grant = $items->firstWhere('kind', 'grant');
-        $this->assertFalse($grant['default'], '2025-05-14 is a Wednesday');
+        $this->assertNull($items->firstWhere('kind', 'grant'), '2025-05-14 is a Wednesday: not an issue date, so no grant change is offered');
         $stage = $items->firstWhere('kind', 'stage');
         $this->assertSame('Completed — Awaiting Publication', $stage['after']);
         $this->postJson('/api/projects/docket-import/reconcile/apply', ['token' => $res->json('token'), 'accepted' => [$stage['id']]])->assertOk()->assertJsonCount(1, 'applied');
         $this->assertSame('In Progress', $au->stages()->where('stage_name', 'Completed — Awaiting Publication')->first()->status);
         $this->assertSame('Completed', $au->stages()->where('stage_name', 'Filed with IPO')->first()->status);
         $this->assertSame('2025-05-27', $us->patentApplication->fresh()->grant_date->toDateString(), 'unticked change not applied');
+    }
+
+    public function test_a_divisional_record_never_matches_the_parent_and_the_parent_never_matches_a_divisional(): void
+    {
+        $c = $this->agnikul();
+        $nz = $this->portalCase($c, '940M002NZCPT', 'NZ', '810963');
+        $au = $this->portalCase($c, '940M005AUDIV', 'AU', '999', 'DIV');
+        $m = new DocketTrakMatcher();
+        $res = $m->match($this->rec('940M002 NZ DIV', 'New Zealand', '838981'));
+        $this->assertSame('unmatched', $res['status']);
+        $this->assertStringContainsString('divisional', $res['reason']);
+        $this->assertSame($nz->id, $m->match($this->rec('940M002 NZ', 'New Zealand', '810963'))['project']->id);
+        $this->assertSame('unmatched', $m->match($this->rec('940M005 AU', 'Australia', '999'))['status'], 'a parent record does not fold into the divisional');
+    }
+
+    public function test_a_failing_item_is_skipped_alone_and_never_undoes_the_others(): void
+    {
+        $c = $this->agnikul();
+        $p = $this->portalCase($c, '940M001INCPT', 'IN', '202041054598', 'CPT', ['legal_status' => 'Granted']);
+        $user = User::create(['name' => 'a', 'email' => 'a@t.test', 'password' => bcrypt('x'), 'role' => 'super_admin', 'status' => 'Active']);
+        $items = [
+            ['id' => 1, 'project_id' => $p->id, 'docket_number' => $p->docket_number, 'kind' => 'deadline_add', 'label' => 'bad', 'before' => null, 'after' => 'x', 'evidence' => '', 'default' => true, 'payload' => ['title' => 'T', 'date' => 'not a date']],
+            ['id' => 2, 'project_id' => $p->id, 'docket_number' => $p->docket_number, 'kind' => 'patent_number', 'label' => 'ok', 'before' => null, 'after' => '524757', 'evidence' => '', 'default' => true, 'payload' => ['before_raw' => '']],
+        ];
+        Cache::put('dtreconcile:tok', ['user_id' => $user->id, 'items' => $items], 600);
+        $res = app(\App\Services\DocketTrak\DocketTrakReconciler::class)->apply('tok', [1, 2], $user);
+        $this->assertCount(1, $res['applied']);
+        $this->assertCount(1, $res['skipped']);
+        $this->assertSame('524757', $p->patentApplication->fresh()->grant_number);
+    }
+
+    private function preview(array $rows, string $role = 'super_admin')
+    {
+        Sanctum::actingAs(User::create(['name' => $role, 'email' => $role.'@t.test', 'password' => bcrypt('x'), 'role' => $role, 'status' => 'Active']));
+
+        return $this->post('/api/projects/docket-import/reconcile/preview', ['files' => [$this->upload($rows)]], ['Accept' => 'application/json'])->assertOk();
+    }
+
+    public function test_a_grant_date_replaces_a_placeholder_but_never_a_verified_or_person_entered_date(): void
+    {
+        $c = $this->agnikul();
+        $a = $this->portalCase($c, '940M001INCPT', 'IN', '202141039671', 'CPT', ['grant_date' => '2026-11-05', 'legal_status' => 'Granted']);
+        $b = $this->portalCase($c, '940M002INCPT', 'IN', '202141039672', 'CPT', ['grant_date' => '2025-11-28', 'legal_status' => 'Granted']);
+        $m = $this->portalCase($c, '940M003INCPT', 'IN', '202141039673', 'CPT', ['grant_date' => '2025-06-01', 'legal_status' => 'Granted']);
+        DocketEvent::create(['patent_application_id' => $a->patent_application_id, 'project_id' => $a->id, 'event_type' => 'granted', 'event_date' => '2026-11-05', 'notes' => 'Auto: project status set to Granted']);
+        DocketEvent::create(['patent_application_id' => $b->patent_application_id, 'project_id' => $b->id, 'event_type' => 'granted', 'event_date' => '2025-11-28', 'notes' => 'Corrected from the public patent record (EA051698)']);
+        DocketEvent::create(['patent_application_id' => $m->patent_application_id, 'project_id' => $m->id, 'event_type' => 'granted', 'event_date' => '2025-06-01', 'notes' => 'Entered by the case manager']);
+        $client = 'AGNIKUL COSMOS PRIVATE LIMITED';
+        $res = $this->preview([
+            ['940M001 IN', 'India', $client, '202141039671', 'Patent Granted', $this->serial('2025-01-23'), '', '', ''],
+            ['940M002 IN', 'India', $client, '202141039672', 'Patent Granted', $this->serial('2026-10-26'), '', '', ''],
+            ['940M003 IN', 'India', $client, '202141039673', 'Patent Granted', $this->serial('2025-03-01'), '', '', ''],
+        ]);
+        $grants = collect($res->json('items'))->where('kind', 'grant')->keyBy('docket_number');
+        $this->assertTrue($grants['940M001INCPT']['default'], 'placeholder replaced');
+        $this->assertFalse($grants->has('940M002INCPT'), 'verified date is never offered a change');
+        $this->assertFalse($grants['940M003INCPT']['default'], 'a person-entered date is a conflict, unticked');
+    }
+
+    public function test_renewals_are_not_marked_when_the_portal_row_does_not_fit_and_the_calendar_is_rebased_when_it_does(): void
+    {
+        $c = $this->agnikul();
+        $client = 'AGNIKUL COSMOS PRIVATE LIMITED';
+        $today = Carbon::today();
+        // basis conflict: the year-5 fee is not due for 300 days, so it cannot have been paid 30 days ago
+        $gb = $this->portalCase($c, '940M003GBCPT', 'GB', 'EP21847781.8', 'CPT', ['filing_date' => $today->copy()->subYears(4)->addDays(300)->toDateString()]);
+        RenewalSchedule::create(['patent_application_id' => $gb->patent_application_id, 'renewal_year' => 5, 'due_date' => $today->copy()->addDays(300)->toDateString(), 'status' => 'Unpaid']);
+        // rebase: DocketTrak's 5th-annuity date implies a base two and a half years before the portal's filing date
+        $au = $this->portalCase($c, '940M001AUCPT', 'AU', '2022338306', 'CPT', ['filing_date' => $today->copy()->subYears(2)->toDateString()]);
+        $due5 = $today->copy()->addDays(150);
+        RenewalSchedule::create(['patent_application_id' => $au->patent_application_id, 'renewal_year' => 4, 'due_date' => $today->copy()->addYears(2)->toDateString(), 'status' => 'Unpaid']);
+        $res = $this->preview([
+            ['940M003 UK', 'United Kingdom', $client, 'EP21847781.8', '5th Annuity paid', $this->serial($today->copy()->subDays(30)->toDateString()), '', '', ''],
+            ['940M001 AU', 'Australia', $client, '2022338306', '4th annuity fee paid', $this->serial($today->copy()->subDays(30)->toDateString()), '', '5th Annuity due', $this->serial($due5->toDateString())],
+        ]);
+        $items = collect($res->json('items'));
+        $this->assertSame(['annuity_basis'], $items->where('docket_number', '940M003GBCPT')->pluck('kind')->all(), 'nothing marked paid, a conflict is shown');
+        $kinds = $items->where('docket_number', '940M001AUCPT')->pluck('kind')->sort()->values()->all();
+        $this->assertContains('rebase', $kinds);
+        $this->assertContains('renewal_paid', $kinds);
+        $this->assertNotContains('deadline_add', $kinds, 'the rebased calendar carries the due date');
+
+        $ids = $items->where('docket_number', '940M001AUCPT')->pluck('id')->all();
+        $this->postJson('/api/projects/docket-import/reconcile/apply', ['token' => $res->json('token'), 'accepted' => $ids])->assertOk()->assertJsonCount(count($ids), 'applied');
+        $app = $au->patentApplication->fresh();
+        $this->assertSame($due5->copy()->subYears(5)->toDateString(), $app->renewal_base_date->toDateString());
+        $row5 = RenewalSchedule::where('patent_application_id', $app->id)->where('renewal_year', 5)->first();
+        $this->assertSame($due5->toDateString(), $row5->due_date->toDateString());
+        $this->assertSame('Unpaid', $row5->status);
+    }
+
+    public function test_annuities_of_an_office_without_a_calendar_become_manual_deadlines_once(): void
+    {
+        $c = $this->agnikul();
+        $kw = $this->portalCase($c, '940M001KWCPT', 'KW', '2024/002787');
+        $due = Carbon::today()->addDays(11)->toDateString();
+        $rows = [['940M001 KW', 'Kuwait', 'AGNIKUL COSMOS PRIVATE LIMITED', '2024/002787', '', '', '', '6th annuity due', $this->serial($due)]];
+        $res = $this->preview($rows);
+        $item = collect($res->json('items'))->firstWhere('kind', 'deadline_add');
+        $this->assertTrue($item['default']);
+        $this->assertSame('6th annuity due', $item['payload']['title'] ?? '6th annuity due');
+        $this->postJson('/api/projects/docket-import/reconcile/apply', ['token' => $res->json('token'), 'accepted' => [$item['id']]])->assertOk()->assertJsonCount(1, 'applied');
+        $this->assertTrue(DocketDeadline::where('project_id', $kw->id)->whereDate('due_date', $due)->where('title', '6th annuity due')->exists());
+        $again = $this->post('/api/projects/docket-import/reconcile/preview', ['files' => [$this->upload($rows)]], ['Accept' => 'application/json'])->assertOk();
+        $this->assertSame([], collect($again->json('items'))->where('kind', 'deadline_add')->all());
+    }
+
+    public function test_every_office_has_a_lifecycle_template_and_a_granted_indian_filing_can_start_renewals(): void
+    {
+        foreach (['AE', 'ZA', 'DZ', 'EA', 'AU', 'ID', 'XX'] as $office) {
+            $this->assertNotNull(app(JurisdictionLifecycleService::class)->resolve($office, 'RNF'), $office);
+            $this->assertNotNull(app(JurisdictionLifecycleService::class)->resolve($office, 'NPV'), $office);
+        }
+        $c = $this->agnikul();
+        $in = $this->portalCase($c, '940M001INCPT', 'IN', '202141039671', 'CPT', ['legal_status' => 'Granted']);
+        $this->assertNull(app(ServiceTransitionService::class)->assertAllowed($in->fresh('patentApplication'), 'IN', 'RNF'));
+    }
+
+    public function test_renewals_paid_for_a_foreign_office_apply_without_a_template_failure(): void
+    {
+        $c = $this->agnikul();
+        $za = $this->portalCase($c, '940M001ZACPT', 'ZA', '2024/04032');
+        $res = $this->preview([['940M001 ZA', 'South Africa', 'AGNIKUL COSMOS PRIVATE LIMITED', '2024/04032', 'Renewal fee paid upto 20th year', $this->serial('2025-03-12'), '', '', '']]);
+        $item = collect($res->json('items'))->firstWhere('kind', 'renewal_paid');
+        $this->assertNotNull($item);
+        $out = $this->postJson('/api/projects/docket-import/reconcile/apply', ['token' => $res->json('token'), 'accepted' => [$item['id']]])->assertOk();
+        $this->assertCount(1, $out->json('applied'), json_encode($out->json('skipped')));
+        $this->assertTrue(DocketEvent::where('patent_application_id', $za->patent_application_id)->where('event_type', 'renewal_fee_paid')->exists());
     }
 }

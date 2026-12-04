@@ -553,14 +553,15 @@ class DocketRules
     public static function generateCalendarRenewals(PatentApplication $app, string $office): void
     {
         $cal = config('renewal_calendars.'.strtoupper($office));
-        if (! $cal || ! $app->filing_date) {
+        $base = $app->renewal_base_date ?? $app->filing_date;
+        if (! $cal || ! $base) {
             return;
         }
         // EP: renewal fees to the EPO end once the patent is granted (they are then paid to the national offices).
         if (! empty($cal['stop_at_grant']) && ($app->grant_date || $app->legal_status === 'Granted')) {
             return;
         }
-        $filing = Carbon::parse($app->filing_date);
+        $filing = Carbon::parse($base);
         $today = Carbon::today();
         for ($n = (int) $cal['first']; $n <= (int) $cal['last']; $n++) {
             $due = $filing->copy()->addYearsNoOverflow($n);
@@ -603,7 +604,7 @@ class DocketRules
         return "Renewed till {$year}" . self::ordinalSuffix($year) . " year";
     }
 
-    private static function ordinalSuffix(int $n): string
+    public static function ordinalSuffix(int $n): string
     {
         if ($n % 100 >= 11 && $n % 100 <= 13) {
             return 'th';
