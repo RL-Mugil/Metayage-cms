@@ -172,7 +172,7 @@ class ProjectController extends Controller
             $today = now()->toDateString();
             $query->whereNotNull('hard_deadline')
                 ->where('hard_deadline', '<', $today)
-                ->whereNotIn('status', self::FINISHED_STATUSES);
+                ->whereNotIn('status', \App\Support\CaseStatuses::finished());
         }
 
         if ($request->filled('patent_granted')) {

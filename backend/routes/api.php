@@ -262,6 +262,8 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::put('/projects/{project}/stage-list', [\App\Http\Controllers\StageListController::class, 'update']);
     Route::post('/projects/{project}/stage-list/undo', [\App\Http\Controllers\StageListController::class, 'undo']);
     Route::get('/vocabulary', [\App\Http\Controllers\VocabularyController::class, 'index']);
+    Route::get('/rules-editor/statuses', [\App\Http\Controllers\CaseStatusController::class, 'index']);
+    Route::put('/rules-editor/statuses', [\App\Http\Controllers\CaseStatusController::class, 'update']);
     Route::get('/lifecycle-node-codes', [\App\Http\Controllers\LifecycleNodeCodesController::class, 'show']);
     Route::put('/lifecycle-node-codes', [\App\Http\Controllers\LifecycleNodeCodesController::class, 'update']);
     Route::get('/rules-editor/transitions', [\App\Http\Controllers\ServiceTransitionController::class, 'index']);

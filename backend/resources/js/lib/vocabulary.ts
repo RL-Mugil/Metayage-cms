@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query"
 import { api } from "@/lib/api-client"
+import { dynamicStatusColours } from "@/lib/status-colours"
 
 /** Office names the admin keeps in Settings → Codes, filled in once the vocabulary loads; officeLabel() reads it. */
 export const dynamicOfficeNames: Record<string, string> = {}
@@ -24,6 +25,7 @@ const DEFAULT_STATUSES: StatusInfo[] = [
 export function useVocabulary() {
   const q = useQuery<{ statuses: StatusInfo[]; offices?: CodeInfo[]; services?: CodeInfo[] }>({ queryKey: ["vocabulary"], queryFn: () => api.getVocabulary(), staleTime: 5 * 60_000 })
   const all = q.data?.statuses?.length ? q.data.statuses : DEFAULT_STATUSES
+  for (const s of all) dynamicStatusColours[s.name] = s.colour
   for (const o of q.data?.offices ?? []) dynamicOfficeNames[o.code] = o.label.replace(/^[A-Z0-9]{2,4}s*[–-]s*/, "")
   return {
     statuses: all.map((s) => s.name),

@@ -23,7 +23,7 @@ class StageListController extends Controller
 
         return response()->json($service->describe($project) + [
             'office' => $project->patent_office_code, 'service' => $project->service_code,
-            'statuses' => LifecycleTemplateController::STATUSES, 'event_types' => DocketRules::allEventTypes(),
+            'statuses' => \App\Support\CaseStatuses::selectable(), 'event_types' => DocketRules::allEventTypes(),
         ]);
     }
 
@@ -35,7 +35,7 @@ class StageListController extends Controller
             'rows' => ['required', 'array', 'min:1', 'max:80'],
             'rows.*.name' => ['required', 'string', 'max:160'],
             'rows.*.from' => ['nullable', 'string', 'max:160'],
-            'rows.*.project_status' => ['nullable', Rule::in(LifecycleTemplateController::STATUSES)],
+            'rows.*.project_status' => ['nullable', Rule::in(\App\Support\CaseStatuses::selectable())],
             'rows.*.pending_action' => ['nullable', 'string', 'max:120'],
             'rows.*.owner' => ['nullable', Rule::in(['client', 'internal'])],
             'rows.*.requires_document' => ['nullable', Rule::in(['Draft Document', 'Forms', 'none'])],

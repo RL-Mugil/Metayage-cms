@@ -8,7 +8,7 @@ import type {
 } from '@/types'
 import type { MatterWorkspace, MatterWorkspaceResponse, StageDateSuggestion, StageEvent } from '@/types/matter-workspace'
 import type { ZohoQuotePreview } from '@/types/zoho'
-import type { BuiltinRule, CalendarSimulationRow, DeadlineRule, DeadlineRuleInput, LifecycleTemplate, OfficeHoliday, RenewalCalendarInput, RenewalCalendarRow, CustomEventType, RestageRow, RuleSimulation, ServiceTransition, TransitionInput, TransitionsData, StageListInfo, StageListRow, RulesMeta, TemplateInput, TemplatesMeta } from '@/types/rules-editor'
+import type { BuiltinRule, CalendarSimulationRow, DeadlineRule, DeadlineRuleInput, LifecycleTemplate, OfficeHoliday, RenewalCalendarInput, RenewalCalendarRow, CustomEventType, CustomStatus, RestageRow, RuleSimulation, StatusesData, ServiceTransition, TransitionInput, TransitionsData, StageListInfo, StageListRow, RulesMeta, TemplateInput, TemplatesMeta } from '@/types/rules-editor'
 import type { TrademarkDetails, TrademarkInput } from '@/types/trademark'
 import type { FilingFormName, FilingOptions, FilingPrefill, Form1Input, Form1Prefill, InventorInput, InventorRecord, IpoAddress, IpoServiceAddress, IpoSettings } from '@/types/ipo-forms'
 
@@ -1111,6 +1111,12 @@ export const api = {
   },
   async saveLifecycleNodeCodes(codes: Record<string, string[]>): Promise<{ codes: Record<string, string[]> }> {
     return this.request('/lifecycle-node-codes', { method: 'PUT', body: JSON.stringify({ codes }) })
+  },
+  async getCaseStatuses(): Promise<StatusesData> {
+    return this.request('/rules-editor/statuses')
+  },
+  async saveCaseStatuses(custom: CustomStatus[]): Promise<{ statuses: StatusesData['statuses'] }> {
+    return this.request('/rules-editor/statuses', { method: 'PUT', body: JSON.stringify({ custom }) })
   },
   async getEventTypes(): Promise<{ custom: CustomEventType[]; built_in_count: number }> {
     return this.request('/rules-editor/event-types')

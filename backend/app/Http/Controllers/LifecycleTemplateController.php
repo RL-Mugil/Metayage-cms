@@ -21,6 +21,7 @@ use Illuminate\Validation\Rule;
  */
 class LifecycleTemplateController extends Controller
 {
+    /** Built-in statuses; the full list including the firm's own is CaseStatuses::selectable(). */
     public const STATUSES = \App\Support\CaseStatuses::SELECTABLE;
 
     private function payloadRules(): array
@@ -31,7 +32,7 @@ class LifecycleTemplateController extends Controller
             'stages' => ['required', 'array', 'min:1', 'max:60'],
             'stages.*.stage_name' => ['required', 'string', 'max:160'],
             'stages.*.target_duration_days' => ['nullable', 'integer', 'min:0', 'max:3650'],
-            'stages.*.project_status' => ['nullable', Rule::in(self::STATUSES)],
+            'stages.*.project_status' => ['nullable', Rule::in(\App\Support\CaseStatuses::selectable())],
             'stages.*.requires_document' => ['nullable', Rule::in(['Draft Document', 'Forms', 'none'])],
             'stages.*.advances_on_event_types' => ['nullable', 'array'],
             'stages.*.advances_on_event_types.*' => ['string', Rule::in(array_keys(DocketRules::allEventTypes()))],
@@ -42,7 +43,7 @@ class LifecycleTemplateController extends Controller
     {
         Gate::authorize('approve-deadline-rules');
 
-        return response()->json(['statuses' => self::STATUSES, 'event_types' => DocketRules::allEventTypes()]);
+        return response()->json(['statuses' => \App\Support\CaseStatuses::selectable(), 'event_types' => DocketRules::allEventTypes()]);
     }
 
     public function index(Request $request): JsonResponse

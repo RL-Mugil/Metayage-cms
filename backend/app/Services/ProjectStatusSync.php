@@ -18,7 +18,7 @@ class ProjectStatusSync
     public function sync(Project $project, ?int $userId = null, string $source = 'stage'): void
     {
         $current = (string) Project::withoutGlobalScopes()->whereKey($project->id)->value('status');
-        if (in_array($current, self::TERMINAL, true)) {
+        if (\App\Support\CaseStatuses::isFinished($current)) {
             return;
         }
         $stages = $project->stages()->orderBy('sequence_order')->get();

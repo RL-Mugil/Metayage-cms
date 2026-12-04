@@ -230,4 +230,25 @@ class StageListEditorTest extends TestCase
         $this->putJson('/api/lifecycle-node-codes', ['codes' => []])->assertOk();
         $this->assertSame([], $this->getJson('/api/lifecycle-node-codes')->json('codes'));
     }
+
+    public function test_firm_statuses_can_be_added_used_and_marked_as_ending_a_case(): void
+    {
+        $a = $this->aCase();
+        $b = $this->aCase();
+        Sanctum::actingAs($this->user('partner'));
+        $this->putJson('/api/rules-editor/statuses', ['custom' => [['name' => 'Awaiting client', 'finished' => false, 'colour' => 'amber'], ['name' => 'Under appeal', 'finished' => true, 'colour' => 'purple']]])->assertOk();
+        $this->postJson('/api/projects/'.$a->id.'/stage', ['status' => 'Awaiting client'])->assertOk();
+        $this->assertSame('Awaiting client', $a->fresh()->status);
+        $this->assertTrue(\App\Support\CaseStatuses::isFinished('Under appeal'));
+        $this->assertFalse(\App\Support\CaseStatuses::isFinished('Awaiting client'));
+        $names = collect($this->getJson('/api/vocabulary')->json('statuses'))->pluck('name');
+        $this->assertTrue($names->contains('Awaiting client') && $names->contains('Under appeal'));
+
+        // a status that ends the case takes the case out of "all cases" stage changes
+        $b->update(['status' => 'Under appeal']);
+        $this->getJson('/api/projects/'.$a->id.'/stage-list')->assertOk()->assertJsonPath('cases', 1);
+
+        $this->putJson('/api/rules-editor/statuses', ['custom' => [['name' => 'Under appeal', 'finished' => true, 'colour' => 'purple']]])->assertStatus(422);
+        $this->putJson('/api/rules-editor/statuses', ['custom' => [['name' => 'Granted']]])->assertStatus(422);
+    }
 }

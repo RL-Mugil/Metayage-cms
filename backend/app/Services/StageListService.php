@@ -27,7 +27,7 @@ class StageListService
         return Project::query()
             ->whereRaw('UPPER(patent_office_code) = ?', [strtoupper((string) $project->patent_office_code)])
             ->whereRaw('UPPER(service_code) = ?', [strtoupper((string) $project->service_code)])
-            ->where(fn ($q) => $q->whereNotIn('status', \App\Support\CaseStatuses::FINISHED)->orWhere('id', $project->id))
+            ->where(fn ($q) => $q->whereNotIn('status', \App\Support\CaseStatuses::finished())->orWhere('id', $project->id))
             ->orderBy('id')->get();
     }
 
@@ -202,7 +202,7 @@ class StageListService
         }
 
         // the stage the case was on was removed: the next one takes over
-        if ($removedActive && ! $p->stages()->where('status', 'In Progress')->exists() && ! in_array($p->status, \App\Support\CaseStatuses::FINISHED, true)) {
+        if ($removedActive && ! $p->stages()->where('status', 'In Progress')->exists() && ! in_array($p->status, \App\Support\CaseStatuses::finished(), true)) {
             $next = $p->stages()->where('sequence_order', '>=', $removedActive->sequence_order)->where('status', 'Pending')->orderBy('sequence_order')->first()
                 ?? $p->stages()->where('status', 'Pending')->orderBy('sequence_order')->first();
             if ($next) {

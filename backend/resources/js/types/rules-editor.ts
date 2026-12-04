@@ -207,3 +207,14 @@ export interface TransitionsData {
   event_types: Record<string, string>
   application_statuses: string[]
 }
+
+export interface CustomStatus {
+  name: string
+  finished: boolean
+  colour: string
+}
+
+export interface StatusesData {
+  statuses: { name: string; finished: boolean; outcome: boolean; colour: string; custom: boolean }[]
+  colours: string[]
+}
