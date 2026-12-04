@@ -8,7 +8,7 @@ import type {
 } from '@/types'
 import type { MatterWorkspace, MatterWorkspaceResponse, StageDateSuggestion, StageEvent } from '@/types/matter-workspace'
 import type { ZohoQuotePreview } from '@/types/zoho'
-import type { BuiltinRule, CalendarSimulationRow, DeadlineRule, DeadlineRuleInput, LifecycleTemplate, OfficeHoliday, RenewalCalendarInput, RenewalCalendarRow, RestageRow, RuleSimulation, RulesMeta, TemplateInput, TemplatesMeta } from '@/types/rules-editor'
+import type { BuiltinRule, CalendarSimulationRow, DeadlineRule, DeadlineRuleInput, LifecycleTemplate, OfficeHoliday, RenewalCalendarInput, RenewalCalendarRow, RestageRow, RuleSimulation, StageListInfo, StageListRow, RulesMeta, TemplateInput, TemplatesMeta } from '@/types/rules-editor'
 import type { TrademarkDetails, TrademarkInput } from '@/types/trademark'
 import type { FilingFormName, FilingOptions, FilingPrefill, Form1Input, Form1Prefill, InventorInput, InventorRecord, IpoAddress, IpoServiceAddress, IpoSettings } from '@/types/ipo-forms'
 
@@ -1093,6 +1093,15 @@ export const api = {
   },
   async restageRevert(migrationVersion: string, projectIds: number[]): Promise<{ reverted: number }> {
     return this.request('/rules-editor/restage/revert', { method: 'POST', body: JSON.stringify({ migration_version: migrationVersion, project_ids: projectIds }) })
+  },
+  async getStageList(projectId: number): Promise<StageListInfo> {
+    return this.request(`/projects/${projectId}/stage-list`)
+  },
+  async saveStageList(projectId: number, scope: "case" | "all", rows: StageListRow[]): Promise<{ version: string; cases: number; stage_names: string[] }> {
+    return this.request(`/projects/${projectId}/stage-list`, { method: "PUT", body: JSON.stringify({ scope, rows }) })
+  },
+  async undoStageList(projectId: number, version: string): Promise<{ reverted: number }> {
+    return this.request(`/projects/${projectId}/stage-list/undo`, { method: "POST", body: JSON.stringify({ version }) })
   },
   async listCalendars(): Promise<RenewalCalendarRow[]> {
     return this.request('/rules-editor/calendars')

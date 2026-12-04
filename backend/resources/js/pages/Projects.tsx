@@ -1,3 +1,4 @@
+import { StageListEditor } from "@/components/stages/stage-list-editor";
 import { DocketReconcileDialog } from "@/components/projects/docket-reconcile-dialog";
 import { ServiceChangeNotice } from "@/components/projects/service-change-notice";
 import { Head, Link, router, usePage } from "@inertiajs/react";
@@ -1021,6 +1022,7 @@ export default function Projects() {
   const { props: pageProps } = usePage() as any;
   const currentUserRole = pageProps.auth?.user?.role ?? "";
   const isAnalyst = ["associate", "galvanizer", "partner", "director"].includes(currentUserRole);
+  const canEditStages = ["super_admin", "partner"].includes(currentUserRole);
   const canBulkImport = !["client", "client_admin"].includes(currentUserRole);
 
   // System settings from server (feature flags + configurable dropdowns)
@@ -1126,6 +1128,7 @@ export default function Projects() {
   // For REN/RNF projects, picking "Renewed till Nth year" from the stage picker routes here
   // instead of a plain updateProjectStage — it needs a real payment date and drives the
   // renewal schedule (see DocketController::storeRenewalPaid).
+  const [stageEditor, setStageEditor] = useState<number | null>(null);
   const [renewalPaidPrompt, setRenewalPaidPrompt] = useState<{ projectId: number; year: number } | null>(null);
   const [renewalPaidDate, setRenewalPaidDate] = useState("");
   const [renewalPaidSaving, setRenewalPaidSaving] = useState(false);
@@ -2676,9 +2679,32 @@ export default function Projects() {
                 );
               })}
             </div>
+            {canEditStages && (
+              <button
+                className="w-full text-left px-3 py-2 text-[12px] font-medium text-blue-700 border-t border-border hover:bg-blue-50"
+                onMouseDown={(e) => { e.preventDefault(); const pid = stageMenu.projectId; setStageMenu(null); setStageEditor(pid); }}
+              >
+                ✎ Add or change stages…
+              </button>
+            )}
           </div>
         </>,
         document.body
+      )}
+
+      {stageEditor !== null && (
+        <StageListEditor
+          projectId={stageEditor}
+          onClose={() => setStageEditor(null)}
+          onChanged={(names) => {
+            const pid = stageEditor;
+            setProjects((prev) => prev.map((p) => p.id !== pid ? p : {
+              ...p,
+              stage_names: names,
+              stages: names.map((name: string, i: number) => ({ ...((p.stages ?? []).find((st: any) => st.stage_name === name) ?? { status: "Pending" }), stage_name: name, sequence_order: i })),
+            }));
+          }}
+        />
       )}
 
       {/* ── Renewal Fee Paid Prompt ──────────────────────────────────────────

@@ -153,3 +153,20 @@ export interface CalendarSimulationRow {
   window_opens_on: string
   grace_ends_on: string | null
 }
+
+export interface StageListInfo {
+  stages: { name: string; status: string; project_status: string | null; advances_on_event_types: string[] }[]
+  cases: number
+  on_stage: Record<string, number>
+  office: string | null
+  service: string | null
+  statuses: string[]
+  event_types: Record<string, string>
+}
+
+export interface StageListRow {
+  name: string
+  from: string | null
+  project_status?: string | null
+  advances_on_event_types?: string[]
+}

@@ -1,0 +1,132 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Client;
+use App\Models\JurisdictionLifecycleTemplate;
+use App\Models\PatentApplication;
+use App\Models\Project;
+use App\Models\ProjectStage;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Laravel\Sanctum\Sanctum;
+use Tests\TestCase;
+
+class StageListEditorTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private function user(string $role): User
+    {
+        return User::create(['name' => $role, 'email' => $role.'@t.test', 'password' => bcrypt('x'), 'role' => $role, 'status' => 'Active']);
+    }
+
+    /** A case at KR / PRV on the stages One, Two, Three, Four with Two in progress. */
+    private function aCase(string $status = 'In Progress'): Project
+    {
+        static $n = 0;
+        $n++;
+        $client = Client::firstOrCreate(['client_code' => '940M'], ['client_type' => 'organization', 'legal_name' => 'X', 'company_name' => 'X', 'nationality' => 'India', 'status' => 'Active']);
+        $app = PatentApplication::create(['client_id' => $client->id, 'application_number' => 'K'.$n, 'jurisdiction' => 'KR', 'legal_status' => 'Pending', 'title' => 'T']);
+        $p = Project::create(['client_id' => $client->id, 'project_name' => 'T', 'project_code' => 'PRJ-2026-97'.str_pad((string) $n, 3, '0', STR_PAD_LEFT), 'docket_number' => '940M0'.$n.'KRPRV',
+            'project_type' => 'Patent', 'service_code' => 'PRV', 'patent_office_code' => 'KR', 'status' => $status, 'application_number' => 'K'.$n, 'patent_application_id' => $app->id]);
+        foreach (['One' => 'Completed', 'Two' => 'In Progress', 'Three' => 'Pending', 'Four' => 'Pending'] as $name => $st) {
+            ProjectStage::create(['project_id' => $p->id, 'stage_name' => $name, 'status' => $st, 'sequence_order' => count($p->stages), 'duration_days' => 0]);
+            $p->unsetRelation('stages');
+        }
+
+        return $p;
+    }
+
+    private function names(Project $p): array
+    {
+        return $p->stages()->orderBy('sequence_order')->pluck('stage_name')->all();
+    }
+
+    private function rows(array $spec): array
+    {
+        return array_map(fn ($s) => is_array($s) ? ['name' => $s[0], 'from' => $s[1]] : ['name' => $s, 'from' => $s], $spec);
+    }
+
+    public function test_a_stage_added_for_one_case_leaves_other_cases_alone_and_keeps_progress(): void
+    {
+        $a = $this->aCase();
+        $b = $this->aCase();
+        Sanctum::actingAs($this->user('partner'));
+        $this->putJson('/api/projects/'.$a->id.'/stage-list', ['scope' => 'case', 'rows' => $this->rows(['One', 'Two', ['Drawings reviewed', null], 'Three', 'Four'])])->assertOk();
+        $this->assertSame(['One', 'Two', 'Drawings reviewed', 'Three', 'Four'], $this->names($a));
+        $this->assertSame(['One', 'Two', 'Three', 'Four'], $this->names($b));
+        $this->assertSame('In Progress', $a->stages()->where('stage_name', 'Two')->value('status'));
+        $this->assertSame('Pending', $a->stages()->where('stage_name', 'Drawings reviewed')->value('status'));
+        $this->assertDatabaseHas('audit_logs', ['action' => 'stage_list_changed']);
+    }
+
+    public function test_a_stage_for_all_cases_updates_open_cases_only_saves_a_template_and_can_be_undone(): void
+    {
+        $a = $this->aCase();
+        $b = $this->aCase();
+        $granted = $this->aCase('Granted');
+        $user = $this->user('super_admin');
+        Sanctum::actingAs($user);
+        $this->getJson('/api/projects/'.$a->id.'/stage-list')->assertOk()->assertJsonPath('cases', 2)->assertJsonPath('on_stage.Two', 2);
+        // a new stage before the one the cases are on counts as already done for them
+        $res = $this->putJson('/api/projects/'.$a->id.'/stage-list', ['scope' => 'all', 'rows' => $this->rows(['One', ['Intro call', null], 'Two', 'Three', ['Filed at KIPO', null], 'Four'])])->assertOk();
+        foreach ([$a, $b] as $p) {
+            $this->assertSame(['One', 'Intro call', 'Two', 'Three', 'Filed at KIPO', 'Four'], $this->names($p));
+            $this->assertSame('In Progress', $p->stages()->where('stage_name', 'Two')->value('status'), 'progress is kept');
+            $this->assertSame('Completed', $p->stages()->where('stage_name', 'Intro call')->value('status'));
+            $this->assertSame('Pending', $p->stages()->where('stage_name', 'Filed at KIPO')->value('status'));
+        }
+        $this->assertSame(['One', 'Two', 'Three', 'Four'], $this->names($granted), 'closed cases are left alone');
+        $template = JurisdictionLifecycleTemplate::where('jurisdiction', 'KR')->where('service_code', 'PRV')->where('is_active', true)->first();
+        $this->assertNotNull($template);
+        $this->assertSame(6, $template->stages()->count());
+        $this->assertSame($template->id, (int) $a->fresh()->jurisdiction_lifecycle_template_id);
+
+        $this->postJson('/api/projects/'.$a->id.'/stage-list/undo', ['version' => $res->json('version')])->assertOk()->assertJsonPath('reverted', 2);
+        $this->assertSame(['One', 'Two', 'Three', 'Four'], $this->names($a));
+        $this->assertSame(['One', 'Two', 'Three', 'Four'], $this->names($b));
+        $this->assertFalse($template->fresh()->is_active);
+        $this->assertSame('In Progress', $a->stages()->where('stage_name', 'Two')->value('status'));
+    }
+
+    public function test_rename_remove_and_reorder_and_removing_the_current_stage_moves_the_case_on(): void
+    {
+        $a = $this->aCase();
+        Sanctum::actingAs($this->user('partner'));
+        $this->putJson('/api/projects/'.$a->id.'/stage-list', ['scope' => 'case', 'rows' => $this->rows(['One', ['Second step', 'Two'], 'Four', 'Three'])])->assertOk();
+        $this->assertSame(['One', 'Second step', 'Four', 'Three'], $this->names($a));
+        $this->assertSame('In Progress', $a->stages()->where('stage_name', 'Second step')->value('status'));
+
+        $this->putJson('/api/projects/'.$a->id.'/stage-list', ['scope' => 'case', 'rows' => $this->rows(['One', 'Four', 'Three'])])->assertOk();
+        $this->assertSame(['One', 'Four', 'Three'], $this->names($a));
+        $this->assertSame('Four', $a->stages()->where('status', 'In Progress')->value('stage_name'), 'the next stage takes over');
+        $this->assertSame('Completed', $a->stages()->where('stage_name', 'One')->value('status'));
+    }
+
+    public function test_status_and_events_can_be_set_on_a_stage_and_status_follows(): void
+    {
+        $a = $this->aCase('Open');
+        Sanctum::actingAs($this->user('partner'));
+        $rows = $this->rows(['One', 'Two', 'Three', 'Four']);
+        $rows[2]['project_status'] = 'On Hold';
+        $rows[2]['advances_on_event_types'] = ['response_filed'];
+        $this->putJson('/api/projects/'.$a->id.'/stage-list', ['scope' => 'case', 'rows' => $rows])->assertOk();
+        $gate = $a->stages()->where('stage_name', 'Three')->first()->gate_criteria;
+        $this->assertSame('On Hold', $gate['project_status']);
+        $this->assertSame(['response_filed'], $gate['advances_on_event_types']);
+    }
+
+    public function test_only_super_admin_and_partner_and_bad_lists_are_refused(): void
+    {
+        $a = $this->aCase();
+        Sanctum::actingAs($this->user('associate'));
+        $this->getJson('/api/projects/'.$a->id.'/stage-list')->assertForbidden();
+        $this->putJson('/api/projects/'.$a->id.'/stage-list', ['scope' => 'case', 'rows' => $this->rows(['One'])])->assertForbidden();
+
+        Sanctum::actingAs($this->user('partner'));
+        $this->putJson('/api/projects/'.$a->id.'/stage-list', ['scope' => 'case', 'rows' => $this->rows(['One', ['one', null]])])->assertStatus(422);
+        $this->putJson('/api/projects/'.$a->id.'/stage-list', ['scope' => 'nope', 'rows' => $this->rows(['One'])])->assertStatus(422);
+        $this->assertSame(['One', 'Two', 'Three', 'Four'], $this->names($a));
+    }
+}

@@ -257,6 +257,10 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::delete('/rules-editor/calendars/{id}', [\App\Http\Controllers\RenewalCalendarController::class, 'discard']);
     Route::post('/rules-editor/calendars/{id}/simulate', [\App\Http\Controllers\RenewalCalendarController::class, 'simulate']);
     Route::post('/rules-editor/calendars/{id}/regenerate', [\App\Http\Controllers\RenewalCalendarController::class, 'regenerate']);
+    // Stage list editor on a case (super_admin, partner)
+    Route::get('/projects/{project}/stage-list', [\App\Http\Controllers\StageListController::class, 'show']);
+    Route::put('/projects/{project}/stage-list', [\App\Http\Controllers\StageListController::class, 'update']);
+    Route::post('/projects/{project}/stage-list/undo', [\App\Http\Controllers\StageListController::class, 'undo']);
     Route::patch('/projects/{id}/docket/application', [\App\Http\Controllers\DocketController::class, 'updateApplication']);
     Route::post('/projects/{id}/docket/renewals', [\App\Http\Controllers\DocketController::class, 'storeRenewal']);
     Route::patch('/docket/renewals/{id}', [\App\Http\Controllers\DocketController::class, 'updateRenewal']);

@@ -24,6 +24,18 @@ const toInput = (r: DeadlineRule): DeadlineRuleInput => ({
   risk_level: r.risk_level || "High", suppress_builtin: r.suppress_builtin, effective_from: r.effective_from.slice(0, 10), effective_to: r.effective_to ? r.effective_to.slice(0, 10) : null, notes: r.notes ?? "",
 })
 
+/** Plain calendar arithmetic for the example line under the rule sentence (the server does the real calculation). */
+function exampleResult(date: string, n: number, unit: string): string {
+  const d = new Date(date + "T00:00:00")
+  if (isNaN(d.getTime())) return "—"
+  const u = unit.toLowerCase()
+  if (u.startsWith("day")) d.setDate(d.getDate() + n)
+  else if (u.startsWith("week")) d.setDate(d.getDate() + n * 7)
+  else if (u.startsWith("month")) { const day = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + n); d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())) }
+  else if (u.startsWith("year")) { const day = d.getDate(); d.setDate(1); d.setFullYear(d.getFullYear() + n); d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())) }
+  return d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })
+}
+
 interface Props { userId: number | null; countries: CodeItem[]; services: CodeItem[] }
 
 /** Settings → Rules & Workflows → Deadline rules: per office and service, drafted here and approved by a second person. */
@@ -33,6 +45,8 @@ export function DeadlineRulesPanel({ userId, countries, services }: Props) {
   const [service, setService] = useState("")
   const [editing, setEditing] = useState<{ id: number | null; input: DeadlineRuleInput } | null>(null)
   const [builtinOffice, setBuiltinOffice] = useState<string | null>(null)
+  const [more, setMore] = useState(false)
+  const [exampleDate, setExampleDate] = useState(today())
   const [sim, setSim] = useState<{ rule: DeadlineRule; date: string; result: RuleSimulation | null } | null>(null)
 
   const meta = useQuery<RulesMeta>({ queryKey: ["rules-editor", "meta"], queryFn: () => api.rulesMeta() })
@@ -66,7 +80,7 @@ export function DeadlineRulesPanel({ userId, countries, services }: Props) {
         </FormField>
         <div className="ml-auto flex gap-2">
           <Button variant="outline" size="sm" onClick={() => setBuiltinOffice(office || "IN")}>Built-in rules</Button>
-          <Button size="sm" onClick={() => setEditing({ id: null, input: blank(office, service || null) })}><Plus className="mr-1 h-4 w-4" />New rule</Button>
+          <Button size="sm" onClick={() => { setMore(false); setEditing({ id: null, input: blank(office, service || null) }) }}><Plus className="mr-1 h-4 w-4" />New rule</Button>
         </div>
       </div>
       <p className="text-xs text-muted-foreground">
@@ -92,7 +106,7 @@ export function DeadlineRulesPanel({ userId, countries, services }: Props) {
                   <td className="px-3 py-2">
                     <div className="flex flex-wrap justify-end gap-1">
                       <Button variant="ghost" size="icon" className="h-7 w-7" title="Test the dates" onClick={() => setSim({ rule: r, date: today(), result: null })}><Calculator className="h-3.5 w-3.5" /></Button>
-                      {r.status === "Draft" && <Button variant="ghost" size="icon" className="h-7 w-7" title="Edit" onClick={() => setEditing({ id: r.id, input: toInput(r) })}><Pencil className="h-3.5 w-3.5" /></Button>}
+                      {r.status === "Draft" && <Button variant="ghost" size="icon" className="h-7 w-7" title="Edit" onClick={() => { setMore(false); setEditing({ id: r.id, input: toInput(r) }) }}><Pencil className="h-3.5 w-3.5" /></Button>}
                       {r.status === "Draft" && r.created_by !== userId && <Button variant="ghost" size="icon" className="h-7 w-7 text-emerald-600" title="Approve" onClick={() => status.mutate({ id: r.id, status: "Approved" })}><Check className="h-3.5 w-3.5" /></Button>}
                       {r.status === "Draft" && <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" title="Delete draft" onClick={() => remove.mutate(r.id)}><Trash2 className="h-3.5 w-3.5" /></Button>}
                       {r.status === "Approved" && <Button variant="ghost" size="icon" className="h-7 w-7" title="Copy as a new version" onClick={() => copy.mutate(r)}><Copy className="h-3.5 w-3.5" /></Button>}
@@ -109,34 +123,68 @@ export function DeadlineRulesPanel({ userId, countries, services }: Props) {
       {editing && meta.data && (
         <Dialog open onOpenChange={(o) => !o && setEditing(null)}>
           <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
-            <DialogHeader><DialogTitle>{editing.id ? "Edit draft rule" : "New deadline rule"}</DialogTitle></DialogHeader>
-            <div className="grid grid-cols-2 gap-3">
-              <FormField label="Office"><NativeSelect value={editing.input.jurisdiction} onChange={(e) => set("jurisdiction", e.target.value)}><option value="">Choose…</option>{offices.map((o) => <option key={o}>{o}</option>)}</NativeSelect></FormField>
-              <FormField label="Service" hint="Leave empty to apply to every service at this office."><NativeSelect value={editing.input.service_code ?? ""} onChange={(e) => set("service_code", e.target.value || null)}><option value="">All services</option>{services.map((s) => <option key={s.code} value={s.code}>{s.code} – {s.label}</option>)}</NativeSelect></FormField>
-              <FormField label="When this event is recorded" className="col-span-2"><NativeSelect value={editing.input.event_type} onChange={(e) => set("event_type", e.target.value)}>{Object.entries(meta.data.event_types).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</NativeSelect></FormField>
-              <FormField label="Deadline title" className="col-span-2"><Input value={editing.input.title} onChange={(e) => set("title", e.target.value)} placeholder="e.g. File response to examination report" /></FormField>
-              <FormField label="Legal basis" className="col-span-2"><Input value={editing.input.legal_basis} onChange={(e) => set("legal_basis", e.target.value)} placeholder="Section / rule / treaty article" /></FormField>
-              <FormField label="Count from"><NativeSelect value={editing.input.anchor_field} onChange={(e) => set("anchor_field", e.target.value)}>{Object.entries(meta.data.anchors).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</NativeSelect></FormField>
-              <div className="grid grid-cols-2 gap-2">
-                <FormField label="Offset"><Input type="number" min={0} value={editing.input.offset_value} onChange={(e) => set("offset_value", Number(e.target.value))} /></FormField>
-                <FormField label="Unit"><NativeSelect value={editing.input.offset_unit} onChange={(e) => set("offset_unit", e.target.value as DeadlineRuleInput["offset_unit"])}>{meta.data.units.map((u) => <option key={u}>{u}</option>)}</NativeSelect></FormField>
+            <DialogHeader><DialogTitle>{editing.id ? "Edit draft deadline rule" : "Add a deadline rule"}</DialogTitle></DialogHeader>
+            <p className="text-xs text-muted-foreground">Fill in the sentence below. When the event is recorded on a case, the portal will create this deadline for you. Nothing is used until a second admin or partner approves it.</p>
+            <div className="space-y-3 rounded-lg border border-border bg-muted/20 p-3 text-sm">
+              <div className="flex flex-wrap items-center gap-2">
+                <span>When</span>
+                <NativeSelect className="w-56" value={editing.input.event_type} onChange={(e) => set("event_type", e.target.value)}>{Object.entries(meta.data.event_types).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</NativeSelect>
+                <span>is recorded on</span>
+                <NativeSelect className="w-28" value={editing.input.jurisdiction} onChange={(e) => set("jurisdiction", e.target.value)}><option value="">Office…</option>{offices.map((o) => <option key={o}>{o}</option>)}</NativeSelect>
+                <NativeSelect className="w-44" value={editing.input.service_code ?? ""} onChange={(e) => set("service_code", e.target.value || null)}><option value="">any service</option>{services.map((s) => <option key={s.code} value={s.code}>{s.code} – {s.label}</option>)}</NativeSelect>
+                <span>cases,</span>
               </div>
-              <FormField label="If the date is not a working day"><NativeSelect value={editing.input.adjust_rule} onChange={(e) => set("adjust_rule", e.target.value)}>{Object.entries(meta.data.adjustments).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</NativeSelect></FormField>
-              <FormField label="Risk level"><NativeSelect value={editing.input.risk_level} onChange={(e) => set("risk_level", e.target.value)}>{meta.data.risk_levels.map((u) => <option key={u}>{u}</option>)}</NativeSelect></FormField>
-              <div className="grid grid-cols-2 gap-2">
-                <FormField label="Outer limit (optional)" hint="Extended deadline"><Input type="number" min={0} value={editing.input.outer_offset_value ?? ""} onChange={(e) => set("outer_offset_value", e.target.value === "" ? null : Number(e.target.value))} /></FormField>
-                <FormField label="Outer unit"><NativeSelect value={editing.input.outer_offset_unit ?? ""} onChange={(e) => set("outer_offset_unit", (e.target.value || null) as DeadlineRuleInput["outer_offset_unit"])}><option value="">Same as offset</option>{meta.data.units.map((u) => <option key={u}>{u}</option>)}</NativeSelect></FormField>
+              <div className="flex flex-wrap items-center gap-2">
+                <span>create the deadline</span>
+                <Input className="w-80" value={editing.input.title} onChange={(e) => set("title", e.target.value)} placeholder="e.g. File response to examination report" />
               </div>
-              <div className="grid grid-cols-2 gap-2">
-                <FormField label="Effective from"><Input type="date" value={editing.input.effective_from} onChange={(e) => set("effective_from", e.target.value)} /></FormField>
-                <FormField label="Effective to"><Input type="date" value={editing.input.effective_to ?? ""} onChange={(e) => set("effective_to", e.target.value || null)} /></FormField>
+              <div className="flex flex-wrap items-center gap-2">
+                <span>due</span>
+                <Input className="w-20" type="number" min={0} value={editing.input.offset_value} onChange={(e) => set("offset_value", Number(e.target.value))} />
+                <NativeSelect className="w-28" value={editing.input.offset_unit} onChange={(e) => set("offset_unit", e.target.value as DeadlineRuleInput["offset_unit"])}>{meta.data.units.map((u) => <option key={u}>{u}</option>)}</NativeSelect>
+                <span>after</span>
+                <NativeSelect className="w-52" value={editing.input.anchor_field} onChange={(e) => set("anchor_field", e.target.value)}>{Object.entries(meta.data.anchors).map(([k, v]) => <option key={k} value={k}>{v.toLowerCase()}</option>)}</NativeSelect>
+                <span>.</span>
               </div>
-              <label className="col-span-2 flex items-center gap-2 text-xs"><input type="checkbox" checked={editing.input.suppress_builtin} onChange={(e) => set("suppress_builtin", e.target.checked)} /> Switch off the built-in deadline with this title instead of adding a deadline</label>
-              <FormField label="Notes" className="col-span-2"><Textarea rows={2} value={editing.input.notes} onChange={(e) => set("notes", e.target.value)} /></FormField>
+              <div className="rounded-md bg-background px-3 py-2 text-xs">
+                <span className="text-muted-foreground">Example: if the date it counts from is </span>
+                <Input className="mx-1 inline-block h-7 w-36 align-middle text-xs" type="date" value={exampleDate} onChange={(e) => setExampleDate(e.target.value)} />
+                <span className="text-muted-foreground"> the deadline will be </span>
+                <span className="font-semibold text-gold">{exampleResult(exampleDate, editing.input.offset_value, editing.input.offset_unit)}</span>
+              </div>
             </div>
-            <DialogFooter>
+            <FormField label="Legal basis (optional)" hint="The law or rule behind the deadline, e.g. Section 25(1), Patents Act.">
+              <Input value={editing.input.legal_basis} onChange={(e) => set("legal_basis", e.target.value)} placeholder="Section / rule / treaty article" />
+            </FormField>
+            <button type="button" className="text-xs font-medium text-blue-600 hover:underline" onClick={() => setMore((m) => !m)}>{more ? "▾ Hide more options" : "▸ More options (most rules do not need these)"}</button>
+            {more && (
+              <div className="grid grid-cols-2 gap-3 rounded-lg border border-border p-3">
+                <FormField label="If the date is a holiday or weekend" hint="Move the due date to the next or previous working day. Holidays come from the Holidays tab.">
+                  <NativeSelect value={editing.input.adjust_rule} onChange={(e) => set("adjust_rule", e.target.value)}>{Object.entries(meta.data.adjustments).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</NativeSelect>
+                </FormField>
+                <FormField label="How urgent" hint="Shown on the deadline. High and Critical stand out in the calendar.">
+                  <NativeSelect value={editing.input.risk_level} onChange={(e) => set("risk_level", e.target.value)}>{meta.data.risk_levels.map((u) => <option key={u}>{u}</option>)}</NativeSelect>
+                </FormField>
+                <div className="grid grid-cols-2 gap-2">
+                  <FormField label="Extended deadline" hint="A later date allowed with a fee, e.g. 3 + 3 months.">
+                    <Input type="number" min={0} value={editing.input.outer_offset_value ?? ""} onChange={(e) => set("outer_offset_value", e.target.value === "" ? null : Number(e.target.value))} />
+                  </FormField>
+                  <FormField label="Unit">
+                    <NativeSelect value={editing.input.outer_offset_unit ?? ""} onChange={(e) => set("outer_offset_unit", (e.target.value || null) as DeadlineRuleInput["outer_offset_unit"])}><option value="">Same as above</option>{meta.data.units.map((u) => <option key={u}>{u}</option>)}</NativeSelect>
+                  </FormField>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <FormField label="Starts on" hint="Cases recorded before this date are not affected."><Input type="date" value={editing.input.effective_from} onChange={(e) => set("effective_from", e.target.value)} /></FormField>
+                  <FormField label="Ends on (optional)" hint="Leave empty for no end."><Input type="date" value={editing.input.effective_to ?? ""} onChange={(e) => set("effective_to", e.target.value || null)} /></FormField>
+                </div>
+                <label className="col-span-2 flex items-start gap-2 text-xs"><input className="mt-0.5" type="checkbox" checked={editing.input.suppress_builtin} onChange={(e) => set("suppress_builtin", e.target.checked)} /><span><b>Switch off</b> the built-in deadline with this title instead of adding one. Use this when the portal's built-in rule is wrong for this office.</span></label>
+                <FormField label="Notes" className="col-span-2"><Textarea rows={2} value={editing.input.notes} onChange={(e) => set("notes", e.target.value)} /></FormField>
+              </div>
+            )}
+            <DialogFooter className="items-center">
+              <span className="mr-auto text-xs text-amber-600">{!editing.input.jurisdiction ? "Choose an office." : !editing.input.title.trim() ? "Type the deadline name." : ""}</span>
               <Button variant="outline" onClick={() => setEditing(null)}>Cancel</Button>
-              <Button disabled={save.isPending || !editing.input.jurisdiction || !editing.input.title} onClick={() => save.mutate(editing)}>{save.isPending && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}Save draft</Button>
+              <Button disabled={save.isPending || !editing.input.jurisdiction || !editing.input.title.trim()} onClick={() => save.mutate(editing)}>{save.isPending && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}Save draft</Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>
