@@ -174,4 +174,28 @@ class StageListEditorTest extends TestCase
         $this->putJson('/api/rules-editor/event-types', ['custom' => []])->assertStatus(422);
         $this->putJson('/api/rules-editor/event-types', ['custom' => [['label' => 'Granted', 'key' => 'granted']]])->assertStatus(422);
     }
+
+    public function test_stage_settings_drive_the_document_prompt_the_pending_wording_and_the_owner(): void
+    {
+        $a = $this->aCase();
+        Sanctum::actingAs($this->user('partner'));
+        $rows = $this->rows(['One', 'Two', 'Three', 'Four']);
+        $rows[1]['requires_document'] = 'Forms';
+        $rows[1]['pending_action'] = 'Awaiting drawings from the client';
+        $rows[1]['owner'] = 'client';
+        $rows[2]['requires_document'] = 'none';
+        $this->putJson('/api/projects/'.$a->id.'/stage-list', ['scope' => 'case', 'rows' => $rows])->assertOk();
+
+        $docs = collect($this->getJson('/api/projects')->assertOk()->json('data'))->firstWhere('id', $a->id)['stage_docs'] ?? [];
+        $this->assertSame('Forms', $docs['Two'] ?? null);
+        $this->assertArrayNotHasKey('Three', $docs);
+        $this->assertSame('Draft Document', \App\Support\StageRules::documentCategory('Claims Drafted', null));
+        $this->assertNull(\App\Support\StageRules::documentCategory('Claims Drafted', ['requires_document' => 'none']));
+
+        $a->update(['urgency' => 'Low']);
+        $a->load(['stages' => fn ($q) => $q->where('status', 'In Progress')]);
+        $item = app(\App\Services\ActionItemService::class)->mapProject($a);
+        $this->assertSame('Awaiting drawings from the client', $item['pending_action']);
+        $this->assertSame('client', $item['owner']);
+    }
 }

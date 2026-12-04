@@ -32,6 +32,7 @@ class LifecycleTemplateController extends Controller
             'stages.*.stage_name' => ['required', 'string', 'max:160'],
             'stages.*.target_duration_days' => ['nullable', 'integer', 'min:0', 'max:3650'],
             'stages.*.project_status' => ['nullable', Rule::in(self::STATUSES)],
+            'stages.*.requires_document' => ['nullable', Rule::in(['Draft Document', 'Forms', 'none'])],
             'stages.*.advances_on_event_types' => ['nullable', 'array'],
             'stages.*.advances_on_event_types.*' => ['string', Rule::in(array_keys(DocketRules::allEventTypes()))],
         ];
@@ -189,7 +190,7 @@ class LifecycleTemplateController extends Controller
     private function writeStages(JurisdictionLifecycleTemplate $template, array $stages): void
     {
         foreach (array_values($stages) as $i => $s) {
-            $gate = array_filter(['project_status' => $s['project_status'] ?? null, 'advances_on_event_types' => ! empty($s['advances_on_event_types']) ? array_values($s['advances_on_event_types']) : null]);
+            $gate = array_filter(['requires_document' => $s['requires_document'] ?? null, 'project_status' => $s['project_status'] ?? null, 'advances_on_event_types' => ! empty($s['advances_on_event_types']) ? array_values($s['advances_on_event_types']) : null]);
             JurisdictionLifecycleStage::create([
                 'jurisdiction_lifecycle_template_id' => $template->id, 'stage_code' => 'S'.str_pad((string) ($i + 1), 2, '0', STR_PAD_LEFT), 'stage_name' => $s['stage_name'],
                 'sequence_order' => $i, 'target_duration_days' => $s['target_duration_days'] ?? 0, 'gate_criteria' => $gate,
@@ -202,7 +203,7 @@ class LifecycleTemplateController extends Controller
         return ['id' => $t->id, 'jurisdiction' => $t->jurisdiction, 'service_code' => $t->service_code, 'name' => $t->name, 'version' => $t->version, 'notes' => $t->notes,
             'is_active' => $t->is_active, 'status' => $t->is_active ? 'Active' : ($t->approved_at ? 'Superseded' : 'Draft'), 'created_by' => $t->created_by, 'approved_at' => $t->approved_at?->toIso8601String(),
             'cases' => $cases, 'stages' => $t->stages->map(fn ($s) => ['stage_name' => $s->stage_name, 'target_duration_days' => $s->target_duration_days,
-                'project_status' => $s->gate_criteria['project_status'] ?? null, 'advances_on_event_types' => $s->gate_criteria['advances_on_event_types'] ?? []])->values()];
+                'project_status' => $s->gate_criteria['project_status'] ?? null, 'requires_document' => $s->gate_criteria['requires_document'] ?? null, 'advances_on_event_types' => $s->gate_criteria['advances_on_event_types'] ?? []])->values()];
     }
 
     private function audit(Request $request, string $action, $subject, array $meta): void

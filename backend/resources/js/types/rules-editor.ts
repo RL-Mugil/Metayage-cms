@@ -81,6 +81,7 @@ export interface TemplateStageInput {
   stage_name: string
   target_duration_days: number | null
   project_status: string | null
+  requires_document?: string | null
   advances_on_event_types: string[]
 }
 
@@ -155,7 +156,7 @@ export interface CalendarSimulationRow {
 }
 
 export interface StageListInfo {
-  stages: { name: string; status: string; project_status: string | null; advances_on_event_types: string[] }[]
+  stages: { name: string; status: string; project_status: string | null; requires_document: string | null; pending_action: string | null; owner: string | null; advances_on_event_types: string[] }[]
   cases: number
   on_stage: Record<string, number>
   office: string | null
@@ -168,6 +169,9 @@ export interface StageListRow {
   name: string
   from: string | null
   project_status?: string | null
+  requires_document?: string | null
+  pending_action?: string | null
+  owner?: string | null
   advances_on_event_types?: string[]
 }
 

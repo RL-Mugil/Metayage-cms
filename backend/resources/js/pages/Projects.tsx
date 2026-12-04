@@ -573,7 +573,10 @@ const STAGES_BY_SERVICE: Record<string, string[]> = {
 const STAGE_DOCUMENT_REQUIRED_EXACT = new Set([
   "Claims Drafted", "Draft Completed", "Claims Amended / Arguments Drafted", "Arguments Prepared",
 ]);
-function stageDocumentCategory(stageName: string): string | null {
+function stageDocumentCategory(stageName: string, stageDocs?: Record<string, string> | null): string | null {
+  // The server sends the document each stage of this case needs (set per stage in the stage editor; includes the standard
+  // name-based default). The name rule below is only for rows that arrive without it.
+  if (stageDocs && !Array.isArray(stageDocs)) return stageDocs[stageName] ?? null;
   if (STAGE_DOCUMENT_REQUIRED_EXACT.has(stageName)) return "Draft Document";
   if (stageName.includes("Forms")) return "Forms";
   return null;
@@ -2669,7 +2672,7 @@ export default function Projects() {
                       }));
                       // Draft/claims/arguments and "Forms" stages need a supporting document —
                       // regardless of service code (see stageDocumentCategory).
-                      const docCategory = stageDocumentCategory(s);
+                      const docCategory = stageDocumentCategory(s, (currentProject as any)?.stage_docs);
                       if (docCategory) {
                         setUploadPrompt({ projectId: pid, category: docCategory, contextLabel: s, accept: ".pdf,.vsd,.vsdx,.docx" });
                         setUploadFile(null);

@@ -36,6 +36,9 @@ class StageListController extends Controller
             'rows.*.name' => ['required', 'string', 'max:160'],
             'rows.*.from' => ['nullable', 'string', 'max:160'],
             'rows.*.project_status' => ['nullable', Rule::in(LifecycleTemplateController::STATUSES)],
+            'rows.*.pending_action' => ['nullable', 'string', 'max:120'],
+            'rows.*.owner' => ['nullable', Rule::in(['client', 'internal'])],
+            'rows.*.requires_document' => ['nullable', Rule::in(['Draft Document', 'Forms', 'none'])],
             'rows.*.advances_on_event_types' => ['nullable', 'array'],
             'rows.*.advances_on_event_types.*' => ['string', Rule::in(array_keys(DocketRules::allEventTypes()))],
         ]);

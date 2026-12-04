@@ -173,9 +173,11 @@ class TrademarkMatterService
             return null;
         }
 
+        // The stage where the mark image becomes mandatory: marked on the stage itself (gate_criteria.requires_mark_image),
+        // or the standard "TM-A filed" stage by name, so renaming it cannot silently switch the check off.
         $gateOrder = ProjectStage::where('project_id', $project->id)
-            ->where('stage_name', config('trademark_lifecycle.image_gate_stage'))
-            ->value('sequence_order');
+            ->where(fn ($q) => $q->where('stage_name', config('trademark_lifecycle.image_gate_stage'))->orWhere('gate_criteria->requires_mark_image', true))
+            ->min('sequence_order');
         if ($gateOrder === null || $target->sequence_order < $gateOrder) {
             return null;
         }

@@ -238,10 +238,12 @@ class ProjectController extends Controller
         $ids = collect($page['data'])->pluck('id')->all();
         $names = $ids
             ? DB::table('project_stages')->whereIn('project_id', $ids)->orderBy('sequence_order')->orderBy('id')
-                ->get(['project_id', 'stage_name'])->groupBy('project_id')
+                ->get(['project_id', 'stage_name', 'gate_criteria'])->groupBy('project_id')
             : collect();
         foreach ($page['data'] as $project) {
             $project->setAttribute('stage_names', ($names->get($project->id) ?? collect())->pluck('stage_name')->values()->all());
+            // Stages that need a supporting document when the case reaches them (set per stage; the old name rule is the default).
+            $project->setAttribute('stage_docs', ($names->get($project->id) ?? collect())->mapWithKeys(fn ($s) => [$s->stage_name => \App\Support\StageRules::documentCategory($s->stage_name, $s->gate_criteria ? json_decode($s->gate_criteria, true) : null)])->filter()->all());
             if ($user->isClientRole() || $user->isInventor()) {
                 $this->redactClientAssignmentData($project);
             }

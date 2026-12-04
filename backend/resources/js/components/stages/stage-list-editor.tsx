@@ -14,6 +14,9 @@ interface Row {
   from: string | null
   status: string | null
   project_status: string | null
+  requires_document: string | null
+  pending_action: string | null
+  owner: string | null
   advances_on_event_types: string[]
   optionsChanged: boolean
 }
@@ -43,7 +46,7 @@ export function StageListEditor({ projectId, onClose, onChanged }: Props) {
 
   useEffect(() => {
     if (info.data && !rows) {
-      setRows(info.data.stages.map((s, i) => ({ key: i, name: s.name, from: s.name, status: s.status, project_status: s.project_status, advances_on_event_types: s.advances_on_event_types, optionsChanged: false })))
+      setRows(info.data.stages.map((s, i) => ({ key: i, name: s.name, from: s.name, status: s.status, project_status: s.project_status, requires_document: s.requires_document, pending_action: s.pending_action, owner: s.owner, advances_on_event_types: s.advances_on_event_types, optionsChanged: false })))
     }
   }, [info.data, rows])
 
@@ -67,7 +70,7 @@ export function StageListEditor({ projectId, onClose, onChanged }: Props) {
   })
   const insertAt = (i: number) => {
     const key = nextKey.n++
-    setRows((cur) => { const s = [...(cur ?? [])]; s.splice(i, 0, { key, name: "", from: null, status: null, project_status: null, advances_on_event_types: [], optionsChanged: false }); return s })
+    setRows((cur) => { const s = [...(cur ?? [])]; s.splice(i, 0, { key, name: "", from: null, status: null, project_status: null, requires_document: null, pending_action: null, owner: null, advances_on_event_types: [], optionsChanged: false }); return s })
     setOpen(null)
     setTimeout(() => document.getElementById(`stage-input-${key}`)?.focus(), 30)
   }
@@ -82,7 +85,7 @@ export function StageListEditor({ projectId, onClose, onChanged }: Props) {
     try {
       const payload: StageListRow[] = list.map((r) => ({
         name: r.name.trim(), from: r.from,
-        ...(r.optionsChanged ? { project_status: r.project_status, advances_on_event_types: r.advances_on_event_types } : {}),
+        ...(r.optionsChanged ? { project_status: r.project_status, requires_document: r.requires_document, pending_action: r.pending_action, owner: r.owner, advances_on_event_types: r.advances_on_event_types } : {}),
       }))
       const res = await api.saveStageList(projectId, scope, payload)
       onChanged(res.stage_names)
@@ -145,6 +148,29 @@ export function StageListEditor({ projectId, onClose, onChanged }: Props) {
                       <span className="block text-muted-foreground">The case's status (Open, In Progress, On Hold …) changes by itself when it reaches this stage. Leave empty to change nothing.</span>
                       <select className="mt-1 h-8 w-full rounded-md border border-input bg-background px-2" value={r.project_status ?? ""} onChange={(e) => update(r.key, { project_status: e.target.value || null, optionsChanged: true })}>
                         <option value="">Don't change the status</option>{data.statuses.map((s) => <option key={s}>{s}</option>)}
+                      </select>
+                    </label>
+                    <label className="block">
+                      <span className="font-medium">What is pending while a case is on this stage</span>
+                      <span className="block text-muted-foreground">A short phrase shown in the client portal and the action lists, for example “Awaiting client approval of drawings”. Leave empty to use the standard wording.</span>
+                      <Input className="mt-1 h-8" maxLength={120} value={r.pending_action ?? ""} onChange={(e) => update(r.key, { pending_action: e.target.value || null, optionsChanged: true })} />
+                    </label>
+                    <label className="block">
+                      <span className="font-medium">Who has to act on this stage</span>
+                      <select className="mt-1 h-8 w-full rounded-md border border-input bg-background px-2" value={r.owner ?? ""} onChange={(e) => update(r.key, { owner: e.target.value || null, optionsChanged: true })}>
+                        <option value="">Decide by the stage name (standard)</option>
+                        <option value="client">The client</option>
+                        <option value="internal">Our team</option>
+                      </select>
+                    </label>
+                    <label className="block">
+                      <span className="font-medium">Document needed when a case reaches this stage</span>
+                      <span className="block text-muted-foreground">The person moving the case is asked to upload this kind of document (they can skip it and it becomes a reminder task).</span>
+                      <select className="mt-1 h-8 w-full rounded-md border border-input bg-background px-2" value={r.requires_document ?? ""} onChange={(e) => update(r.key, { requires_document: e.target.value || null, optionsChanged: true })}>
+                        <option value="">Decide by the stage name (standard)</option>
+                        <option value="none">No document</option>
+                        <option value="Draft Document">A draft document (specification, claims, arguments)</option>
+                        <option value="Forms">Filing forms</option>
                       </select>
                     </label>
                     <label className="block">

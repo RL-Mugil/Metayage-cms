@@ -45,7 +45,8 @@ class StageListService
 
         return [
             'stages' => $stages->map(fn (ProjectStage $s) => ['name' => $s->stage_name, 'status' => $s->status, 'project_status' => $s->gate_criteria['project_status'] ?? null,
-                'advances_on_event_types' => $s->gate_criteria['advances_on_event_types'] ?? []])->values()->all(),
+                'advances_on_event_types' => $s->gate_criteria['advances_on_event_types'] ?? [], 'requires_document' => $s->gate_criteria['requires_document'] ?? null,
+                'pending_action' => $s->gate_criteria['pending_action'] ?? null, 'owner' => $s->gate_criteria['owner'] ?? null])->values()->all(),
             'cases' => $this->audience($project)->count(),
             'on_stage' => $onStage,
         ];
@@ -177,6 +178,14 @@ class StageListService
                     if (array_key_exists('advances_on_event_types', $row)) {
                         $gate['advances_on_event_types'] = array_values($row['advances_on_event_types'] ?? []);
                     }
+                    if (array_key_exists('requires_document', $row)) {
+                        $gate['requires_document'] = $row['requires_document'];
+                    }
+                    foreach (['pending_action', 'owner'] as $k) {
+                        if (array_key_exists($k, $row)) {
+                            $gate[$k] = $row[$k];
+                        }
+                    }
                     $changes['gate_criteria'] = array_filter($gate, fn ($v) => $v !== null && $v !== []);
                 }
                 $stage->update($changes);
@@ -186,7 +195,7 @@ class StageListService
                 ProjectStage::create([
                     'project_id' => $p->id, 'stage_name' => $row['name'], 'sequence_order' => $seq,
                     'status' => $pastIt ? 'Completed' : 'Pending', 'duration_days' => 0,
-                    'gate_criteria' => array_filter(['project_status' => $row['project_status'] ?? null, 'advances_on_event_types' => ! empty($row['advances_on_event_types']) ? array_values($row['advances_on_event_types']) : null]),
+                    'gate_criteria' => array_filter(['pending_action' => $row['pending_action'] ?? null, 'owner' => $row['owner'] ?? null, 'requires_document' => $row['requires_document'] ?? null, 'project_status' => $row['project_status'] ?? null, 'advances_on_event_types' => ! empty($row['advances_on_event_types']) ? array_values($row['advances_on_event_types']) : null]),
                 ]);
             }
             $seq++;
@@ -227,6 +236,14 @@ class StageListService
             }
             if (array_key_exists('advances_on_event_types', $row)) {
                 $gate['advances_on_event_types'] = array_values($row['advances_on_event_types'] ?? []);
+            }
+            if (array_key_exists('requires_document', $row)) {
+                $gate['requires_document'] = $row['requires_document'];
+            }
+            foreach (['pending_action', 'owner'] as $k) {
+                if (array_key_exists($k, $row)) {
+                    $gate[$k] = $row[$k];
+                }
             }
             JurisdictionLifecycleStage::create([
                 'jurisdiction_lifecycle_template_id' => $template->id, 'stage_code' => 'S'.str_pad((string) ($i + 1), 2, '0', STR_PAD_LEFT), 'stage_name' => $row['name'],
