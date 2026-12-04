@@ -1,3 +1,4 @@
+import { dynamicOfficeNames } from "@/lib/vocabulary";
 import { PieChart, Pie, Cell, Tooltip as ReTooltip } from "recharts";
 
 export const OFFICE_LABELS: Record<string, string> = {
@@ -12,7 +13,7 @@ export const OFFICE_COLORS: Record<string, string> = {
 };
 export const FALLBACK_COLORS = ["#1e3a5f", "#4a9fd4", "#7ec8e3", "#e05c3a", "#6b7280", "#8b5cf6"];
 
-export function officeLabel(code: string) { return OFFICE_LABELS[code] ?? code; }
+export function officeLabel(code: string) { return OFFICE_LABELS[code] ?? dynamicOfficeNames[code] ?? code; }
 export function officeColor(code: string, idx = 0) { return OFFICE_COLORS[code] ?? FALLBACK_COLORS[idx % FALLBACK_COLORS.length]; }
 
 export interface DonutDatum {

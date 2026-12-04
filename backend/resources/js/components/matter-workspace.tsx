@@ -20,6 +20,7 @@ import { isTrademarkCode } from "@/types/trademark"
 import { api } from "@/lib/api-client"
 import { CaseInsightsPanel } from "@/components/case/case-insights-panel"
 import { ShowcaseEditor } from "@/components/case/showcase-editor"
+import { useVocabulary } from "@/lib/vocabulary"
 import type {
   MatterWorkspace as WorkspaceData,
   WorkspaceDeadline,
@@ -286,6 +287,9 @@ function FamilyWorkspace({ data, projectId }: { data: WorkspaceData; projectId: 
   const [open, setOpen] = useState(false)
   const currentOffice = data.project.patent_office_code?.toUpperCase() ?? "IN"
   const [office, setOffice] = useState(currentOffice)
+  const vocab = useVocabulary()
+  // Offices a branch can be opened at: the ones kept in Settings → Codes, plus the standard four while that list loads.
+  const officeOptions = vocab.offices.length > 0 ? vocab.offices : [{ code: "IN", label: "India" }, { code: "WO", label: "PCT" }, { code: "US", label: "USPTO" }, { code: "EP", label: "EPO" }]
   const [service, setService] = useState("")
   const [applicationNumber, setApplicationNumber] = useState("")
   const [saving, setSaving] = useState(false)
@@ -338,7 +342,7 @@ function FamilyWorkspace({ data, projectId }: { data: WorkspaceData; projectId: 
       {data.family && data.capabilities.can_update && <Button size="sm" onClick={() => setOpen((value) => !value)}><GitBranch className="mr-2 h-4 w-4" />New branch</Button>}
     </div>
     {open && <div className="grid gap-3 rounded-md border border-border bg-muted/20 p-4 sm:grid-cols-[140px_180px_minmax(180px,1fr)_auto] sm:items-end">
-      <label className="text-xs text-muted-foreground">Office<select value={office} onChange={(event) => { setOffice(event.target.value); setService(""); setError(null) }} className="mt-1 h-9 w-full rounded-md border border-border bg-background px-2 text-sm text-foreground"><option value="IN">IN - India</option><option value="WO">WO - PCT</option><option value="US">US - USPTO</option><option value="EP">EP - EPO</option></select></label>
+      <label className="text-xs text-muted-foreground">Office<select value={office} onChange={(event) => { setOffice(event.target.value); setService(""); setError(null) }} className="mt-1 h-9 w-full rounded-md border border-border bg-background px-2 text-sm text-foreground">{officeOptions.map((o) => <option key={o.code} value={o.code}>{o.code} - {o.label.replace(/^[A-Z0-9]{2,4}s*[–-]s*/, "")}</option>)}</select></label>
       {sameOffice ? <label className="text-xs text-muted-foreground">Next service<select value={service} onChange={(event) => setService(event.target.value)} className="mt-1 h-9 w-full rounded-md border border-border bg-background px-2 font-mono text-sm text-foreground"><option value="">Select permitted service</option>{data.allowed_transitions.map((transition) => <option key={transition.id} value={transition.to_service_code} disabled={!transition.eligible}>{transition.to_service_code} - {transition.eligible ? "Available" : "Blocked"}</option>)}</select></label> : <label className="text-xs text-muted-foreground">Service code<input value={service} maxLength={5} onChange={(event) => setService(event.target.value.toUpperCase())} className="mt-1 h-9 w-full rounded-md border border-border bg-background px-2 font-mono text-sm text-foreground" /></label>}
       <label className="text-xs text-muted-foreground">Application number<input value={applicationNumber} onChange={(event) => setApplicationNumber(event.target.value)} className="mt-1 h-9 w-full rounded-md border border-border bg-background px-2 text-sm text-foreground" placeholder="Optional" /></label>
       <Button size="sm" disabled={saving || !branchAllowed} onClick={createBranch}>{saving ? "Creating..." : "Create"}</Button>
@@ -352,7 +356,7 @@ function FamilyWorkspace({ data, projectId }: { data: WorkspaceData; projectId: 
           <div key={office} className="overflow-hidden rounded-md border border-border">
             <div className="flex items-center justify-between bg-muted/40 px-3 py-2">
               <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                {office} — {jurisdictionNames[office] ?? "Other jurisdiction"}
+                {office} — {jurisdictionNames[office] ?? officeOptions.find((o) => o.code === office)?.label ?? "Other jurisdiction"}
               </h3>
               <span className="text-[11px] text-muted-foreground">{groupedByOffice[office].length} engagement{groupedByOffice[office].length === 1 ? "" : "s"}</span>
             </div>

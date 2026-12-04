@@ -1100,7 +1100,7 @@ export const api = {
   async saveEventTypes(custom: CustomEventType[]): Promise<{ custom: CustomEventType[] }> {
     return this.request('/rules-editor/event-types', { method: 'PUT', body: JSON.stringify({ custom }) })
   },
-  async getVocabulary(): Promise<{ statuses: { name: string; finished: boolean; outcome: boolean; colour: string }[]; event_types: Record<string, string> }> {
+  async getVocabulary(): Promise<{ statuses: { name: string; finished: boolean; outcome: boolean; colour: string }[]; event_types: Record<string, string>; offices: { code: string; label: string }[]; services: { code: string; label: string }[] }> {
     return this.request('/vocabulary')
   },
   async getStageList(projectId: number): Promise<StageListInfo> {
