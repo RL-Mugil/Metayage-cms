@@ -33,7 +33,7 @@ class LifecycleTemplateController extends Controller
             'stages.*.target_duration_days' => ['nullable', 'integer', 'min:0', 'max:3650'],
             'stages.*.project_status' => ['nullable', Rule::in(self::STATUSES)],
             'stages.*.advances_on_event_types' => ['nullable', 'array'],
-            'stages.*.advances_on_event_types.*' => ['string', Rule::in(array_keys(DocketRules::EVENT_TYPES))],
+            'stages.*.advances_on_event_types.*' => ['string', Rule::in(array_keys(DocketRules::allEventTypes()))],
         ];
     }
 
@@ -41,7 +41,7 @@ class LifecycleTemplateController extends Controller
     {
         Gate::authorize('approve-deadline-rules');
 
-        return response()->json(['statuses' => self::STATUSES, 'event_types' => DocketRules::EVENT_TYPES]);
+        return response()->json(['statuses' => self::STATUSES, 'event_types' => DocketRules::allEventTypes()]);
     }
 
     public function index(Request $request): JsonResponse

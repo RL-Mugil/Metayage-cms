@@ -8,7 +8,7 @@ import type {
 } from '@/types'
 import type { MatterWorkspace, MatterWorkspaceResponse, StageDateSuggestion, StageEvent } from '@/types/matter-workspace'
 import type { ZohoQuotePreview } from '@/types/zoho'
-import type { BuiltinRule, CalendarSimulationRow, DeadlineRule, DeadlineRuleInput, LifecycleTemplate, OfficeHoliday, RenewalCalendarInput, RenewalCalendarRow, RestageRow, RuleSimulation, StageListInfo, StageListRow, RulesMeta, TemplateInput, TemplatesMeta } from '@/types/rules-editor'
+import type { BuiltinRule, CalendarSimulationRow, DeadlineRule, DeadlineRuleInput, LifecycleTemplate, OfficeHoliday, RenewalCalendarInput, RenewalCalendarRow, CustomEventType, RestageRow, RuleSimulation, StageListInfo, StageListRow, RulesMeta, TemplateInput, TemplatesMeta } from '@/types/rules-editor'
 import type { TrademarkDetails, TrademarkInput } from '@/types/trademark'
 import type { FilingFormName, FilingOptions, FilingPrefill, Form1Input, Form1Prefill, InventorInput, InventorRecord, IpoAddress, IpoServiceAddress, IpoSettings } from '@/types/ipo-forms'
 
@@ -1093,6 +1093,15 @@ export const api = {
   },
   async restageRevert(migrationVersion: string, projectIds: number[]): Promise<{ reverted: number }> {
     return this.request('/rules-editor/restage/revert', { method: 'POST', body: JSON.stringify({ migration_version: migrationVersion, project_ids: projectIds }) })
+  },
+  async getEventTypes(): Promise<{ custom: CustomEventType[]; built_in_count: number }> {
+    return this.request('/rules-editor/event-types')
+  },
+  async saveEventTypes(custom: CustomEventType[]): Promise<{ custom: CustomEventType[] }> {
+    return this.request('/rules-editor/event-types', { method: 'PUT', body: JSON.stringify({ custom }) })
+  },
+  async getVocabulary(): Promise<{ statuses: { name: string; finished: boolean; outcome: boolean; colour: string }[]; event_types: Record<string, string> }> {
+    return this.request('/vocabulary')
   },
   async getStageList(projectId: number): Promise<StageListInfo> {
     return this.request(`/projects/${projectId}/stage-list`)

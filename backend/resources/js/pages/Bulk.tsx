@@ -1,3 +1,4 @@
+import { useVocabulary } from "@/lib/vocabulary";
 import { Head } from "@inertiajs/react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -14,7 +15,6 @@ type Entity = "cases" | "tasks" | "clients" | "invoices";
 
 interface Row { id: number; cells: string[]; stageNames?: string[] }
 
-const CASE_STATUSES = ["Open", "In Progress", "On Hold", "Closed", "Completed", "Granted", "Refused", "Abandoned"];
 const US_CASE_STATUSES = ["Filed", "Missing Parts Pending", "Awaiting Publication", "Awaiting Examination", "Non-Final Action Received", "Final Action Received", "After-Final Strategy", "Appeal Pending", "Allowed", "Issue Fee Pending", "Issued", "Revival Pending", "Expired"];
 const TASK_STATUSES = ["Pending", "In Progress", "Review", "Completed"];
 const CLIENT_STATUSES = ["Active", "Inactive", "Prospect", "On Hold"];
@@ -77,8 +77,9 @@ async function loadPage(entity: Entity, search: string, status: string, page: nu
     rows: res.data.map((i: any) => ({ id: i.id, cells: [i.invoice_uin ?? "—", i.client_name ?? i.client?.company_name ?? "—", i.status ?? "—", i.payment_status ?? "—", money(i.balance_due ?? i.invoice_amount, i.currency ?? "INR")] })),
   };
 }
-
 export default function Bulk() {
+  const vocab = useVocabulary();
+  const CASE_STATUSES = vocab.statuses;
   const [entity, setEntity] = useState<Entity>("cases");
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");

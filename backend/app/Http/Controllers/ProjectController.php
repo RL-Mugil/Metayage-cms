@@ -525,7 +525,7 @@ class ProjectController extends Controller
 
             // Auto-extract service_code from manually-entered docket (format: 4+3+2+3 = 12 chars)
             if (empty($validated['service_code']) && strlen($canonicalId) >= 12) {
-                $validated['service_code'] = strtoupper(substr($canonicalId, 9, 3));
+                $validated['service_code'] = strtoupper(substr($canonicalId, 9, 5));
             }
         } else {
             if ($manualProjectCode !== '' && $manualDocket !== '' && $manualProjectCode !== $manualDocket) {
@@ -558,7 +558,7 @@ class ProjectController extends Controller
 
                 // Auto-extract service_code from manually-typed docket (format: 4+3+2+3 = 12 chars)
                 if (empty($validated['service_code']) && strlen($manualCanonicalId) >= 12) {
-                    $validated['service_code'] = strtoupper(substr($manualCanonicalId, 9, 3));
+                    $validated['service_code'] = strtoupper(substr($manualCanonicalId, 9, 5));
                 }
             } else {
                 $client = Client::findOrFail($validated['client_id']);
@@ -1516,8 +1516,8 @@ class ProjectController extends Controller
             $svc = strtoupper($p->service_code ?? '');
             $docket = $p->docket_number ?? '';
             // Only handle 3-char service codes appended to the docket
-            if (strlen($svc) === 3 && str_ends_with(strtoupper($docket), $svc)) {
-                $prefix = substr($docket, 0, -3);
+            if (strlen($svc) >= 2 && strlen($svc) <= 5 && str_ends_with(strtoupper($docket), $svc)) {
+                $prefix = substr($docket, 0, -strlen($svc));
                 $key = "{$p->client_id}::{$prefix}";
                 $groups[$key][] = $p;
             }

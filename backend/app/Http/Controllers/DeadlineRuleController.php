@@ -26,7 +26,7 @@ class DeadlineRuleController extends Controller
         return [
             'jurisdiction' => ['required', 'string', 'regex:/^[A-Za-z]{2,3}$/'],
             'service_code' => ['nullable', 'string', 'min:2', 'max:5'],
-            'event_type' => ['required', 'string', Rule::in(array_keys(DocketRules::EVENT_TYPES))],
+            'event_type' => ['required', 'string', Rule::in(array_keys(DocketRules::allEventTypes()))],
             'title' => ['required', 'string', 'max:160'],
             'legal_basis' => ['nullable', 'string', 'max:2000'],
             'anchor_field' => ['required', Rule::in(array_keys(DeadlineRuleEngine::ANCHORS))],
@@ -51,7 +51,7 @@ class DeadlineRuleController extends Controller
         return response()->json([
             'anchors' => DeadlineRuleEngine::ANCHORS, 'adjustments' => DeadlineRuleEngine::ADJUSTMENTS,
             'units' => ['days', 'months', 'years'], 'risk_levels' => ['Low', 'Medium', 'High', 'Critical'],
-            'event_types' => DocketRules::EVENT_TYPES,
+            'event_types' => DocketRules::allEventTypes(),
         ]);
     }
 

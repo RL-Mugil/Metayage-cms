@@ -160,4 +160,18 @@ class StageListEditorTest extends TestCase
         Sanctum::actingAs($this->user('partner'));
         $this->postJson('/api/rules-editor/templates', ['jurisdiction' => 'IN', 'service_code' => 'TMINF', 'name' => 'Five', 'stages' => [['stage_name' => 'A'], ['stage_name' => 'B']]])->assertStatus(201);
     }
+
+    public function test_a_firm_event_type_can_be_added_recorded_and_used_in_a_rule_and_cannot_be_removed_when_in_use(): void
+    {
+        $a = $this->aCase();
+        Sanctum::actingAs($this->user('partner'));
+        $res = $this->putJson('/api/rules-editor/event-types', ['custom' => [['label' => 'Client instructions received', 'offices' => ['KR']]]])->assertOk();
+        $key = $res->json('custom.0.key');
+        $this->assertSame('x_client_instructions_received', $key);
+        $this->assertArrayHasKey($key, \App\Support\DocketRules::eventTypesFor('KR'));
+        $this->assertArrayNotHasKey($key, \App\Support\DocketRules::eventTypesFor('IN'));
+        $this->postJson('/api/projects/'.$a->id.'/docket/events', ['event_type' => $key, 'event_date' => '2026-01-05'])->assertSuccessful();
+        $this->putJson('/api/rules-editor/event-types', ['custom' => []])->assertStatus(422);
+        $this->putJson('/api/rules-editor/event-types', ['custom' => [['label' => 'Granted', 'key' => 'granted']]])->assertStatus(422);
+    }
 }

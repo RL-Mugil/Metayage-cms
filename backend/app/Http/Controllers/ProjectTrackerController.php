@@ -236,8 +236,11 @@ class ProjectTrackerController extends Controller implements HasMiddleware
             ->orderBy('sort_order')
             ->orderBy('created_at')
             ->get();
+        // Each linked case's own stage list: the status choices on a row are the stages of that case.
+        $stageNames = ProjectStage::whereIn('project_id', $rows->pluck('project_id')->filter()->unique())->orderBy('sequence_order')->get(['project_id', 'stage_name'])->groupBy('project_id');
 
         return response()->json($rows->map(fn ($r) => array_merge($r->toArray(), [
+            'stage_names' => ($stageNames->get($r->project_id) ?? collect())->pluck('stage_name')->values()->all(),
             'pcm' => $r->pcmUser?->name,
             'scm' => $r->scmUser?->name,
             'pr'  => $r->prUser?->name,
@@ -348,7 +351,7 @@ class ProjectTrackerController extends Controller implements HasMiddleware
 
         // Auto-compute % completion from status (locked)
         if (isset($data['status'])) {
-            $pct = self::STATUS_COMPLETION[$data['status']] ?? null;
+            $pct = self::STATUS_COMPLETION[$data['status']] ?? self::positionPercent($row->project_id, $data['status']);
             if ($pct !== null) {
                 $data['percentage_of_completion'] = $pct;
             }
@@ -692,9 +695,38 @@ class ProjectTrackerController extends Controller implements HasMiddleware
         return TrackerCircle::whereIn('slug', $user->galvanizerCircleSlugs())->pluck('id')->all();
     }
 
+    /** % complete from the stage's place in the case's own stage list (for stages the fixed table does not know). */
+    private static function positionPercent(?int $projectId, string $stageName): ?int
+    {
+        if (! $projectId) {
+            return null;
+        }
+        $names = ProjectStage::where('project_id', $projectId)->orderBy('sequence_order')->pluck('stage_name')->values();
+        $i = $names->search($stageName);
+        if ($i === false || $names->count() < 2) {
+            return null;
+        }
+
+        return (int) round($i / ($names->count() - 1) * 100);
+    }
+
     private function syncProjectStage(int $projectId, string $stageName): void
     {
         // Auto-seed pipeline stages if project has none yet
+        $hasStages = ProjectStage::where('project_id', $projectId)->exists();
+        if (!$hasStages) {
+            $project = Project::find($projectId);
+            $svc = strtoupper($project?->service_code ?? '');
+            // The workflow template for the case's office and service comes first; the built-in list is the last resort.
+            if ($project && $project->patent_office_code && $svc) {
+                try {
+                    $lifecycle = app(\App\Services\JurisdictionLifecycleService::class);
+                    $lifecycle->apply($project, $lifecycle->resolve((string) $project->patent_office_code, $svc));
+                } catch (Throwable $e) {
+                    // no template for this office/service
+                }
+            }
+        }
         $hasStages = ProjectStage::where('project_id', $projectId)->exists();
         if (!$hasStages) {
             $project = Project::find($projectId);
@@ -735,7 +767,7 @@ class ProjectTrackerController extends Controller implements HasMiddleware
         $row = TrackerRow::where('project_id', $projectId)->first();
         if (! $row) return;
 
-        $pct = self::STATUS_COMPLETION[$stageName] ?? null;
+        $pct = self::STATUS_COMPLETION[$stageName] ?? self::positionPercent($projectId, $stageName);
         $update = ['status' => $stageName];
         if ($pct !== null) {
             $update['percentage_of_completion'] = $pct;

@@ -404,7 +404,7 @@ class ProjectImportController extends Controller
         // A full UIN is client(4) + number(3) + office(2) + service(3): read what the sheet left blank from it.
         if (strlen($uin) >= 12) {
             $office = $office !== '' ? $office : strtoupper(substr($uin, 7, 2));
-            $service = $service !== '' ? $service : strtoupper(substr($uin, 9, 3));
+            $service = $service !== '' ? $service : strtoupper(substr($uin, 9, 5));
         }
         if ($uin === '' && ($office === '' || $service === '')) {
             return [null, [], 'Patent Office Code and Service Code are required when the UIN is blank'];

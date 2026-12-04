@@ -23,7 +23,7 @@ class StageListController extends Controller
 
         return response()->json($service->describe($project) + [
             'office' => $project->patent_office_code, 'service' => $project->service_code,
-            'statuses' => LifecycleTemplateController::STATUSES, 'event_types' => DocketRules::EVENT_TYPES,
+            'statuses' => LifecycleTemplateController::STATUSES, 'event_types' => DocketRules::allEventTypes(),
         ]);
     }
 
@@ -37,7 +37,7 @@ class StageListController extends Controller
             'rows.*.from' => ['nullable', 'string', 'max:160'],
             'rows.*.project_status' => ['nullable', Rule::in(LifecycleTemplateController::STATUSES)],
             'rows.*.advances_on_event_types' => ['nullable', 'array'],
-            'rows.*.advances_on_event_types.*' => ['string', Rule::in(array_keys(DocketRules::EVENT_TYPES))],
+            'rows.*.advances_on_event_types.*' => ['string', Rule::in(array_keys(DocketRules::allEventTypes()))],
         ]);
         $rows = array_map(fn ($r) => array_merge($r, ['name' => trim($r['name'])]), $v['rows']);
         $names = array_map(fn ($r) => mb_strtolower($r['name']), $rows);

@@ -77,7 +77,7 @@ class DocketController extends Controller
     public function storeEvent(Request $request, $projectId)
     {
         $validated = $request->validate([
-            'event_type' => 'required|string|in:' . implode(',', array_keys(DocketRules::EVENT_TYPES)),
+            'event_type' => 'required|string|in:' . implode(',', array_keys(DocketRules::allEventTypes())),
             'event_date' => 'required|date',
             'notes'      => 'nullable|string|max:2000',
         ]);
@@ -163,7 +163,7 @@ class DocketController extends Controller
     public function updateEvent(Request $request, $eventId)
     {
         $validated = $request->validate([
-            'event_type' => 'required|string|in:'.implode(',', array_keys(DocketRules::EVENT_TYPES)),
+            'event_type' => 'required|string|in:'.implode(',', array_keys(DocketRules::allEventTypes())),
             'event_date' => 'required|date',
             'notes' => 'nullable|string|max:2000',
         ]);

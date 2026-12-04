@@ -61,7 +61,9 @@ function resolveServiceCode(serviceCode?: string | null, docketNumber?: string |
 }
 
 // Return stage options for the dropdown: service-code stages + cross-cutting
-function getStatusesForServiceCode(docketNumber: string | null | undefined, serviceCode?: string | null): string[] {
+function getStatusesForServiceCode(docketNumber: string | null | undefined, serviceCode?: string | null, caseStages?: string[]): string[] {
+  // The case's own stage list (as edited in Rules & Workflows) wins over the built-in table.
+  if (caseStages && caseStages.length > 0) return [...caseStages, "On Hold", "Abandoned"];
   const svc = resolveServiceCode(serviceCode, docketNumber);
   const stages = svc ? STAGES_BY_SERVICE[svc] : undefined;
   if (!stages) return ALL_STATUSES;
@@ -176,6 +178,7 @@ interface TrackerRow {
   circle_id: number;
   project_id: number | null;
   service_code: string | null;
+  stage_names?: string[];
   docket_number: string | null;
   client_name: string | null;
   record_type: string | null;
@@ -642,7 +645,7 @@ export default function ProjectTracker() {
             const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
             // For status column, filter options by the row's service code
             const effectiveOpts = col === "status"
-              ? getStatusesForServiceCode(row.docket_number, row.service_code)
+              ? getStatusesForServiceCode(row.docket_number, row.service_code, row.stage_names)
               : opts;
             setSelectPickerMenu({ rowId: row.id, col, opts: effectiveOpts, rect });
           } else {

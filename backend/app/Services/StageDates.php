@@ -249,7 +249,7 @@ class StageDates
                 $q->orWhere('patent_application_id', $app->id);
             }
         })->orderBy('event_date')->get();
-        $labels = \App\Support\DocketRules::EVENT_TYPES;
+        $labels = \App\Support\DocketRules::allEventTypes();
         $out = [];
         $add = function (ProjectStage $stage, string $event, $date, string $reason) use (&$out) {
             $column = $event === 'started' ? 'actual_start_at' : 'actual_end_at';

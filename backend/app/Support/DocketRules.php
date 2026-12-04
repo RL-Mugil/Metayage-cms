@@ -91,11 +91,44 @@ class DocketRules
     {
         $isUs = strtoupper($jurisdiction) === 'US';
 
-        return array_filter(self::EVENT_TYPES, function (string $type) use ($isUs) {
+        $builtIn = array_filter(self::EVENT_TYPES, function (string $type) use ($isUs) {
             $usOnly = str_starts_with($type, 'us_');
 
             return $isUs ? ($usOnly || in_array($type, self::US_GENERAL_EVENTS, true)) : ! $usOnly;
         }, ARRAY_FILTER_USE_KEY);
+
+        // Event types the firm added in Rules & Workflows: for every office, or only the offices ticked.
+        foreach (self::customEventTypes() as $c) {
+            if (empty($c['offices']) || in_array(strtoupper($jurisdiction), $c['offices'], true)) {
+                $builtIn[$c['key']] = $c['label'];
+            }
+        }
+
+        return $builtIn;
+    }
+
+    /** @return array<int,array{key:string,label:string,offices:string[]}> */
+    public static function customEventTypes(): array
+    {
+        try {
+            $json = \Illuminate\Support\Facades\DB::table('system_settings')->where('key', 'custom_event_types')->value('value');
+        } catch (Throwable $e) {
+            return [];
+        }
+        $list = $json ? json_decode((string) $json, true) : [];
+
+        return is_array($list) ? array_values(array_filter($list, fn ($c) => is_array($c) && ! empty($c['key']) && ! empty($c['label']))) : [];
+    }
+
+    /** Built-in event types plus the firm's own: every type recording and rules accept. @return array<string,string> */
+    public static function allEventTypes(): array
+    {
+        $all = self::EVENT_TYPES;
+        foreach (self::customEventTypes() as $c) {
+            $all[$c['key']] = $c['label'];
+        }
+
+        return $all;
     }
 
     /** Ruleset for US (USPTO) cases: 35 USC, 37 CFR and the MPEP. */

@@ -170,3 +170,9 @@ export interface StageListRow {
   project_status?: string | null
   advances_on_event_types?: string[]
 }
+
+export interface CustomEventType {
+  key?: string
+  label: string
+  offices: string[]
+}

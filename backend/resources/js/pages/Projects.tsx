@@ -1,3 +1,4 @@
+import { useVocabulary } from "@/lib/vocabulary";
 import { StageListEditor } from "@/components/stages/stage-list-editor";
 import { DocketReconcileDialog } from "@/components/projects/docket-reconcile-dialog";
 import { ServiceChangeNotice } from "@/components/projects/service-change-notice";
@@ -1020,6 +1021,7 @@ function ProjectKpiModal({ kpi, tab, onClose, onOpenDetail }: { kpi: KpiDef; tab
 
 export default function Projects() {
   const { props: pageProps } = usePage() as any;
+  const vocab = useVocabulary();
   const currentUserRole = pageProps.auth?.user?.role ?? "";
   const isAnalyst = ["associate", "galvanizer", "partner", "director"].includes(currentUserRole);
   const canEditStages = ["super_admin", "partner"].includes(currentUserRole);
@@ -1299,7 +1301,7 @@ export default function Projects() {
       </button>) },
     { key: "stage", header: "Workflow Stage", render: (p) => {
       const stage = activeStage(p);
-      const isLocked = ["Granted", "Refused", "Abandoned"].includes(p.status);
+      const isLocked = vocab.isOutcome(p.status);
       if (isClientUser || isLocked) {
         return <span className={`text-xs ${isLocked ? "text-muted-foreground/40 select-none" : ""}`}>{isLocked ? "—" : <Badge variant="secondary" className="text-[10px] whitespace-nowrap">{stage}</Badge>}</span>;
       }
@@ -1486,7 +1488,7 @@ export default function Projects() {
     // badge dropdown already uses — instead of silently recording "now" as the
     // event date (previously the only way this got asked was via that dropdown;
     // toggling status here, e.g. via the "Patent Granted" checkbox, skipped it).
-    if (editProj && ["Granted", "Refused", "Abandoned"].includes(form.status) && form.status !== editProj.status) {
+    if (editProj && vocab.isOutcome(form.status) && form.status !== editProj.status) {
       const { record_mode, project_code, docket_number, ...updatePayload } = payload;
       setShowModal(false);
       setStatusEventPrompt({ projectId: editProj.id, status: form.status, fullPayload: updatePayload });
@@ -2353,7 +2355,7 @@ export default function Projects() {
                         if (s === "Granted") sf("patent_granted", true);
                         else if (form.patent_granted) sf("patent_granted", false);
                       }} className={fInp}>
-                        {(form.patent_office_code === "US" ? US_PATENT_STATUSES : STATUSES).map((s) => <option key={s}>{s}</option>)}
+                        {(form.patent_office_code === "US" ? US_PATENT_STATUSES : vocab.statuses).map((s) => <option key={s}>{s}</option>)}
                       </select>
                     </div>
                   )}
@@ -2639,7 +2641,9 @@ export default function Projects() {
                         setRenewalPaidErr("");
                         return;
                       }
-                      if (isRenewal) return; // "Not renewed" — no backend action to revert a payment.
+                      // "Not renewed" has no backend action (a payment cannot be reverted here); any other stage an admin
+                      // added to a renewal workflow moves the case like on any other service.
+                      if (isRenewal && /^Not renewed/i.test(s)) return;
                       try {
                         await api.updateProjectStage(pid, s);
                       } catch (err: any) {
@@ -2873,7 +2877,7 @@ export default function Projects() {
               Set Status
             </div>
             <div className="overflow-y-auto" style={{ maxHeight: 188 }}>
-              {STATUSES.map((s) => {
+              {vocab.statuses.map((s) => {
                 const currentProject = projects.find((p) => p.id === statusMenu.projectId);
                 const isCurrent = currentProject?.status === s;
                 return (
@@ -2887,7 +2891,7 @@ export default function Projects() {
                       // Granted/Refused/Abandoned ask for the real event date (and, for
                       // Granted/Refused, an order document) before saving — see the
                       // statusEventPrompt modal.
-                      if (["Granted", "Refused", "Abandoned"].includes(s)) {
+                      if (vocab.isOutcome(s)) {
                         setStatusEventPrompt({ projectId: pid, status: s });
                         setStatusEventDate(new Date().toISOString().slice(0, 10));
                         setStatusEventErr("");

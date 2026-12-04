@@ -16,7 +16,7 @@ class VocabularyController extends Controller
     {
         return response()->json([
             'statuses' => CaseStatuses::all(),
-            'event_types' => DocketRules::EVENT_TYPES,
+            'event_types' => DocketRules::allEventTypes(),
         ]);
     }
 }
