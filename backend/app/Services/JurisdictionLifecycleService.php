@@ -16,13 +16,11 @@ class JurisdictionLifecycleService
 
         $template = JurisdictionLifecycleTemplate::query()
             ->with('stages')
-            ->whereIn('jurisdiction', [strtoupper($jurisdiction), '*'])
+            ->where('jurisdiction', strtoupper($jurisdiction))
             ->where('is_active', true)
             ->whereDate('effective_from', '<=', $date)
             ->where(fn ($query) => $query->whereNull('effective_to')->orWhereDate('effective_to', '>=', $date))
             ->whereIn('service_code', [strtoupper($serviceCode), '*'])
-            // the office's own template first (then the office-wide one), the any-office template last
-            ->orderByRaw("CASE WHEN jurisdiction = ? THEN 0 ELSE 1 END", [strtoupper($jurisdiction)])
             ->orderByRaw("CASE WHEN service_code = ? THEN 0 ELSE 1 END", [strtoupper($serviceCode)])
             ->orderByDesc('effective_from')
             ->first();

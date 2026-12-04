@@ -393,9 +393,10 @@ class DocketTrakReconcileTest extends TestCase
 
     public function test_every_office_has_a_lifecycle_template_and_a_granted_indian_filing_can_start_renewals(): void
     {
-        foreach (['AE', 'ZA', 'DZ', 'EA', 'AU', 'ID', 'XX'] as $office) {
+        foreach (['AE', 'ZA', 'DZ', 'EA', 'AU', 'ID'] as $office) {
             $this->assertNotNull(app(JurisdictionLifecycleService::class)->resolve($office, 'RNF'), $office);
-            $this->assertNotNull(app(JurisdictionLifecycleService::class)->resolve($office, 'NPV'), $office);
+            $this->assertNotNull(app(JurisdictionLifecycleService::class)->resolve($office, 'REN'), $office);
+            $this->assertSame('Filed with IPO', app(JurisdictionLifecycleService::class)->resolve($office, 'CPT')->stages->sortBy('sequence_order')->values()[15]->stage_name);
         }
         $c = $this->agnikul();
         $in = $this->portalCase($c, '940M001INCPT', 'IN', '202141039671', 'CPT', ['legal_status' => 'Granted']);
@@ -412,5 +413,57 @@ class DocketTrakReconcileTest extends TestCase
         $out = $this->postJson('/api/projects/docket-import/reconcile/apply', ['token' => $res->json('token'), 'accepted' => [$item['id']]])->assertOk();
         $this->assertCount(1, $out->json('applied'), json_encode($out->json('skipped')));
         $this->assertTrue(DocketEvent::where('patent_application_id', $za->patent_application_id)->where('event_type', 'renewal_fee_paid')->exists());
+    }
+
+    public function test_ep_has_a_lifecycle_per_service_code_with_events_and_statuses(): void
+    {
+        $svc = app(JurisdictionLifecycleService::class);
+        foreach (['CPT', 'NPE', 'EXR', 'FER', 'HRG', 'GRT', 'LAP', 'APL', 'POG', 'POR', 'LIM', 'TPO', 'REN', 'WTH'] as $code) {
+            $t = $svc->resolve('EP', $code);
+            $this->assertNotSame('*', $t->service_code, $code);
+            foreach ($t->stages as $stage) {
+                $this->assertContains($stage->gate_criteria['project_status'], ['Open', 'In Progress', 'On Hold', 'Completed', 'Granted', 'Abandoned'], $code.' '.$stage->stage_name);
+            }
+        }
+        $grt = $svc->resolve('EP', 'GRT')->stages->sortBy('sequence_order')->values();
+        $this->assertSame(['acceptance_received'], $grt[0]->gate_criteria['advances_on_event_types']);
+        $this->assertSame(['granted'], $grt[5]->gate_criteria['advances_on_event_types']);
+        foreach (['national_phase_entered', 'search_report_received', 'response_filed', 'acceptance_received', 'grant_fee_paid', 'deemed_withdrawn', 'appeal_filed', 'opposition_filed', 'opposition_decision'] as $e) {
+            $this->assertArrayHasKey($e, AppSupportDocketRules::EVENT_TYPES);
+        }
+    }
+
+    public function test_project_status_follows_the_active_stage_and_never_reopens_a_terminal_status(): void
+    {
+        $c = $this->agnikul();
+        $p = $this->portalCase($c, '940M001EPEXR', 'EP', 'EP21000001.1', 'EXR', ['legal_status' => 'Filed']);
+        $svc = app(JurisdictionLifecycleService::class);
+        $p->stages()->delete();
+        $svc->apply($p, $svc->resolve('EP', 'EXR'));
+        $p->update(['status' => 'Open']);
+        $stages = $p->stages()->orderBy('sequence_order')->get();
+        app(AppServicesStageDates::class)->moveTo($p->fresh(), $stages[1], 'manual');
+        $this->assertSame('In Progress', $p->fresh()->status);
+        app(AppServicesStageDates::class)->moveTo($p->fresh(), $stages[2], 'manual');
+        $this->assertSame('On Hold', $p->fresh()->status);
+        $this->assertTrue(AppModelsAuditLog::where('action', 'status_auto')->where('subject_id', $p->id)->exists());
+        app(AppServicesStageDates::class)->completeAll($p->fresh(), 'status');
+        $this->assertSame('Completed', $p->fresh()->status);
+        $p->update(['status' => 'Refused']);
+        app(AppServicesStageDates::class)->moveTo($p->fresh(), $stages[1], 'manual');
+        $this->assertSame('Refused', $p->fresh()->status, 'a terminal status is not reopened');
+    }
+
+    public function test_a_docket_event_moves_the_ep_stage_and_the_status(): void
+    {
+        $c = $this->agnikul();
+        $p = $this->portalCase($c, '940M001EPFER', 'EP', 'EP21000002.1', 'FER', ['legal_status' => 'Filed']);
+        $svc = app(JurisdictionLifecycleService::class);
+        $p->stages()->delete();
+        $svc->apply($p, $svc->resolve('EP', 'FER'));
+        $p->update(['status' => 'Open']);
+        AppSupportDocketRules::recordEvent('response_filed', Carbon::today(), $p->id, $p->patent_application_id, 'test');
+        $this->assertSame('Awaiting EPO', $p->stages()->where('status', 'In Progress')->value('stage_name'));
+        $this->assertSame('On Hold', $p->fresh()->status);
     }
 }

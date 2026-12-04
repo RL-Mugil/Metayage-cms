@@ -48,6 +48,16 @@ class DocketRules
         'granted'           => 'Patent Granted',
         'refused'           => 'Application Refused',
         'renewal_missed'    => 'Renewal Fee Missed (Patent Lapsed)',
+        // Office-neutral events (EP and other offices): they prove workflow stages; no deadline rules are attached.
+        'national_phase_entered' => 'National / Regional Phase Entered',
+        'search_report_received' => 'Search Report and Written Opinion Received',
+        'response_filed'    => 'Response / Amendments Filed',
+        'acceptance_received' => 'Intention to Grant / Notice of Allowance Received',
+        'grant_fee_paid'    => 'Grant / Issue Fee Paid',
+        'deemed_withdrawn'  => 'Application Deemed Withdrawn / Loss of Rights',
+        'appeal_filed'      => 'Appeal Filed',
+        'opposition_filed'  => 'Opposition Filed / Received',
+        'opposition_decision' => 'Opposition Decision Received',
         'opposition_notice' => 'Pre-Grant Opposition Notice Received',
         // Staff-side shortcut for recording a renewal/maintenance fee payment directly —
         // additional to (not a replacement for) the client-portal approve/invoice/pay loop
@@ -409,6 +419,7 @@ class DocketRules
                 'granted'        => 'Granted',
                 'refused'        => 'Refused',
                 'renewal_missed' => 'Lapsed',
+                'deemed_withdrawn' => 'Withdrawn',
                 default          => null,
             };
             $updates = [];
