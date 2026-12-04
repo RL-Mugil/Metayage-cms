@@ -178,7 +178,7 @@ class MatterWorkspaceService
                 }
                 $related->orWhere('parent_project_id', $project->id);
                 if ($project->parent_project_id) {
-                    $related->orWhereKey($project->parent_project_id);
+                    $related->orWhere('id', $project->parent_project_id);
                 }
             })
             ->orderBy('priority_date')
