@@ -259,8 +259,6 @@ class StageListEditorTest extends TestCase
         $a = $this->aCase();
         $a->update(['status' => 'Under appeal']);
         $this->assertTrue(\App\Support\CaseStatuses::isFinished($a->fresh()->status));
-        $ids = app(\App\Services\ActionItemService::class) ? true : true;
-        $this->assertTrue($ids);
         $this->getJson('/api/projects/stats')->assertOk();
     }
 }
