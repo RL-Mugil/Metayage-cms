@@ -18,7 +18,7 @@ class StageListEditorTest extends TestCase
 
     private function user(string $role): User
     {
-        return User::create(['name' => $role, 'email' => $role.'@t.test', 'password' => bcrypt('x'), 'role' => $role, 'status' => 'Active']);
+        return User::firstOrCreate(['email' => $role.'@t.test'], ['name' => $role, 'password' => bcrypt('x'), 'role' => $role, 'status' => 'Active']);
     }
 
     /** A case at KR / PRV on the stages One, Two, Three, Four with Two in progress. */
