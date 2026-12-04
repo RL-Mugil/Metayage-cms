@@ -8,6 +8,7 @@ import type {
 } from '@/types'
 import type { MatterWorkspace, MatterWorkspaceResponse, StageDateSuggestion, StageEvent } from '@/types/matter-workspace'
 import type { ZohoQuotePreview } from '@/types/zoho'
+import type { BuiltinRule, CalendarSimulationRow, DeadlineRule, DeadlineRuleInput, LifecycleTemplate, OfficeHoliday, RenewalCalendarInput, RenewalCalendarRow, RestageRow, RuleSimulation, RulesMeta, TemplateInput, TemplatesMeta } from '@/types/rules-editor'
 import type { TrademarkDetails, TrademarkInput } from '@/types/trademark'
 import type { FilingFormName, FilingOptions, FilingPrefill, Form1Input, Form1Prefill, InventorInput, InventorRecord, IpoAddress, IpoServiceAddress, IpoSettings } from '@/types/ipo-forms'
 
@@ -1026,6 +1027,93 @@ export const api = {
   },
   async updateIpoApplicant(projectId: number | string, data: IpoAddress & { nationality?: string | null; contact_email?: string | null; phone?: string | null }): Promise<{ ok: boolean }> {
     return this.request(`/projects/${projectId}/ipo-forms/applicant`, { method: 'PUT', body: JSON.stringify(data) })
+  },
+  // ── Rules & Workflows editor ────────────────────────────────────────────────
+  async rulesMeta(): Promise<RulesMeta> {
+    return this.request('/rules-editor/rules/meta')
+  },
+  async listDeadlineRules(params: { office?: string; service?: string; status?: string } = {}): Promise<DeadlineRule[]> {
+    const q = new URLSearchParams()
+    Object.entries(params).forEach(([k, v]) => { if (v) q.set(k, v) })
+    return this.request(`/rules-editor/rules${q.toString() ? `?${q}` : ''}`)
+  },
+  async builtinRules(office: string): Promise<BuiltinRule[]> {
+    return this.request(`/rules-editor/rules/builtin?office=${encodeURIComponent(office)}`)
+  },
+  async createDeadlineRule(data: DeadlineRuleInput): Promise<DeadlineRule> {
+    return this.request('/rules-editor/rules', { method: 'POST', body: JSON.stringify(data) })
+  },
+  async saveDeadlineRule(id: number, data: DeadlineRuleInput): Promise<DeadlineRule> {
+    return this.request(`/rules-editor/rules/${id}`, { method: 'PUT', body: JSON.stringify(data) })
+  },
+  async deleteDeadlineRule(id: number): Promise<void> {
+    await this.request(`/rules-editor/rules/${id}`, { method: 'DELETE' })
+  },
+  async copyDeadlineRule(id: number, version: string, effectiveFrom: string): Promise<DeadlineRule> {
+    return this.request(`/docket/rules/${id}/copy`, { method: 'POST', body: JSON.stringify({ version, effective_from: effectiveFrom }) })
+  },
+  async setDeadlineRuleStatus(id: number, status: 'Approved' | 'Retired'): Promise<DeadlineRule> {
+    return this.request(`/docket/rules/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) })
+  },
+  async simulateDeadlineRule(id: number, anchorDate: string): Promise<RuleSimulation> {
+    return this.request(`/docket/rules/${id}/simulate`, { method: 'POST', body: JSON.stringify({ anchor_date: anchorDate }) })
+  },
+  async listHolidays(office?: string): Promise<OfficeHoliday[]> {
+    return this.request(`/rules-editor/holidays${office ? `?office=${encodeURIComponent(office)}` : ''}`)
+  },
+  async addHoliday(data: { office: string; holiday_date: string; name: string }): Promise<OfficeHoliday> {
+    return this.request('/rules-editor/holidays', { method: 'POST', body: JSON.stringify(data) })
+  },
+  async deleteHoliday(id: number): Promise<void> {
+    await this.request(`/rules-editor/holidays/${id}`, { method: 'DELETE' })
+  },
+  async templatesMeta(): Promise<TemplatesMeta> {
+    return this.request('/rules-editor/templates/meta')
+  },
+  async listTemplates(office?: string): Promise<LifecycleTemplate[]> {
+    return this.request(`/rules-editor/templates${office ? `?office=${encodeURIComponent(office)}` : ''}`)
+  },
+  async createTemplate(data: TemplateInput): Promise<LifecycleTemplate> {
+    return this.request('/rules-editor/templates', { method: 'POST', body: JSON.stringify(data) })
+  },
+  async saveTemplate(id: number, data: Pick<TemplateInput, 'name' | 'notes' | 'stages'>): Promise<LifecycleTemplate> {
+    return this.request(`/rules-editor/templates/${id}`, { method: 'PUT', body: JSON.stringify(data) })
+  },
+  async deleteTemplate(id: number): Promise<void> {
+    await this.request(`/rules-editor/templates/${id}`, { method: 'DELETE' })
+  },
+  async approveTemplate(id: number): Promise<LifecycleTemplate> {
+    return this.request(`/rules-editor/templates/${id}/approve`, { method: 'POST' })
+  },
+  async restagePreview(id: number): Promise<RestageRow[]> {
+    return this.request(`/rules-editor/templates/${id}/restage`)
+  },
+  async restageApply(id: number, projectIds: number[]): Promise<{ moved: number; migration_version: string }> {
+    return this.request(`/rules-editor/templates/${id}/restage`, { method: 'POST', body: JSON.stringify({ project_ids: projectIds }) })
+  },
+  async restageRevert(migrationVersion: string, projectIds: number[]): Promise<{ reverted: number }> {
+    return this.request('/rules-editor/restage/revert', { method: 'POST', body: JSON.stringify({ migration_version: migrationVersion, project_ids: projectIds }) })
+  },
+  async listCalendars(): Promise<RenewalCalendarRow[]> {
+    return this.request('/rules-editor/calendars')
+  },
+  async createCalendar(data: RenewalCalendarInput & { office: string }): Promise<RenewalCalendarRow> {
+    return this.request('/rules-editor/calendars', { method: 'POST', body: JSON.stringify(data) })
+  },
+  async saveCalendar(id: number, data: RenewalCalendarInput): Promise<RenewalCalendarRow> {
+    return this.request(`/rules-editor/calendars/${id}`, { method: 'PUT', body: JSON.stringify(data) })
+  },
+  async approveCalendar(id: number): Promise<RenewalCalendarRow> {
+    return this.request(`/rules-editor/calendars/${id}/approve`, { method: 'POST' })
+  },
+  async discardCalendar(id: number): Promise<void> {
+    await this.request(`/rules-editor/calendars/${id}`, { method: 'DELETE' })
+  },
+  async simulateCalendar(id: number, filingDate: string): Promise<CalendarSimulationRow[]> {
+    return this.request(`/rules-editor/calendars/${id}/simulate`, { method: 'POST', body: JSON.stringify({ filing_date: filingDate }) })
+  },
+  async regenerateCalendar(id: number, dryRun: boolean): Promise<{ applications: number; applied: boolean }> {
+    return this.request(`/rules-editor/calendars/${id}/regenerate`, { method: 'POST', body: JSON.stringify({ dry_run: dryRun }) })
   },
   async getIpoSettings(): Promise<IpoSettings> {
     return this.request('/settings/ipo')

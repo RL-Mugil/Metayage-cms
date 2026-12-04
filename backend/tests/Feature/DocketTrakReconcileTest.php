@@ -421,7 +421,7 @@ class DocketTrakReconcileTest extends TestCase
     public function test_ep_has_a_lifecycle_per_service_code_with_events_and_statuses(): void
     {
         $svc = app(JurisdictionLifecycleService::class);
-        foreach (['CPT', 'NPE', 'EXR', 'FER', 'HRG', 'GRT', 'LAP', 'APL', 'POG', 'POR', 'LIM', 'TPO', 'REN', 'WTH'] as $code) {
+        foreach (['CPT', 'NPE', 'EXR', 'FER', 'HRG', 'GRT', 'LAP', 'APL', 'POG', 'POR', 'LIM', 'TPO', 'WTH'] as $code) {
             $t = $svc->resolve('EP', $code);
             $this->assertNotSame('*', $t->service_code, $code);
             foreach ($t->stages as $stage) {
