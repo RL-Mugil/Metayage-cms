@@ -384,7 +384,7 @@ class ProjectTrackerController extends Controller implements HasMiddleware
                 }
                 // A tracker edit never reopens a finished case (Granted, Refused, Abandoned, Closed, Completed, Archived).
                 $current = Project::where('id', $projectId)->value('status');
-                $finished = in_array($current, ['Granted', 'Refused', 'Abandoned', 'Closed', 'Completed', 'Archived'], true);
+                $finished = in_array($current, \App\Support\CaseStatuses::finished(), true);
                 if (! $finished || in_array($projStatus, ['Granted', 'Refused', 'Abandoned', 'Closed', 'Completed'], true)) {
                     Project::where('id', $projectId)->update(['status' => $projStatus]);
                 }

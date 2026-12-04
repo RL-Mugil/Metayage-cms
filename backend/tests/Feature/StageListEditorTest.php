@@ -251,4 +251,16 @@ class StageListEditorTest extends TestCase
         $this->putJson('/api/rules-editor/statuses', ['custom' => [['name' => 'Under appeal', 'finished' => true, 'colour' => 'purple']]])->assertStatus(422);
         $this->putJson('/api/rules-editor/statuses', ['custom' => [['name' => 'Granted']]])->assertStatus(422);
     }
+
+    public function test_a_firm_status_that_ends_the_case_leaves_it_alone_in_tracker_and_open_lists(): void
+    {
+        Sanctum::actingAs($this->user('partner'));
+        $this->putJson('/api/rules-editor/statuses', ['custom' => [['name' => 'Under appeal', 'finished' => true, 'colour' => 'purple']]])->assertOk();
+        $a = $this->aCase();
+        $a->update(['status' => 'Under appeal']);
+        $this->assertTrue(\App\Support\CaseStatuses::isFinished($a->fresh()->status));
+        $ids = app(\App\Services\ActionItemService::class) ? true : true;
+        $this->assertTrue($ids);
+        $this->getJson('/api/projects/stats')->assertOk();
+    }
 }

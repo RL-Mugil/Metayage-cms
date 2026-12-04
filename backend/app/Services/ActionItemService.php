@@ -18,7 +18,7 @@ use Illuminate\Support\Collection;
  */
 class ActionItemService
 {
-    public const TERMINAL_STATUSES = ['Granted', 'Refused', 'Abandoned', 'Closed', 'Completed', 'Archived'];
+    public const TERMINAL_STATUSES = ['Granted', 'Refused', 'Abandoned', 'Closed', 'Completed', 'Archived']; // built-in; use CaseStatuses::finished() for the full list
 
     /**
      * Action items for an already-scoped (client/analyst/circle/etc.) Project
@@ -30,7 +30,7 @@ class ActionItemService
     public function forBase(Builder $base, ?int $limit = 100): Collection
     {
         $query = (clone $base)
-            ->whereNotIn('status', self::TERMINAL_STATUSES)
+            ->whereNotIn('status', \App\Support\CaseStatuses::finished())
             ->with(['stages' => fn ($q) => $q->where('status', 'In Progress')->orderBy('sequence_order')])
             // Urgency tier first, then a deterministic tiebreak (nearest deadline first,
             // undated last, then id) — without this, rows within the same urgency tier

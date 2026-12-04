@@ -86,7 +86,7 @@ class ProjectController extends Controller
                 SUM(CASE WHEN status = 'Completed' THEN 1 ELSE 0 END) as completed,
                 SUM(CASE WHEN status = 'Closed' THEN 1 ELSE 0 END) as closed,
                 SUM(CASE WHEN patent_granted = true OR status = 'Granted' THEN 1 ELSE 0 END) as granted,
-                SUM(CASE WHEN hard_deadline IS NOT NULL AND hard_deadline < ? AND status NOT IN ('Closed', 'Completed', 'Granted', 'Refused', 'Abandoned', 'Archived') THEN 1 ELSE 0 END) as overdue
+                SUM(CASE WHEN hard_deadline IS NOT NULL AND hard_deadline < ? AND status NOT IN (".implode(',', array_map(fn ($s) => \Illuminate\Support\Facades\DB::getPdo()->quote($s), \App\Support\CaseStatuses::finished())).") THEN 1 ELSE 0 END) as overdue
             ", [$today])->first();
             return [
                 'total'       => (int) ($row?->total ?? 0),
@@ -760,7 +760,7 @@ class ProjectController extends Controller
         // Granted/Completed → mark all stages Completed (case is fully done).
         // Refused/Abandoned/Closed/Archived → clear the "In Progress" stage to Pending so
         // the workflow history is preserved and can be resumed if status is reopened.
-        $terminalStatuses = ['Granted', 'Refused', 'Abandoned', 'Closed', 'Completed', 'Archived'];
+        $terminalStatuses = \App\Support\CaseStatuses::finished();
         if (array_key_exists('status', $validated) && in_array($validated['status'], $terminalStatuses, true)) {
             if (in_array($validated['status'], ['Granted', 'Completed'], true)) {
                 // Full completion: every stage done. Only the stage in progress gets today as

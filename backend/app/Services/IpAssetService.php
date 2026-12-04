@@ -50,7 +50,7 @@ class IpAssetService
         foreach ($groups as $group) {
             $office = $group->first()->patent_office_code ?: 'IN';
             $isGranted = $group->contains(fn ($p) => $p->status === 'Granted' || $p->patent_granted);
-            $isActive = $group->contains(fn ($p) => ! in_array($p->status, self::TERMINAL, true));
+            $isActive = $group->contains(fn ($p) => ! \App\Support\CaseStatuses::isFinished($p->status));
             if (! $isGranted && ! $isActive) {
                 continue;   // refused / closed: not an asset
             }
