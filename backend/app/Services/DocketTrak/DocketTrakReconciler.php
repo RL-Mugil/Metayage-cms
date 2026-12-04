@@ -205,7 +205,7 @@ class DocketTrakReconciler
                 $annuities[$c['annuity_no']] = $e['date'];
             }
         }
-        $calendar = $office !== 'US' && config('renewal_calendars.'.$office) !== null;
+        $calendar = $office !== 'US' && \App\Models\RenewalCalendar::configFor($office) !== null;
         $rebasePending = false;
         if ($app && $calendar && $annuities) {
             $bases = array_map(fn ($no, $date) => Carbon::parse($date)->subYears($no), array_keys($annuities), $annuities);

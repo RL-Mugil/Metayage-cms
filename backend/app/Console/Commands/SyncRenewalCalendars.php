@@ -20,7 +20,7 @@ class SyncRenewalCalendars extends Command
 
     public function handle(): int
     {
-        $offices = array_values(array_diff(array_keys(config('renewal_calendars')), ['EP']));
+        $offices = array_values(array_diff(\App\Models\RenewalCalendar::offices(), ['EP']));
         $dry = (bool) $this->option('dry-run');
         $rows = DB::table('projects as p')->join('patent_applications as a', 'a.id', '=', 'p.patent_application_id')
             ->whereIn('p.patent_office_code', $offices)->whereNull('p.deleted_at')->where('p.project_type', 'like', '%Patent%')

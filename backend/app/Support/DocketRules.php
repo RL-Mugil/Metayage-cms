@@ -478,6 +478,8 @@ class DocketRules
         $have = $event->deadlines()->pluck('title')->map(fn ($t) => mb_strtolower($t))->all();
 
         $jurisdiction = self::jurisdictionOf($project, $app);
+        // an approved rule can switch a built-in deadline off for this office, event and service
+        $have = array_merge($have, app(\App\Services\DeadlineRuleEngine::class)->suppressedTitles($jurisdiction, $event->event_type, Carbon::parse($event->event_date), $project?->service_code));
         $ruleset = $jurisdiction === 'US' ? self::US_RULESET_VERSION : self::RULESET_VERSION;
         foreach (self::deadlinesFor($event->event_type, Carbon::parse($event->event_date), $app, $jurisdiction) as $definition) {
             if (in_array(mb_strtolower($definition['title']), $have, true)) {
@@ -563,7 +565,7 @@ class DocketRules
      */
     public static function generateCalendarRenewals(PatentApplication $app, string $office): void
     {
-        $cal = config('renewal_calendars.'.strtoupper($office));
+        $cal = \App\Models\RenewalCalendar::configFor($office);
         $base = $app->renewal_base_date ?? $app->filing_date;
         if (! $cal || ! $base) {
             return;
