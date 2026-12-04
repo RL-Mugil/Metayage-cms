@@ -3,6 +3,9 @@
 namespace Tests\Feature;
 
 use App\Models\Client;
+use App\Models\AuditLog;
+use App\Services\StageDates;
+use App\Support\DocketRules;
 use App\Models\DocketDeadline;
 use App\Models\DocketEvent;
 use App\Models\RenewalSchedule;
@@ -429,7 +432,7 @@ class DocketTrakReconcileTest extends TestCase
         $this->assertSame(['acceptance_received'], $grt[0]->gate_criteria['advances_on_event_types']);
         $this->assertSame(['granted'], $grt[5]->gate_criteria['advances_on_event_types']);
         foreach (['national_phase_entered', 'search_report_received', 'response_filed', 'acceptance_received', 'grant_fee_paid', 'deemed_withdrawn', 'appeal_filed', 'opposition_filed', 'opposition_decision'] as $e) {
-            $this->assertArrayHasKey($e, AppSupportDocketRules::EVENT_TYPES);
+            $this->assertArrayHasKey($e, DocketRules::EVENT_TYPES);
         }
     }
 
@@ -442,15 +445,15 @@ class DocketTrakReconcileTest extends TestCase
         $svc->apply($p, $svc->resolve('EP', 'EXR'));
         $p->update(['status' => 'Open']);
         $stages = $p->stages()->orderBy('sequence_order')->get();
-        app(AppServicesStageDates::class)->moveTo($p->fresh(), $stages[1], 'manual');
+        app(StageDates::class)->moveTo($p->fresh(), $stages[1], 'manual');
         $this->assertSame('In Progress', $p->fresh()->status);
-        app(AppServicesStageDates::class)->moveTo($p->fresh(), $stages[2], 'manual');
+        app(StageDates::class)->moveTo($p->fresh(), $stages[2], 'manual');
         $this->assertSame('On Hold', $p->fresh()->status);
-        $this->assertTrue(AppModelsAuditLog::where('action', 'status_auto')->where('subject_id', $p->id)->exists());
-        app(AppServicesStageDates::class)->completeAll($p->fresh(), 'status');
+        $this->assertTrue(AuditLog::where('action', 'status_auto')->where('subject_id', $p->id)->exists());
+        app(StageDates::class)->completeAll($p->fresh(), 'status');
         $this->assertSame('Completed', $p->fresh()->status);
         $p->update(['status' => 'Refused']);
-        app(AppServicesStageDates::class)->moveTo($p->fresh(), $stages[1], 'manual');
+        app(StageDates::class)->moveTo($p->fresh(), $stages[1], 'manual');
         $this->assertSame('Refused', $p->fresh()->status, 'a terminal status is not reopened');
     }
 
@@ -462,7 +465,7 @@ class DocketTrakReconcileTest extends TestCase
         $p->stages()->delete();
         $svc->apply($p, $svc->resolve('EP', 'FER'));
         $p->update(['status' => 'Open']);
-        AppSupportDocketRules::recordEvent('response_filed', Carbon::today(), $p->id, $p->patent_application_id, 'test');
+        DocketRules::recordEvent('response_filed', Carbon::today(), $p->id, $p->patent_application_id, 'test');
         $this->assertSame('Awaiting EPO', $p->stages()->where('status', 'In Progress')->value('stage_name'));
         $this->assertSame('On Hold', $p->fresh()->status);
     }

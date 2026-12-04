@@ -144,9 +144,9 @@ return new class extends Migration
 
     public function up(): void
     {
-        // 1. remove the over-broad 2026.6 templates (never one a case is using)
+        // 1. replace the 2026.6 templates (over-broad '*' ones, and renewal lists without a status mapping); never one a case is using
         $used = DB::table('projects')->whereNotNull('jurisdiction_lifecycle_template_id')->pluck('jurisdiction_lifecycle_template_id')->all();
-        $broad = DB::table('jurisdiction_lifecycle_templates')->where('version', '2026.6')->where(fn ($q) => $q->where('service_code', '*')->orWhere('jurisdiction', '*'))
+        $broad = DB::table('jurisdiction_lifecycle_templates')->where('version', '2026.6')
             ->whereNotIn('id', $used)->pluck('id');
         DB::table('jurisdiction_lifecycle_stages')->whereIn('jurisdiction_lifecycle_template_id', $broad)->delete();
         DB::table('jurisdiction_lifecycle_templates')->whereIn('id', $broad)->delete();
