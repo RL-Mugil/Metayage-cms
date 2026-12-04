@@ -3,16 +3,18 @@ import { cn } from "@/lib/utils"
 import type { CodeItem } from "@/lib/service-codes"
 import { DeadlineRulesPanel } from "./deadline-rules-panel"
 import { EventTypesPanel } from "./event-types-panel"
+import { NextServicesPanel } from "./next-services-panel"
 import { HolidaysPanel } from "./holidays-panel"
 import { RenewalCalendarsPanel } from "./renewal-calendars-panel"
 import { WorkflowTemplatesPanel } from "./workflow-templates-panel"
 
-type Section = "rules" | "workflows" | "calendars" | "holidays" | "events"
+type Section = "rules" | "workflows" | "calendars" | "holidays" | "events" | "next"
 
 const HELP: Record<Section, { what: string; how: string }> = {
   rules: { what: "Deadlines the portal creates by itself when something happens on a case (for example: 3 months after the grant).", how: "Click “New rule”, fill in the sentence, save. A second admin or partner then approves it." },
   workflows: { what: "The steps (stages) a case goes through for each office and service.", how: "The easiest way: open any case in Projects, click its stage, then “✎ Add or change stages”. Here you can also start a new list for an office and service." },
   calendars: { what: "When yearly renewal fees fall due for each office (first year, how early you may pay, late period).", how: "Pick the office, check the schedule with a sample filing date, save, and have a second person approve it." },
+  next: { what: "Which service a case may move on to at each office (for example, after Filing, Examination).", how: "Choose the office, click “Add a next service”, fill in the sentence and save. It applies at once." },
   events: { what: "Your own kinds of event, besides the ones the portal already knows (filing, grant, hearing …).", how: "Click “Add an event”, type its name, optionally limit it to some offices, then Save. It then appears when recording an event, in deadline rules and in stage settings." },
   holidays: { what: "Days an office is closed. Deadline rules can move a due date to the next or previous working day.", how: "Choose the office and add each holiday date." },
 }
@@ -22,6 +24,7 @@ const SECTIONS: { id: Section; label: string }[] = [
   { id: "workflows", label: "Workflows" },
   { id: "calendars", label: "Renewal calendars" },
   { id: "holidays", label: "Holidays" },
+  { id: "next", label: "Next services" },
   { id: "events", label: "Events" },
 ]
 
@@ -44,11 +47,12 @@ export function RulesWorkflowsPanel(props: Props) {
       <div className="rounded-lg border border-border bg-muted/20 px-3 py-2 text-xs">
         <p><b>What this is:</b> {HELP[section].what}</p>
         <p className="mt-0.5"><b>How to:</b> {HELP[section].how}</p>
-        <p className="mt-0.5 text-muted-foreground">Nothing here changes a case until it is saved{section === "workflows" ? "." : " and approved by a second person."} Every change is recorded in the audit log.</p>
+        <p className="mt-0.5 text-muted-foreground">Nothing here changes a case until it is saved{["workflows", "next", "events"].includes(section) ? "." : " and approved by a second person."} Every change is recorded in the audit log.</p>
       </div>
       {section === "rules" && <DeadlineRulesPanel {...props} />}
       {section === "workflows" && <WorkflowTemplatesPanel {...props} />}
       {section === "calendars" && <RenewalCalendarsPanel userId={props.userId} countries={props.countries} />}
+      {section === "next" && <NextServicesPanel countries={props.countries} services={props.services} />}
       {section === "events" && <EventTypesPanel countries={props.countries} />}
       {section === "holidays" && <HolidaysPanel countries={props.countries} />}
     </div>

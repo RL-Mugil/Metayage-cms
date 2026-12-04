@@ -198,4 +198,36 @@ class StageListEditorTest extends TestCase
         $this->assertSame('Awaiting drawings from the client', $item['pending_action']);
         $this->assertSame('client', $item['owner']);
     }
+
+    public function test_next_services_can_be_added_changed_and_removed_and_branching_follows_them(): void
+    {
+        Sanctum::actingAs($this->user('partner'));
+        $res = $this->postJson('/api/rules-editor/transitions', ['jurisdiction' => 'kr', 'from_service_code' => 'prv', 'to_service_code' => 'CPTX', 'required_event_type' => 'granted'])->assertStatus(201);
+        $this->assertSame('KR', $res->json('jurisdiction'));
+        $this->assertSame('CPTX', $res->json('to_service_code'));
+        $this->postJson('/api/rules-editor/transitions', ['jurisdiction' => 'KR', 'from_service_code' => 'PRV', 'to_service_code' => 'CPTX'])->assertStatus(422);
+        $this->postJson('/api/rules-editor/transitions', ['jurisdiction' => 'KR', 'from_service_code' => 'PRV', 'to_service_code' => 'PRV'])->assertStatus(422);
+        $a = $this->aCase();
+        $available = app(\App\Services\ServiceTransitionService::class)->available($a);
+        $this->assertSame(['CPTX'], $available->pluck('to_service_code')->all());
+        $this->assertFalse((bool) $available->first()['eligible']);
+        $this->putJson('/api/rules-editor/transitions/'.$res->json('id'), ['jurisdiction' => 'KR', 'from_service_code' => 'PRV', 'to_service_code' => 'CPTX', 'is_active' => false])->assertOk();
+        $this->assertCount(0, app(\App\Services\ServiceTransitionService::class)->available($a));
+        $this->deleteJson('/api/rules-editor/transitions/'.$res->json('id'))->assertOk();
+        Sanctum::actingAs($this->user('associate'));
+        $this->getJson('/api/rules-editor/transitions')->assertForbidden();
+    }
+
+    public function test_lifecycle_box_assignments_are_shared_and_only_admins_change_them(): void
+    {
+        Sanctum::actingAs($this->user('associate'));
+        $this->putJson('/api/lifecycle-node-codes', ['codes' => ['fer' => ['FER']]])->assertForbidden();
+        Sanctum::actingAs($this->user('partner'));
+        $this->putJson('/api/lifecycle-node-codes', ['codes' => ['fer' => ['fer', 'SER', 'FER']]])->assertOk()->assertJsonPath('codes.fer', ['FER', 'SER']);
+        Sanctum::actingAs($this->user('associate'));
+        $this->getJson('/api/lifecycle-node-codes')->assertOk()->assertJsonPath('codes.fer', ['FER', 'SER']);
+        Sanctum::actingAs($this->user('super_admin'));
+        $this->putJson('/api/lifecycle-node-codes', ['codes' => []])->assertOk();
+        $this->assertSame([], $this->getJson('/api/lifecycle-node-codes')->json('codes'));
+    }
 }

@@ -180,3 +180,30 @@ export interface CustomEventType {
   label: string
   offices: string[]
 }
+
+export interface ServiceTransition {
+  id: number
+  jurisdiction: string
+  from_service_code: string
+  to_service_code: string
+  required_event_type: string | null
+  required_application_status: string | null
+  description: string
+  is_active: boolean
+}
+
+export interface TransitionInput {
+  jurisdiction: string
+  from_service_code: string
+  to_service_code: string
+  required_event_type: string | null
+  required_application_status: string | null
+  description: string
+  is_active?: boolean
+}
+
+export interface TransitionsData {
+  rules: ServiceTransition[]
+  event_types: Record<string, string>
+  application_statuses: string[]
+}

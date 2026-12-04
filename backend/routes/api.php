@@ -262,6 +262,12 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::put('/projects/{project}/stage-list', [\App\Http\Controllers\StageListController::class, 'update']);
     Route::post('/projects/{project}/stage-list/undo', [\App\Http\Controllers\StageListController::class, 'undo']);
     Route::get('/vocabulary', [\App\Http\Controllers\VocabularyController::class, 'index']);
+    Route::get('/lifecycle-node-codes', [\App\Http\Controllers\LifecycleNodeCodesController::class, 'show']);
+    Route::put('/lifecycle-node-codes', [\App\Http\Controllers\LifecycleNodeCodesController::class, 'update']);
+    Route::get('/rules-editor/transitions', [\App\Http\Controllers\ServiceTransitionController::class, 'index']);
+    Route::post('/rules-editor/transitions', [\App\Http\Controllers\ServiceTransitionController::class, 'store']);
+    Route::put('/rules-editor/transitions/{id}', [\App\Http\Controllers\ServiceTransitionController::class, 'update']);
+    Route::delete('/rules-editor/transitions/{id}', [\App\Http\Controllers\ServiceTransitionController::class, 'destroy']);
     Route::get('/rules-editor/event-types', [\App\Http\Controllers\EventTypeController::class, 'index']);
     Route::put('/rules-editor/event-types', [\App\Http\Controllers\EventTypeController::class, 'update']);
     Route::patch('/projects/{id}/docket/application', [\App\Http\Controllers\DocketController::class, 'updateApplication']);

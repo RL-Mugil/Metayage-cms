@@ -8,7 +8,7 @@ import type {
 } from '@/types'
 import type { MatterWorkspace, MatterWorkspaceResponse, StageDateSuggestion, StageEvent } from '@/types/matter-workspace'
 import type { ZohoQuotePreview } from '@/types/zoho'
-import type { BuiltinRule, CalendarSimulationRow, DeadlineRule, DeadlineRuleInput, LifecycleTemplate, OfficeHoliday, RenewalCalendarInput, RenewalCalendarRow, CustomEventType, RestageRow, RuleSimulation, StageListInfo, StageListRow, RulesMeta, TemplateInput, TemplatesMeta } from '@/types/rules-editor'
+import type { BuiltinRule, CalendarSimulationRow, DeadlineRule, DeadlineRuleInput, LifecycleTemplate, OfficeHoliday, RenewalCalendarInput, RenewalCalendarRow, CustomEventType, RestageRow, RuleSimulation, ServiceTransition, TransitionInput, TransitionsData, StageListInfo, StageListRow, RulesMeta, TemplateInput, TemplatesMeta } from '@/types/rules-editor'
 import type { TrademarkDetails, TrademarkInput } from '@/types/trademark'
 import type { FilingFormName, FilingOptions, FilingPrefill, Form1Input, Form1Prefill, InventorInput, InventorRecord, IpoAddress, IpoServiceAddress, IpoSettings } from '@/types/ipo-forms'
 
@@ -1093,6 +1093,24 @@ export const api = {
   },
   async restageRevert(migrationVersion: string, projectIds: number[]): Promise<{ reverted: number }> {
     return this.request('/rules-editor/restage/revert', { method: 'POST', body: JSON.stringify({ migration_version: migrationVersion, project_ids: projectIds }) })
+  },
+  async listTransitions(office: string): Promise<TransitionsData> {
+    return this.request(`/rules-editor/transitions${office ? `?office=${encodeURIComponent(office)}` : ''}`)
+  },
+  async createTransition(data: TransitionInput): Promise<ServiceTransition> {
+    return this.request('/rules-editor/transitions', { method: 'POST', body: JSON.stringify(data) })
+  },
+  async updateTransition(id: number, data: TransitionInput): Promise<ServiceTransition> {
+    return this.request(`/rules-editor/transitions/${id}`, { method: 'PUT', body: JSON.stringify(data) })
+  },
+  async deleteTransition(id: number): Promise<{ deleted: boolean }> {
+    return this.request(`/rules-editor/transitions/${id}`, { method: 'DELETE' })
+  },
+  async getLifecycleNodeCodes(): Promise<{ codes: Record<string, string[]> }> {
+    return this.request('/lifecycle-node-codes')
+  },
+  async saveLifecycleNodeCodes(codes: Record<string, string[]>): Promise<{ codes: Record<string, string[]> }> {
+    return this.request('/lifecycle-node-codes', { method: 'PUT', body: JSON.stringify({ codes }) })
   },
   async getEventTypes(): Promise<{ custom: CustomEventType[]; built_in_count: number }> {
     return this.request('/rules-editor/event-types')
