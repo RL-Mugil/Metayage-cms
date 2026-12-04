@@ -63,7 +63,7 @@ class HRMSController extends Controller
             // Accounts can see the firm-management group and staff who are actually assigned
             // to a case as PCM, SCM or PR. Keep this scope on the API, not only in the UI.
             $directoryRoles = ['super_admin', 'partner', 'director', 'finance', 'paralegal'];
-            $assignedIds = Project::query()->whereNotIn('status', ['Completed', 'Archived', 'Closed'])
+            $assignedIds = Project::query()->whereNotIn('status', \App\Support\CaseStatuses::finished())
                 ->get(['assigned_manager_id', 'secondary_manager_id', 'patent_engineer_id'])
                 ->flatMap(fn (Project $project) => [$project->assigned_manager_id, $project->secondary_manager_id, $project->patent_engineer_id])
                 ->filter()->unique()->values()->all();
