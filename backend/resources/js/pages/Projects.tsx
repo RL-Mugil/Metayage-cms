@@ -2698,6 +2698,7 @@ export default function Projects() {
           onClose={() => setStageEditor(null)}
           onChanged={(names) => {
             const pid = stageEditor;
+            loadProjects(roleFilter);
             setProjects((prev) => prev.map((p) => p.id !== pid ? p : {
               ...p,
               stage_names: names,
@@ -3390,12 +3391,10 @@ export default function Projects() {
           <select className="h-8 rounded-md border border-border bg-background px-2 text-xs focus:outline-none focus:ring-1 focus:ring-gold"
             value={bulkAction} onChange={(e) => setBulkAction(e.target.value)}>
             <option value="">Choose action…</option>
-            <option value="change_status:Active">Set Active</option>
-            <option value="change_status:On Hold">Set On Hold</option>
-            <option value="change_status:Completed">Set Completed</option>
-            <option value="change_stage:Drafting">Move → Drafting</option>
-            <option value="change_stage:Filing">Move → Filing</option>
-            <option value="change_stage:Examination">Move → Examination</option>
+            <option value="status:In Progress">Set In Progress</option>
+            <option value="status:On Hold">Set On Hold</option>
+            <option value="status:Completed">Set Completed</option>
+            <option value="status:Closed">Set Closed</option>
             <option value="notify">Notify Managers</option>
             <option value="delete">Delete</option>
           </select>
@@ -3405,8 +3404,7 @@ export default function Projects() {
               if (!bulkAction) return;
               const [action, value] = bulkAction.split(":");
               const body: any = { entity: "projects", ids: selectedIds, action };
-              if (action === "change_status") body.status = value;
-              if (action === "change_stage") body.stage = value;
+              if (action === "status") body.params = { status: value };
               if (action === "delete" && !confirm(`Delete ${selectedIds.length} case(s)? This cannot be undone.`)) return;
               try {
                 await api.bulkExecute(body);

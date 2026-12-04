@@ -25,7 +25,7 @@ class DeadlineRuleController extends Controller
     {
         return [
             'jurisdiction' => ['required', 'string', 'regex:/^[A-Za-z]{2,3}$/'],
-            'service_code' => ['nullable', 'string', 'size:3'],
+            'service_code' => ['nullable', 'string', 'min:2', 'max:5'],
             'event_type' => ['required', 'string', Rule::in(array_keys(DocketRules::EVENT_TYPES))],
             'title' => ['required', 'string', 'max:160'],
             'legal_basis' => ['nullable', 'string', 'max:2000'],

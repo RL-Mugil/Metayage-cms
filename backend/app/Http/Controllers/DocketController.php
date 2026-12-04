@@ -117,7 +117,7 @@ class DocketController extends Controller
     public function storeRenewalPaid(Request $request, $projectId)
     {
         $validated = $request->validate([
-            'paid_through_year' => 'required|integer|min:3|max:20',
+            'paid_through_year' => 'required|integer|min:1|max:30',
             'paid_date'         => 'required|date',
             'notes'             => 'nullable|string|max:2000',
         ]);
@@ -142,7 +142,18 @@ class DocketController extends Controller
                 ]);
             }
             $target = $service->recordUsMaintenance($project, $app, $paidThroughYear, $paidDate, $validated['notes'] ?? null, $user, $request->ip(), $request->userAgent());
+        } elseif (\App\Models\RenewalCalendar::configFor(DocketRules::jurisdictionOf($project, $app)) !== null && DocketRules::jurisdictionOf($project, $app) !== 'IN') {
+            // Offices with an editor-managed renewal calendar (EP, GB, AU, NZ, SG, CA, any added office): rows keep their calendar dates.
+            $cfg = \App\Models\RenewalCalendar::configFor(DocketRules::jurisdictionOf($project, $app));
+            if ($paidThroughYear < (int) $cfg['first'] || $paidThroughYear > (int) $cfg['last']) {
+                throw ValidationException::withMessages(['paid_through_year' => 'This office charges renewal fees for years '.$cfg['first'].' to '.$cfg['last'].'.']);
+            }
+            $service->recordOnCalendar($project, $app, $paidThroughYear, $paidDate, $validated['notes'] ?? null, $user, $request->ip(), $request->userAgent());
+            $target = $project;
         } else {
+            if ($paidThroughYear < 3 || $paidThroughYear > 20) {
+                throw ValidationException::withMessages(['paid_through_year' => 'Indian renewal fees are paid for years 3 to 20.']);
+            }
             $target = $service->record($project, $app, $paidThroughYear, $paidDate, $validated['notes'] ?? null, $user, $request->ip(), $request->userAgent());
         }
 

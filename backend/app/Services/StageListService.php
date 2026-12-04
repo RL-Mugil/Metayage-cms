@@ -21,15 +21,13 @@ use Illuminate\Support\Facades\DB;
  */
 class StageListService
 {
-    private const CLOSED = ['Granted', 'Refused', 'Abandoned', 'Closed', 'Completed', 'Archived'];
-
     /** Open cases that share this case's office and service (the "all cases" audience), always including the case itself. */
     public function audience(Project $project): Collection
     {
         return Project::query()
             ->whereRaw('UPPER(patent_office_code) = ?', [strtoupper((string) $project->patent_office_code)])
             ->whereRaw('UPPER(service_code) = ?', [strtoupper((string) $project->service_code)])
-            ->where(fn ($q) => $q->whereNotIn('status', self::CLOSED)->orWhere('id', $project->id))
+            ->where(fn ($q) => $q->whereNotIn('status', \App\Support\CaseStatuses::FINISHED)->orWhere('id', $project->id))
             ->orderBy('id')->get();
     }
 
@@ -195,7 +193,7 @@ class StageListService
         }
 
         // the stage the case was on was removed: the next one takes over
-        if ($removedActive && ! $p->stages()->where('status', 'In Progress')->exists() && ! in_array($p->status, self::CLOSED, true)) {
+        if ($removedActive && ! $p->stages()->where('status', 'In Progress')->exists() && ! in_array($p->status, \App\Support\CaseStatuses::FINISHED, true)) {
             $next = $p->stages()->where('sequence_order', '>=', $removedActive->sequence_order)->where('status', 'Pending')->orderBy('sequence_order')->first()
                 ?? $p->stages()->where('status', 'Pending')->orderBy('sequence_order')->first();
             if ($next) {

@@ -32,7 +32,7 @@ export function RenewalCalendarsPanel({ userId, countries }: { userId: number | 
   const regen = useMutation({
     mutationFn: async (c: RenewalCalendarRow) => {
       const dry = await api.regenerateCalendar(c.id, true)
-      if (!window.confirm(`Re-date the unpaid future renewal rows of ${dry.applications} application(s) at ${c.office} to this calendar? Paid rows are not touched.`)) return null
+      if (!window.confirm(`Move the due dates of renewals not yet paid on ${dry.applications} application(s) at ${c.office} to this calendar? Renewals already paid are not touched.`)) return null
       return api.regenerateCalendar(c.id, false)
     },
     onSuccess: (r) => r && toast.success(`${r.applications} application(s) updated.`), onError: fail,
@@ -66,7 +66,7 @@ export function RenewalCalendarsPanel({ userId, countries }: { userId: number | 
                     <Button variant="ghost" size="icon" className="h-7 w-7" title="Edit" onClick={() => edit(c)}><Pencil className="h-3.5 w-3.5" /></Button>
                     {c.status !== "Approved" && c.pending_by !== userId && <Button variant="ghost" size="icon" className="h-7 w-7 text-emerald-600" title="Approve" onClick={() => approve.mutate(c.id)}><Check className="h-3.5 w-3.5" /></Button>}
                     {c.status !== "Approved" && <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" title="Discard" onClick={() => discard.mutate(c.id)}><Trash2 className="h-3.5 w-3.5" /></Button>}
-                    {c.status !== "Draft" && <Button variant="ghost" size="icon" className="h-7 w-7" title="Re-date unpaid rows of open cases" onClick={() => regen.mutate(c)}><RefreshCw className="h-3.5 w-3.5" /></Button>}
+                    {c.status !== "Draft" && <Button variant="ghost" size="icon" className="h-7 w-7" title="Apply this calendar to existing cases: moves the due dates of renewals not yet paid" onClick={() => regen.mutate(c)}><RefreshCw className="h-3.5 w-3.5" /></Button>}
                   </div></td>
                 </tr>
               ))}
@@ -75,24 +75,63 @@ export function RenewalCalendarsPanel({ userId, countries }: { userId: number | 
         </div>
       )}
 
-      {editing && (
+      {editing && (() => {
+        const i = editing.input
+        const setI = (patch: Partial<RenewalCalendarInput>) => setEditing({ ...editing, input: { ...editing.input, ...patch } })
+        const num = (v: string) => (v === "" ? 0 : Number(v))
+        const problem = !editing.id && !editing.office ? "Choose the office."
+          : !(i.first_year >= 1) ? "Type the first fee year."
+          : !(i.last_year >= i.first_year) ? "The last year must not be before the first year."
+          : i.early_months < 0 ? "Months cannot be negative." : ""
+        return (
         <Dialog open onOpenChange={(o) => !o && setEditing(null)}>
-          <DialogContent className="max-w-lg">
-            <DialogHeader><DialogTitle>{editing.id ? `Renewal calendar: ${editing.office}` : "New renewal calendar"}</DialogTitle></DialogHeader>
-            <div className="grid grid-cols-2 gap-3">
-              {!editing.id && <FormField label="Office" className="col-span-2"><NativeSelect value={editing.office} onChange={(e) => setEditing({ ...editing, office: e.target.value })}><option value="">Choose…</option>{countries.filter((c) => !used.has(c.code) && c.code !== "IN" && c.code !== "US").map((c) => <option key={c.code}>{c.code}</option>)}</NativeSelect></FormField>}
-              <FormField label="First fee year"><Input type="number" min={1} value={editing.input.first_year} onChange={(e) => setEditing({ ...editing, input: { ...editing.input, first_year: Number(e.target.value) } })} /></FormField>
-              <FormField label="Last fee year"><Input type="number" min={1} value={editing.input.last_year} onChange={(e) => setEditing({ ...editing, input: { ...editing.input, last_year: Number(e.target.value) } })} /></FormField>
-              <FormField label="Can be paid early (months)"><Input type="number" min={0} value={editing.input.early_months} onChange={(e) => setEditing({ ...editing, input: { ...editing.input, early_months: Number(e.target.value) } })} /></FormField>
-              <FormField label="Late period (months)" hint="Empty if not confirmed"><Input type="number" min={0} value={editing.input.grace_months ?? ""} onChange={(e) => setEditing({ ...editing, input: { ...editing.input, grace_months: e.target.value === "" ? null : Number(e.target.value) } })} /></FormField>
-              <FormField label="Due date"><NativeSelect value={editing.input.due_rule ?? ""} onChange={(e) => setEditing({ ...editing, input: { ...editing.input, due_rule: e.target.value || null } })}><option value="">On the anniversary</option><option value="month_end">End of the anniversary month</option></NativeSelect></FormField>
-              <label className="flex items-center gap-2 self-end pb-2 text-xs"><input type="checkbox" checked={editing.input.stop_at_grant} onChange={(e) => setEditing({ ...editing, input: { ...editing.input, stop_at_grant: e.target.checked } })} />Fees to this office end at grant</label>
-              <FormField label="Source of the rule" className="col-span-2" hint="Cite the office's published rule."><Textarea rows={3} value={editing.input.source} onChange={(e) => setEditing({ ...editing, input: { ...editing.input, source: e.target.value } })} /></FormField>
+          <DialogContent className="max-h-[90vh] max-w-xl overflow-y-auto">
+            <DialogHeader><DialogTitle>{editing.id ? `Renewal fees: ${editing.office}` : "Add a renewal fee calendar"}</DialogTitle></DialogHeader>
+            <p className="text-xs text-muted-foreground">Fill in the sentence. The portal then creates each year's renewal row for patents at this office. Nothing is used until a second admin or partner approves it, and rows already marked paid never change.</p>
+            <div className="space-y-3 rounded-lg border border-border bg-muted/20 p-3 text-sm">
+              <div className="flex flex-wrap items-center gap-2">
+                <span>For</span>
+                {editing.id ? <b>{editing.office}</b> : (
+                  <NativeSelect className="w-64" value={editing.office} onChange={(e) => setEditing({ ...editing, office: e.target.value })}>
+                    <option value="">Choose the office…</option>
+                    {countries.filter((c) => !used.has(c.code) && c.code !== "IN" && c.code !== "US").map((c) => <option key={c.code} value={c.code}>{c.code} – {c.label}</option>)}
+                  </NativeSelect>
+                )}
+                <span>, a renewal fee is due every year from year</span>
+                <Input className="w-16" type="number" min={1} value={i.first_year} onChange={(e) => setI({ first_year: num(e.target.value) })} />
+                <span>up to year</span>
+                <Input className="w-16" type="number" min={1} value={i.last_year} onChange={(e) => setI({ last_year: num(e.target.value) })} />
+                <span>, counted from the filing date.</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span>Each fee falls due</span>
+                <NativeSelect className="w-64" value={i.due_rule ?? ""} onChange={(e) => setI({ due_rule: e.target.value || null })}>
+                  <option value="">on the anniversary of the filing date</option>
+                  <option value="month_end">on the last day of the anniversary month</option>
+                </NativeSelect>
+                <span>.</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span>It can be paid</span>
+                <Input className="w-16" type="number" min={0} value={i.early_months} onChange={(e) => setI({ early_months: num(e.target.value) })} />
+                <span>months early, and still paid late for</span>
+                <Input className="w-16" type="number" min={0} placeholder="?" value={i.grace_months ?? ""} onChange={(e) => setI({ grace_months: e.target.value === "" ? null : Number(e.target.value) })} />
+                <span>months after the due date (leave empty if the office's late period is not confirmed).</span>
+              </div>
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={i.stop_at_grant} onChange={(e) => setI({ stop_at_grant: e.target.checked })} />Fees to this office stop once the patent is granted.</label>
             </div>
-            <DialogFooter><Button variant="outline" onClick={() => setEditing(null)}>Cancel</Button><Button disabled={save.isPending || (!editing.id && !editing.office)} onClick={() => save.mutate(editing)}>Save for approval</Button></DialogFooter>
+            <FormField label="Where this rule comes from (optional)" hint="Cite the office's published rule or fee schedule, so the next person can check it.">
+              <Textarea rows={2} value={i.source} onChange={(e) => setI({ source: e.target.value })} />
+            </FormField>
+            <DialogFooter className="items-center">
+              <span className="mr-auto text-xs text-amber-600">{problem}</span>
+              <Button variant="outline" onClick={() => setEditing(null)}>Cancel</Button>
+              <Button disabled={save.isPending || !!problem} onClick={() => save.mutate(editing)}>Save for approval</Button>
+            </DialogFooter>
           </DialogContent>
         </Dialog>
-      )}
+        )
+      })()}
 
       {sim && (
         <Dialog open onOpenChange={(o) => !o && setSim(null)}>

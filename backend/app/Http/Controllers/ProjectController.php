@@ -32,7 +32,7 @@ class ProjectController extends Controller
     private const CHAIN_ROLES = ['super_admin', 'partner', 'director', 'manager'];
 
     /** Finished cases: a past hard deadline on these is history, not an overdue item. */
-    private const FINISHED_STATUSES = ['Closed', 'Completed', 'Granted', 'Refused', 'Abandoned', 'Archived'];
+    private const FINISHED_STATUSES = \App\Support\CaseStatuses::FINISHED;
 
     public function inertiaIndex(Request $request)
     {
@@ -841,7 +841,7 @@ class ProjectController extends Controller
 
         // Status-only update (no pipeline stage change): update the project's top-level status field.
         if ($request->filled('status') && !$request->filled('stage_name')) {
-            $request->validate(['status' => 'required|string|in:Draft,Open,Active,In Progress,On Hold,Closed,Completed']);
+            $request->validate(['status' => ['required', 'string', \Illuminate\Validation\Rule::in(array_merge(\App\Support\CaseStatuses::SELECTABLE, ['Draft', 'Active', 'Archived']))]]);
             $project->update(['status' => $request->status]);
 
             AuditLog::create([
@@ -861,7 +861,7 @@ class ProjectController extends Controller
         }
 
         // Block stage changes when the case is in a terminal status (Closed/Completed allow workflow editing)
-        $terminalStatuses = ['Granted', 'Refused', 'Abandoned'];
+        $terminalStatuses = \App\Support\CaseStatuses::OUTCOME;
         if (in_array($project->status, $terminalStatuses, true)) {
             return response()->json([
                 'message' => "Case is {$project->status} — no workflow stage is applicable. Change the project status first to resume the pipeline.",
@@ -877,10 +877,16 @@ class ProjectController extends Controller
         $stageName = $request->stage_name;
         $targetStage = ProjectStage::where('project_id', $project->id)->where('stage_name', $stageName)->first();
 
-        // Stage not found — existing project has legacy stages; re-seed based on service_code.
         if (!$targetStage) {
+            // A case that has stages is never re-seeded: that would delete dates and progress. The list the user saw is out of date.
+            if ($project->stages()->exists()) {
+                return response()->json(['message' => "“{$stageName}” is not in this case's stage list any more. Refresh the page and pick the stage again."], 422);
+            }
             $this->reseedStages($project);
-            $targetStage = ProjectStage::where('project_id', $project->id)->where('stage_name', $stageName)->firstOrFail();
+            $targetStage = ProjectStage::where('project_id', $project->id)->where('stage_name', $stageName)->first();
+            if (!$targetStage) {
+                return response()->json(['message' => "“{$stageName}” is not a stage of this case's workflow."], 422);
+            }
         }
 
         if ($blocker = app(TrademarkMatterService::class)->filingBlocker($project, $targetStage)) {
@@ -1277,6 +1283,16 @@ class ProjectController extends Controller
     private function reseedStages(Project $project): void
     {
         $svc = strtoupper($project->service_code ?? '');
+        // Only ever reached for a case with no stages at all: the workflow template for its office and service comes first.
+        if (!$project->stages()->exists() && $project->patent_office_code) {
+            try {
+                $service = app(\App\Services\JurisdictionLifecycleService::class);
+                $service->apply($project, $service->resolve((string) $project->patent_office_code, $svc));
+                return;
+            } catch (Throwable $e) {
+                // no template: fall back to the built-in list below
+            }
+        }
         $stageNames = $this->stagesForServiceCode($svc);
 
         // Find the currently active stage name before wiping, to preserve progress.

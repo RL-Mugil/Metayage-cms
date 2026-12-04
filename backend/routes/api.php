@@ -261,6 +261,7 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::get('/projects/{project}/stage-list', [\App\Http\Controllers\StageListController::class, 'show']);
     Route::put('/projects/{project}/stage-list', [\App\Http\Controllers\StageListController::class, 'update']);
     Route::post('/projects/{project}/stage-list/undo', [\App\Http\Controllers\StageListController::class, 'undo']);
+    Route::get('/vocabulary', [\App\Http\Controllers\VocabularyController::class, 'index']);
     Route::patch('/projects/{id}/docket/application', [\App\Http\Controllers\DocketController::class, 'updateApplication']);
     Route::post('/projects/{id}/docket/renewals', [\App\Http\Controllers\DocketController::class, 'storeRenewal']);
     Route::patch('/docket/renewals/{id}', [\App\Http\Controllers\DocketController::class, 'updateRenewal']);

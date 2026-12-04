@@ -308,7 +308,7 @@ class ReportsController extends Controller
                 'projects as projects_count' => fn ($q) => $this->applyProjectOperationalDateRange($q, $from, $to),
                 'projects as active_projects_count' => function ($q) use ($from, $to) {
                     $this->applyProjectOperationalDateRange($q, $from, $to);
-                    $q->whereNotIn('status', ['Completed', 'Closed', 'Granted', 'Abandoned']);
+                    $q->whereNotIn('status', \App\Support\CaseStatuses::FINISHED);
                 },
             ])
             ->withSum(['invoices as total_billed' => function ($q) use ($from, $to) {
@@ -356,7 +356,7 @@ class ReportsController extends Controller
     private function matterStatus($user, int $perPage, int $page, ?Carbon $from, ?Carbon $to, ?string $clientCode): array
     {
         $query = Project::with('client', 'manager', 'stages', 'patentApplication')
-            ->whereNotIn('status', ['Completed', 'Closed', 'Granted', 'Abandoned']);
+            ->whereNotIn('status', \App\Support\CaseStatuses::FINISHED);
         $this->applyProjectOperationalDateRange($query, $from, $to);
         $query->when($clientCode, fn ($q) => $q->whereHas('client', fn ($client) => $client->where('client_code', $clientCode)));
         if (self::caseScoped($user)) {

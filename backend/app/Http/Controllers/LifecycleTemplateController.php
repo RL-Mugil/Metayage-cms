@@ -21,7 +21,7 @@ use Illuminate\Validation\Rule;
  */
 class LifecycleTemplateController extends Controller
 {
-    public const STATUSES = ['Open', 'In Progress', 'On Hold', 'Completed', 'Granted', 'Refused', 'Abandoned'];
+    public const STATUSES = \App\Support\CaseStatuses::SELECTABLE;
 
     private function payloadRules(): array
     {
@@ -62,7 +62,7 @@ class LifecycleTemplateController extends Controller
         Gate::authorize('approve-deadline-rules');
         $v = $request->validate(array_merge($this->payloadRules(), [
             'jurisdiction' => ['required', 'string', 'regex:/^[A-Za-z]{2,3}$/'],
-            'service_code' => ['required', 'string', 'regex:/^([A-Za-z0-9]{3}|\*)$/'],
+            'service_code' => ['required', 'string', 'regex:/^([A-Za-z0-9]{2,5}|\*)$/'],
             'parent_template_id' => ['nullable', 'integer', 'exists:jurisdiction_lifecycle_templates,id'],
         ]));
 

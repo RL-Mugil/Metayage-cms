@@ -129,4 +129,35 @@ class StageListEditorTest extends TestCase
         $this->putJson('/api/projects/'.$a->id.'/stage-list', ['scope' => 'nope', 'rows' => $this->rows(['One'])])->assertStatus(422);
         $this->assertSame(['One', 'Two', 'Three', 'Four'], $this->names($a));
     }
+
+    public function test_picking_a_stage_not_in_the_case_never_deletes_its_stages(): void
+    {
+        $a = $this->aCase();
+        Sanctum::actingAs($this->user('partner'));
+        $this->postJson('/api/projects/'.$a->id.'/stage', ['stage_name' => 'Not a real stage'])->assertStatus(422);
+        $this->assertSame(['One', 'Two', 'Three', 'Four'], $this->names($a));
+        $this->assertSame('In Progress', $a->stages()->where('stage_name', 'Two')->value('status'));
+    }
+
+    public function test_a_wildcard_office_template_is_the_fallback_for_an_office_with_no_template_of_its_own(): void
+    {
+        $t = JurisdictionLifecycleTemplate::create(['jurisdiction' => '*', 'service_code' => 'ZZZ', 'name' => 'Any office', 'version' => 'T1', 'effective_from' => '2020-01-01', 'is_active' => true]);
+        $this->assertSame($t->id, app(\App\Services\JurisdictionLifecycleService::class)->resolve('XX', 'ZZZ')->id);
+    }
+
+    public function test_status_can_be_set_to_any_listed_status_and_the_vocabulary_lists_them(): void
+    {
+        $a = $this->aCase();
+        Sanctum::actingAs($this->user('partner'));
+        $this->postJson('/api/projects/'.$a->id.'/stage', ['status' => 'Refused'])->assertOk();
+        $this->assertSame('Refused', $a->fresh()->status);
+        $names = collect($this->getJson('/api/vocabulary')->assertOk()->json('statuses'))->pluck('name');
+        $this->assertTrue($names->contains('Granted') && $names->contains('Closed'));
+    }
+
+    public function test_rules_and_workflows_accept_five_character_service_codes(): void
+    {
+        Sanctum::actingAs($this->user('partner'));
+        $this->postJson('/api/rules-editor/templates', ['jurisdiction' => 'IN', 'service_code' => 'TMINF', 'name' => 'Five', 'stages' => [['stage_name' => 'A'], ['stage_name' => 'B']]])->assertStatus(201);
+    }
 }
