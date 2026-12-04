@@ -843,7 +843,7 @@ class ProjectController extends Controller
 
         // Status-only update (no pipeline stage change): update the project's top-level status field.
         if ($request->filled('status') && !$request->filled('stage_name')) {
-            $request->validate(['status' => ['required', 'string', \Illuminate\Validation\Rule::in(array_merge(\App\Support\CaseStatuses::SELECTABLE, ['Draft', 'Active', 'Archived']))]]);
+            $request->validate(['status' => ['required', 'string', \Illuminate\Validation\Rule::in(array_merge(\App\Support\CaseStatuses::selectable(), ['Draft', 'Active', 'Archived']))]]);
             $project->update(['status' => $request->status]);
 
             AuditLog::create([
