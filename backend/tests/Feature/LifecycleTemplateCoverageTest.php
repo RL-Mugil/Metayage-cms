@@ -98,4 +98,23 @@ class LifecycleTemplateCoverageTest extends TestCase
             'project_type' => 'Patent', 'service_code' => 'CVP', 'patent_office_code' => 'AU', 'status' => 'Open']);
         $this->assertNull(app(\App\Services\LifecycleReapplyService::class)->plan($project));
     }
+
+    public function test_researched_foreign_office_workflows_are_drafts_until_approved(): void
+    {
+        $drafts = \App\Models\JurisdictionLifecycleTemplate::where('version', 'LIB-1')->with('stages')->get();
+        $this->assertGreaterThan(30, $drafts->count());
+        $events = array_keys(\App\Support\DocketRules::allEventTypes());
+        foreach ($drafts as $t) {
+            $this->assertFalse($t->is_active, "{$t->jurisdiction} {$t->service_code} must be a draft.");
+            $this->assertGreaterThanOrEqual(4, $t->stages->count());
+            foreach ($t->stages as $s) {
+                $this->assertLessThanOrEqual(255, mb_strlen($s->stage_name));
+                foreach ($s->gate_criteria['advances_on_event_types'] ?? [] as $e) {
+                    $this->assertContains($e, $events, "Unknown docket event {$e} in {$t->jurisdiction} {$t->service_code}.");
+                }
+            }
+        }
+        // a draft changes nothing: cases still resolve the Other-offices workflow
+        $this->assertSame('*', app(JurisdictionLifecycleService::class)->resolve('CA', 'NPV')->jurisdiction);
+    }
 }
