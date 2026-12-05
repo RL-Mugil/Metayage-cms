@@ -99,3 +99,8 @@ These three follow the skeleton with their own national steps. For each I need y
 
 ## Added: grant, appeal and appeal-response workflows (drafts, version LIB-2)
 GRT for AU, CA, ZA, SG, GB, HK, ES, CN, DE, KR, JP; APL and APR for the nine examining offices (AU, CA, SG, GB, CN, DE, KR, JP, ES), each naming the appeal body (e.g. Federal Court, Patents Court, BPatG, IPTAB, JPO appeal trial). 29 workflows. Only two periods are written into stage names, both confirmed from official guidance: CIPO final fee within 4 months of the notice of allowance, and CNIPA reexamination request within 3 months of receiving the rejection decision. All other appeal periods (JP, KR, DE, GB, AU) are left out until an attorney confirms them. Stored as drafts; approve each in Settings → Rules & Workflows.
+
+---
+
+## Added: Mexico, Brazil, Saudi Arabia and the UAE (drafts, version LIB-3)
+NPV, OAR, GRT, APL and APR for MX, BR, SA and AE, plus EXR for Brazil (examination must be requested, 36 months from filing, the only period written in). 21 workflows, stored as drafts. National-phase entry periods are left to the WIPO table and every other period is left out until an attorney confirms it; the web search did not confirm the MX, SA and AE examination and appeal periods. Appeal bodies are named generically (administrative review, then the courts).
