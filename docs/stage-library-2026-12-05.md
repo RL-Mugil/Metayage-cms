@@ -104,3 +104,8 @@ GRT for AU, CA, ZA, SG, GB, HK, ES, CN, DE, KR, JP; APL and APR for the nine exa
 
 ## Added: Mexico, Brazil, Saudi Arabia and the UAE (drafts, version LIB-3)
 NPV, OAR, GRT, APL and APR for MX, BR, SA and AE, plus EXR for Brazil (examination must be requested, 36 months from filing, the only period written in). 21 workflows, stored as drafts. National-phase entry periods are left to the WIPO table and every other period is left out until an attorney confirms it; the web search did not confirm the MX, SA and AE examination and appeal periods. Appeal bodies are named generically (administrative review, then the courts).
+
+---
+
+## Added: India, US and EPO grant and appeal (drafts, version LIB-4)
+Fuller GRT, APL and APR workflows for IN, US and EP (9 drafts). **Approving one replaces the current workflow for that office and service for new cases** (IN GRT, EP GRT/APL/APR already exist; IN APL/APR and US GRT/APR are new). Existing cases keep their stages. Periods written in, all from rule text: EPC R.71(3) 4 months for fees and claim translations; Art. 99 nine-month opposition; Art. 108 two months for the notice of appeal and four for the grounds; unitary effect request 1 month from the mention of grant; USPTO issue fee 3 months from the notice of allowance; USPTO appeal brief and reply brief 2 months each (37 CFR 41.37, 41.41); IN Rule 80(3) renewal fees and S.25(2) opposition window as in the existing list. Indian appeal periods are left out until an attorney confirms them.
