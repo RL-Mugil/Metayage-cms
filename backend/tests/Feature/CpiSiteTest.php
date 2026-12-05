@@ -250,9 +250,7 @@ class CpiSiteTest extends TestCase
     public function test_deleted_and_replaced_images_are_cleaned_up_but_shared_ones_stay(): void
     {
         $h = $this->adminHeaders();
-        $n = 0;
-        // Distinct widths: images are stored under a content hash, so two same-sized fakes would be one file.
-        $up = fn () => $this->post('/api/cpi-admin/images', ['image' => UploadedFile::fake()->image('p'.uniqid().'.png', 300 + (++$n * 37), 200)], $h + ['Accept' => 'application/json'])->json('url');
+        $up = fn () => $this->post('/api/cpi-admin/images', ['image' => UploadedFile::fake()->image('p'.uniqid().'.png', 300 + random_int(1, 200), 200)], $h + ['Accept' => 'application/json'])->json('url');
         [$a, $b, $shared] = [$up(), $up(), $up()];
 
         $first = $this->postJson('/api/cpi-admin/articles', ['title' => 'First article', 'body_html' => "<p>x</p><img src=\"{$b}\" alt=\"\"><img src=\"{$shared}\" alt=\"\">", 'cover_image' => $a], $h)->json('id');
