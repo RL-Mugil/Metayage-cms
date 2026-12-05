@@ -94,3 +94,8 @@ These three follow the skeleton with their own national steps. For each I need y
 3. **Docket events:** connected to the existing office-neutral events (filed, examination requested, report received, response filed, acceptance, grant fee, granted).
 4. **NL / CH / FR:** treated as national validation of a granted European patent (3 months from the grant mention).
 5. **Go-live:** stored as **drafts** (version LIB-1); approve each in Settings → Rules & Workflows (a second person), as for every workflow change. Nothing changes for cases until then.
+
+---
+
+## Added: grant, appeal and appeal-response workflows (drafts, version LIB-2)
+GRT for AU, CA, ZA, SG, GB, HK, ES, CN, DE, KR, JP; APL and APR for the nine examining offices (AU, CA, SG, GB, CN, DE, KR, JP, ES), each naming the appeal body (e.g. Federal Court, Patents Court, BPatG, IPTAB, JPO appeal trial). 29 workflows. Only two periods are written into stage names, both confirmed from official guidance: CIPO final fee within 4 months of the notice of allowance, and CNIPA reexamination request within 3 months of receiving the rejection decision. All other appeal periods (JP, KR, DE, GB, AU) are left out until an attorney confirms them. Stored as drafts; approve each in Settings → Rules & Workflows.

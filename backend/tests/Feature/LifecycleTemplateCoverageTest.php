@@ -101,8 +101,8 @@ class LifecycleTemplateCoverageTest extends TestCase
 
     public function test_researched_foreign_office_workflows_are_drafts_until_approved(): void
     {
-        $drafts = \App\Models\JurisdictionLifecycleTemplate::where('version', 'LIB-1')->with('stages')->get();
-        $this->assertGreaterThan(30, $drafts->count());
+        $drafts = \App\Models\JurisdictionLifecycleTemplate::whereIn('version', ['LIB-1', 'LIB-2'])->with('stages')->get();
+        $this->assertGreaterThan(60, $drafts->count());
         $events = array_keys(\App\Support\DocketRules::allEventTypes());
         foreach ($drafts as $t) {
             $this->assertFalse($t->is_active, "{$t->jurisdiction} {$t->service_code} must be a draft.");
