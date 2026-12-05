@@ -139,3 +139,8 @@ NPV, OAR, GRT, APL and APR for CL, CO, PE and AR, plus EXR for Colombia, Peru an
 
 ## Added: Bangladesh, Sri Lanka, Pakistan and Nepal (drafts, version LIB-10)
 NPV, OAR, GRT, APL and APR for BD, LK, PK and NP (20 workflows), stored as drafts. No period is written into any stage name: no source was found for the examination-request rules. An agent network lists Bangladesh and Sri Lanka as examined automatically, so no EXR workflow for any of the four. Older WIPO material lists Bangladesh, Pakistan and Nepal as not PCT members (to be re-checked), so the filing stage says to verify the route and deadline (Paris Convention 12 months from priority; PCT entry only where the country is a member). Sri Lanka PCT entry is 30 months per WIPO. Appeal bodies are generic and unsourced; appeal periods are left out.
+
+---
+
+## Added: Ghana, Kenya, Nigeria and Egypt (drafts, version LIB-11)
+NPV, OAR, GRT, APL and APR for GH, KE, NG and EG, plus EXR for Kenya (21 workflows), stored as drafts. No period is written into any stage name: no examination-request deadline was found. Kenya: optional or deferred examination per agent notes, so an EXR workflow without a period. Ghana, Nigeria, Egypt: no EXR workflow because nothing confirmed a separate request. WIPO lists 30 months for PCT entry in all four; one Kenyan source counts from the international filing date rather than the priority date (to check). Ghana and Kenya are ARIPO members, so the ARIPO route should be considered. Appeal bodies are generic and unsourced (Kenya: Industrial Property Tribunal; Nigeria: Federal High Court); appeal periods are left out.
