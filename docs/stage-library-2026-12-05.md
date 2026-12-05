@@ -119,3 +119,8 @@ NPV, OAR, EXR, GRT, APL and APR for NZ, RU, ID and VN (24 workflows), stored as 
 
 ## Added: Kuwait, Laos, Algeria and the Eurasian Patent Office (drafts, version LIB-6)
 NPV, OAR, GRT, APL and APR for KW, LA, DZ and EA, plus EXR for Laos and EA (22 workflows), stored as drafts. Periods written in: Laos 24 months from filing to request substantive examination (single law-firm source on Decision No. 1714/MOST, attorney to confirm) and the EAPO grant fee within 4 months of the notification (EAPO fee statute). Kuwait and Algeria have no examination-request stage: sources conflict on whether and how those offices examine. EAPO examination-request and appeal periods and all national-phase entry periods are left out until confirmed.
+
+---
+
+## Added: Thailand, Malaysia, the Philippines and Taiwan (drafts, version LIB-7)
+NPV, OAR, EXR, GRT, APL and APR for TH, MY, PH and TW (24 workflows), stored as drafts. Periods written in, from secondary sources (law-firm newsletters) that an attorney must confirm: Thailand 5 years from publication to request examination, Philippines 6 months from publication, Taiwan 3 years from filing. Malaysia has no period (none confirmed). Appeal bodies are named from general knowledge, not from a source; appeal periods and national-phase entry periods are left out.
