@@ -630,7 +630,7 @@ class DocketRules
     /**
      * The ProjectStage list for a REN/RNF engagement — "Not renewed" plus one "Renewed
      * till Nth year" entry per renewal year (3-20), replacing the old fixed 5-stage list.
-     * Used to seed a REN/RNF project's stages (ProjectController::stagesForServiceCode())
+     * Used to seed a REN/RNF project's stages (the REN/RNF workflows in Rules & Workflows)
      * and by the renewal-paid docketing action to know which stage name a given year maps
      * to — single source of truth for both, kept in sync with the frontend's
      * STAGES_BY_SERVICE['RNF']/['REN'] copy.

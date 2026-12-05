@@ -64,7 +64,7 @@ class TrademarkCaseTest extends TestCase
         $this->assertNull(Project::find($project['id'])->patent_application_id);
 
         $stages = Project::find($project['id'])->stages()->orderBy('sequence_order')->pluck('stage_name')->all();
-        $this->assertSame(config('trademark_lifecycle.templates.TMF.1'), $stages);
+        $this->assertSame((require database_path('data/legacy_stage_lists.php'))['trademark']['TMF'][1], $stages);
     }
 
     public function test_five_letter_service_codes_save_and_parse(): void
@@ -82,7 +82,7 @@ class TrademarkCaseTest extends TestCase
 
         $stages = Project::where('docket_number', '512M007INTMOR')->firstOrFail()
             ->stages()->orderBy('sequence_order')->pluck('stage_name')->all();
-        $this->assertSame(config('trademark_lifecycle.templates.TMOR.1'), $stages);
+        $this->assertSame((require database_path('data/legacy_stage_lists.php'))['trademark']['TMOR'][1], $stages);
     }
 
     public function test_filing_validation_rules(): void

@@ -32,7 +32,8 @@ class LifecycleReapplyService
         }
         // Only onto a list made for this service code: never move a case onto the generic
         // office list (e.g. a trademark or misc. code that has no list of its own).
-        if ($template->service_code === '*'
+        // Nor onto an "All other offices" default: an existing case keeps the stages it has.
+        if ($template->service_code === '*' || $template->jurisdiction === '*'
             || (int) $project->jurisdiction_lifecycle_template_id === (int) $template->id || $template->stages->isEmpty()) {
             return null;
         }

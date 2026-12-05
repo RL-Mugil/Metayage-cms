@@ -712,37 +712,12 @@ class ProjectTrackerController extends Controller implements HasMiddleware
 
     private function syncProjectStage(int $projectId, string $stageName): void
     {
-        // Auto-seed pipeline stages if project has none yet
-        $hasStages = ProjectStage::where('project_id', $projectId)->exists();
-        if (!$hasStages) {
+        // A case with no stages gets the workflow of its office and service from Rules & Workflows.
+        if (! ProjectStage::where('project_id', $projectId)->exists()) {
             $project = Project::find($projectId);
-            $svc = strtoupper($project?->service_code ?? '');
-            // The workflow template for the case's office and service comes first; the built-in list is the last resort.
-            if ($project && $project->patent_office_code && $svc) {
-                try {
-                    $lifecycle = app(\App\Services\JurisdictionLifecycleService::class);
-                    $lifecycle->apply($project, $lifecycle->resolve((string) $project->patent_office_code, $svc));
-                } catch (Throwable $e) {
-                    // no template for this office/service
-                }
-            }
-        }
-        $hasStages = ProjectStage::where('project_id', $projectId)->exists();
-        if (!$hasStages) {
-            $project = Project::find($projectId);
-            $svc = strtoupper($project?->service_code ?? '');
-            $defaultStages = $svc
-                ? (new \App\Http\Controllers\ProjectController)->stagesForCode($svc)
-                : ['Matter Created', 'Work In Progress', 'Internal Review', 'Partner Review', 'Client Approval', 'Filing / Submission', 'Completed'];
-            foreach ($defaultStages as $index => $name) {
-                ProjectStage::create([
-                    'project_id'     => $projectId,
-                    'stage_name'     => $name,
-                    'status'         => $index === 0 ? 'In Progress' : 'Pending',
-                    'sequence_order' => $index,
-                    'duration_days'  => 15,
-                    'due_date'       => \Illuminate\Support\Carbon::now()->addDays(($index + 1) * 15),
-                ]);
+            if ($project) {
+                $lifecycle = app(\App\Services\JurisdictionLifecycleService::class);
+                $lifecycle->apply($project, $lifecycle->resolve((string) ($project->patent_office_code ?: 'IN'), strtoupper((string) $project->service_code) ?: '*'));
             }
         }
 

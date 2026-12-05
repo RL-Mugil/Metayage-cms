@@ -63,7 +63,7 @@ class LifecycleTemplateController extends Controller
     {
         Gate::authorize('approve-deadline-rules');
         $v = $request->validate(array_merge($this->payloadRules(), [
-            'jurisdiction' => ['required', 'string', 'regex:/^[A-Za-z]{2,3}$/'],
+            'jurisdiction' => ['required', 'string', 'regex:/^([A-Za-z]{2,3}|\*)$/'],
             'service_code' => ['required', 'string', 'regex:/^([A-Za-z0-9]{2,5}|\*)$/'],
             'parent_template_id' => ['nullable', 'integer', 'exists:jurisdiction_lifecycle_templates,id'],
         ]));
@@ -142,7 +142,7 @@ class LifecycleTemplateController extends Controller
     {
         Gate::authorize('approve-deadline-rules');
         $template = JurisdictionLifecycleTemplate::findOrFail($id);
-        abort_unless($template->is_active && $template->service_code !== '*', 422, 'Only an active template made for one service code can re-stage cases.');
+        abort_unless($template->is_active && $template->service_code !== '*' && $template->jurisdiction !== '*', 422, 'Only an active workflow made for one office and one service can re-stage cases.');
         $rows = [];
         Project::query()->with('lifecycleTemplate')->whereRaw('UPPER(patent_office_code) = ?', [$template->jurisdiction])->whereRaw('UPPER(service_code) = ?', [$template->service_code])
             ->orderBy('id')->each(function (Project $p) use ($service, $template, &$rows) {
@@ -161,7 +161,7 @@ class LifecycleTemplateController extends Controller
         Gate::authorize('approve-deadline-rules');
         $v = $request->validate(['project_ids' => ['required', 'array', 'min:1', 'max:500'], 'project_ids.*' => ['integer']]);
         $template = JurisdictionLifecycleTemplate::findOrFail($id);
-        abort_unless($template->is_active && $template->service_code !== '*', 422, 'Only an active template made for one service code can re-stage cases.');
+        abort_unless($template->is_active && $template->service_code !== '*' && $template->jurisdiction !== '*', 422, 'Only an active workflow made for one office and one service can re-stage cases.');
         $version = 'editor-'.$template->id.'-'.now()->format('YmdHis');
         $moved = 0;
         foreach (Project::whereIn('id', $v['project_ids'])->whereRaw('UPPER(patent_office_code) = ?', [$template->jurisdiction])->whereRaw('UPPER(service_code) = ?', [$template->service_code])->get() as $p) {

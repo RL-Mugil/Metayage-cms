@@ -9,7 +9,7 @@ return new class extends Migration
 
     public function up(): void
     {
-        foreach (config('trademark_lifecycle.templates') as $serviceCode => [$name, $stages]) {
+        foreach (require database_path('data/legacy_stage_lists.php')['trademark'] as $serviceCode => [$name, $stages]) {
             $exists = DB::table('jurisdiction_lifecycle_templates')
                 ->where(['jurisdiction' => 'IN', 'service_code' => $serviceCode, 'version' => self::VERSION])
                 ->exists();
@@ -49,7 +49,7 @@ return new class extends Migration
 
     public function down(): void
     {
-        $codes = array_keys(config('trademark_lifecycle.templates'));
+        $codes = array_keys(require database_path('data/legacy_stage_lists.php')['trademark']);
         DB::table('service_transition_rules')->where('jurisdiction', 'IN')
             ->whereIn('from_service_code', $codes)->delete();
         DB::table('jurisdiction_lifecycle_templates')

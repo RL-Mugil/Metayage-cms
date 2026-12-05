@@ -1001,24 +1001,9 @@ class ProjectDocketImportController extends Controller
             return;
         }
 
-        $stages = $this->defaultStagesForService(strtoupper($p['service_code']));
-        foreach ($stages as $i => $name) {
-            ProjectStage::create([
-                'project_id'     => $project->id,
-                'stage_name'     => $name,
-                'status'         => $i === 0 ? 'In Progress' : 'Pending',
-                'sequence_order' => $i,
-                'duration_days'  => 15,
-                'due_date'       => now()->addDays(($i + 1) * 15),
-            ]);
-        }
-    }
-
-    private function defaultStagesForService(string $svc): array
-    {
-        // Single source of truth — delegate to ProjectController::stagesForCode()
-        // so import-created matters always match the canonical stage arrays.
-        return app(ProjectController::class)->stagesForCode($svc);
+        // The workflow of the case's office and service (Rules & Workflows).
+        $lifecycle = app(\App\Services\JurisdictionLifecycleService::class);
+        $lifecycle->apply($project, $lifecycle->resolve((string) ($project->patent_office_code ?: 'IN'), strtoupper((string) $p['service_code']) ?: '*'));
     }
 
     // ── Client creation ────────────────────────────────────────────────────

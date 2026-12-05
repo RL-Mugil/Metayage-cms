@@ -51,7 +51,7 @@ export function WorkflowTemplatesPanel({ userId, countries, services }: Props) {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-end gap-3">
-        <FormField label="Office" className="w-32"><NativeSelect value={office} onChange={(e) => setOffice(e.target.value)}><option value="">All</option>{countries.map((c) => <option key={c.code}>{c.code}</option>)}</NativeSelect></FormField>
+        <FormField label="Office" className="w-32"><NativeSelect value={office} onChange={(e) => setOffice(e.target.value)}><option value="">All</option><option value="*">Other offices</option>{countries.map((c) => <option key={c.code}>{c.code}</option>)}</NativeSelect></FormField>
         <Button className="ml-auto" size="sm" onClick={() => setEditing({ id: null, input: { jurisdiction: office, service_code: "", name: "", notes: "", stages: [{ ...blankStage(), project_status: "Open" }, blankStage()] } })}><Plus className="mr-1 h-4 w-4" />New workflow</Button>
       </div>
       <p className="text-xs text-muted-foreground">
@@ -62,11 +62,11 @@ export function WorkflowTemplatesPanel({ userId, countries, services }: Props) {
 
       {list.isLoading ? <div className="flex justify-center py-8"><Loader2 className="h-5 w-5 animate-spin text-gold" /></div> : (
         <div className="space-y-2">
-          {(list.data ?? []).length === 0 && <p className="rounded-md border border-dashed p-6 text-center text-sm text-muted-foreground">No workflows for this office yet. Cases use the standard list until you add one.</p>}
+          {(list.data ?? []).length === 0 && <p className="rounded-md border border-dashed p-6 text-center text-sm text-muted-foreground">No workflows for this office yet. Cases use the “Other offices” workflow for the service until you add one.</p>}
           {(list.data ?? []).map((t) => (
             <details key={t.id} className="rounded-md border border-border">
               <summary className="flex cursor-pointer flex-wrap items-center gap-2 px-3 py-2 text-sm">
-                <span className="font-mono text-xs">{t.jurisdiction} · {t.service_code === "*" ? "any service" : t.service_code}</span>
+                <span className="font-mono text-xs">{t.jurisdiction === "*" ? "Other offices" : t.jurisdiction} · {t.service_code === "*" ? "any service" : t.service_code}</span>
                 <span className="font-medium">{t.name}</span>
                 <StatusPill status={t.status} />
                 <span className="text-xs text-muted-foreground">{t.stages.length} stages · {t.cases} case{t.cases === 1 ? "" : "s"} · v{t.version}</span>
@@ -95,7 +95,7 @@ export function WorkflowTemplatesPanel({ userId, countries, services }: Props) {
           <DialogContent className="max-h-[92vh] max-w-3xl overflow-y-auto">
             <DialogHeader><DialogTitle>{editing.id ? "Edit draft workflow" : "New workflow"}</DialogTitle></DialogHeader>
             <div className="grid grid-cols-3 gap-3">
-              <FormField label="Office"><NativeSelect disabled={!!editing.id} value={editing.input.jurisdiction} onChange={(e) => setEditing({ ...editing, input: { ...editing.input, jurisdiction: e.target.value } })}><option value="">Choose…</option>{countries.map((c) => <option key={c.code}>{c.code}</option>)}</NativeSelect></FormField>
+              <FormField label="Office"><NativeSelect disabled={!!editing.id} value={editing.input.jurisdiction} onChange={(e) => setEditing({ ...editing, input: { ...editing.input, jurisdiction: e.target.value } })}><option value="">Choose…</option><option value="*">Other offices (default)</option>{countries.map((c) => <option key={c.code}>{c.code}</option>)}</NativeSelect></FormField>
               <FormField label="Service"><NativeSelect disabled={!!editing.id} value={editing.input.service_code} onChange={(e) => setEditing({ ...editing, input: { ...editing.input, service_code: e.target.value } })}><option value="">Choose…</option>{services.map((s) => <option key={s.code} value={s.code}>{s.code} – {s.label}</option>)}</NativeSelect></FormField>
               <FormField label="Name"><Input value={editing.input.name} onChange={(e) => setEditing({ ...editing, input: { ...editing.input, name: e.target.value } })} /></FormField>
             </div>
