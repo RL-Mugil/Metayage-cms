@@ -129,3 +129,8 @@ NPV, OAR, EXR, GRT, APL and APR for TH, MY, PH and TW (24 workflows), stored as 
 
 ## Added: Jordan, Qatar, Oman and Bahrain (drafts, version LIB-8)
 NPV, OAR, GRT, APL and APR for JO, QA, OM and BH, plus EXR for Jordan and Oman (22 workflows), stored as drafts. Period written in: Oman 36 months from filing to request examination (WIPO legislative summary of Royal Decree 67/2008, possibly amended, attorney to confirm). Jordan: examination is deferred (request later), no period found. Qatar: examined automatically per an agent network, so no EXR. Bahrain: no examination rule found, so no EXR. WIPO confirms 30-month PCT entry for all four; entry periods stay with the WIPO table. Appeal bodies are generic and unsourced; appeal periods are left out.
+
+---
+
+## Added: Chile, Colombia, Peru and Argentina (drafts, version LIB-9)
+NPV, OAR, GRT, APL and APR for CL, CO, PE and AR, plus EXR for Colombia, Peru and Argentina (23 workflows), stored as drafts. Period written in: Argentina 18 months from filing to request examination (one law-firm filing guide, attorney to confirm). Chile has no EXR: INAPI asks for the examination fee after the opposition period (60 working days per one secondary source). Colombia and Peru have an EXR workflow without a period: no source found, and whether a separate request exists is itself unconfirmed. WIPO lists Colombia PCT entry at 31 months, Chile and Peru at 30; entry periods stay with the WIPO table. Appeal bodies are generic and unsourced; appeal periods are left out.
