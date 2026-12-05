@@ -46,7 +46,8 @@ class StageListService
         return [
             'stages' => $stages->map(fn (ProjectStage $s) => ['name' => $s->stage_name, 'status' => $s->status, 'project_status' => $s->gate_criteria['project_status'] ?? null,
                 'advances_on_event_types' => $s->gate_criteria['advances_on_event_types'] ?? [], 'requires_document' => $s->gate_criteria['requires_document'] ?? null,
-                'pending_action' => $s->gate_criteria['pending_action'] ?? null, 'owner' => $s->gate_criteria['owner'] ?? null])->values()->all(),
+                'pending_action' => $s->gate_criteria['pending_action'] ?? null, 'owner' => $s->gate_criteria['owner'] ?? null,
+                'requires_mark_image' => (bool) ($s->gate_criteria['requires_mark_image'] ?? false)])->values()->all(),
             'cases' => $this->audience($project)->count(),
             'on_stage' => $onStage,
         ];
@@ -181,7 +182,7 @@ class StageListService
                     if (array_key_exists('requires_document', $row)) {
                         $gate['requires_document'] = $row['requires_document'];
                     }
-                    foreach (['pending_action', 'owner'] as $k) {
+                    foreach (['pending_action', 'owner', 'requires_mark_image'] as $k) {
                         if (array_key_exists($k, $row)) {
                             $gate[$k] = $row[$k];
                         }
@@ -195,7 +196,7 @@ class StageListService
                 ProjectStage::create([
                     'project_id' => $p->id, 'stage_name' => $row['name'], 'sequence_order' => $seq,
                     'status' => $pastIt ? 'Completed' : 'Pending', 'duration_days' => 0,
-                    'gate_criteria' => array_filter(['pending_action' => $row['pending_action'] ?? null, 'owner' => $row['owner'] ?? null, 'requires_document' => $row['requires_document'] ?? null, 'project_status' => $row['project_status'] ?? null, 'advances_on_event_types' => ! empty($row['advances_on_event_types']) ? array_values($row['advances_on_event_types']) : null]),
+                    'gate_criteria' => array_filter(['pending_action' => $row['pending_action'] ?? null, 'owner' => $row['owner'] ?? null, 'requires_mark_image' => ! empty($row['requires_mark_image']) ? true : null, 'requires_document' => $row['requires_document'] ?? null, 'project_status' => $row['project_status'] ?? null, 'advances_on_event_types' => ! empty($row['advances_on_event_types']) ? array_values($row['advances_on_event_types']) : null]),
                 ]);
             }
             $seq++;
@@ -240,7 +241,7 @@ class StageListService
             if (array_key_exists('requires_document', $row)) {
                 $gate['requires_document'] = $row['requires_document'];
             }
-            foreach (['pending_action', 'owner'] as $k) {
+            foreach (['pending_action', 'owner', 'requires_mark_image'] as $k) {
                 if (array_key_exists($k, $row)) {
                     $gate[$k] = $row[$k];
                 }

@@ -17,6 +17,7 @@ interface Row {
   requires_document: string | null
   pending_action: string | null
   owner: string | null
+  requires_mark_image: boolean
   advances_on_event_types: string[]
   optionsChanged: boolean
 }
@@ -46,7 +47,7 @@ export function StageListEditor({ projectId, onClose, onChanged }: Props) {
 
   useEffect(() => {
     if (info.data && !rows) {
-      setRows(info.data.stages.map((s, i) => ({ key: i, name: s.name, from: s.name, status: s.status, project_status: s.project_status, requires_document: s.requires_document, pending_action: s.pending_action, owner: s.owner, advances_on_event_types: s.advances_on_event_types, optionsChanged: false })))
+      setRows(info.data.stages.map((s, i) => ({ key: i, name: s.name, from: s.name, status: s.status, project_status: s.project_status, requires_document: s.requires_document, pending_action: s.pending_action, owner: s.owner, requires_mark_image: !!s.requires_mark_image, advances_on_event_types: s.advances_on_event_types, optionsChanged: false })))
     }
   }, [info.data, rows])
 
@@ -70,7 +71,7 @@ export function StageListEditor({ projectId, onClose, onChanged }: Props) {
   })
   const insertAt = (i: number) => {
     const key = nextKey.n++
-    setRows((cur) => { const s = [...(cur ?? [])]; s.splice(i, 0, { key, name: "", from: null, status: null, project_status: null, requires_document: null, pending_action: null, owner: null, advances_on_event_types: [], optionsChanged: false }); return s })
+    setRows((cur) => { const s = [...(cur ?? [])]; s.splice(i, 0, { key, name: "", from: null, status: null, project_status: null, requires_document: null, pending_action: null, owner: null, requires_mark_image: false, advances_on_event_types: [], optionsChanged: false }); return s })
     setOpen(null)
     setTimeout(() => document.getElementById(`stage-input-${key}`)?.focus(), 30)
   }
@@ -85,7 +86,7 @@ export function StageListEditor({ projectId, onClose, onChanged }: Props) {
     try {
       const payload: StageListRow[] = list.map((r) => ({
         name: r.name.trim(), from: r.from,
-        ...(r.optionsChanged ? { project_status: r.project_status, requires_document: r.requires_document, pending_action: r.pending_action, owner: r.owner, advances_on_event_types: r.advances_on_event_types } : {}),
+        ...(r.optionsChanged ? { project_status: r.project_status, requires_document: r.requires_document, pending_action: r.pending_action, owner: r.owner, requires_mark_image: r.requires_mark_image, advances_on_event_types: r.advances_on_event_types } : {}),
       }))
       const res = await api.saveStageList(projectId, scope, payload)
       onChanged(res.stage_names)
@@ -162,6 +163,10 @@ export function StageListEditor({ projectId, onClose, onChanged }: Props) {
                         <option value="client">The client</option>
                         <option value="internal">Our team</option>
                       </select>
+                    </label>
+                    <label className="flex items-start gap-2">
+                      <input type="checkbox" className="mt-0.5" checked={r.requires_mark_image} onChange={(e) => update(r.key, { requires_mark_image: e.target.checked, optionsChanged: true })} />
+                      <span><span className="font-medium">Trademark: the mark image must be uploaded before this stage</span><span className="block text-muted-foreground">For device, composite, shape and colour marks. A case cannot move to this stage or later until the image is on file. Ignored for patent cases.</span></span>
                     </label>
                     <label className="block">
                       <span className="font-medium">Document needed when a case reaches this stage</span>

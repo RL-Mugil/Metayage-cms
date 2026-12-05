@@ -156,7 +156,7 @@ export interface CalendarSimulationRow {
 }
 
 export interface StageListInfo {
-  stages: { name: string; status: string; project_status: string | null; requires_document: string | null; pending_action: string | null; owner: string | null; advances_on_event_types: string[] }[]
+  stages: { name: string; status: string; project_status: string | null; requires_document: string | null; pending_action: string | null; owner: string | null; requires_mark_image?: boolean; advances_on_event_types: string[] }[]
   cases: number
   on_stage: Record<string, number>
   office: string | null
@@ -172,6 +172,7 @@ export interface StageListRow {
   requires_document?: string | null
   pending_action?: string | null
   owner?: string | null
+  requires_mark_image?: boolean
   advances_on_event_types?: string[]
 }
 

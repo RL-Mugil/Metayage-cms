@@ -261,4 +261,15 @@ class StageListEditorTest extends TestCase
         $this->assertTrue(\App\Support\CaseStatuses::isFinished($a->fresh()->status));
         $this->getJson('/api/projects/stats')->assertOk();
     }
+
+    public function test_a_stage_can_be_marked_as_needing_the_trademark_mark_image(): void
+    {
+        $a = $this->aCase();
+        Sanctum::actingAs($this->user('partner'));
+        $rows = $this->rows(['One', 'Two', 'Three', 'Four']);
+        $rows[2]['requires_mark_image'] = true;
+        $this->putJson('/api/projects/'.$a->id.'/stage-list', ['scope' => 'case', 'rows' => $rows])->assertOk();
+        $this->assertTrue((bool) ($a->stages()->where('stage_name', 'Three')->first()->gate_criteria['requires_mark_image'] ?? false));
+        $this->assertTrue((bool) collect($this->getJson('/api/projects/'.$a->id.'/stage-list')->assertOk()->json('stages'))->firstWhere('name', 'Three')['requires_mark_image']);
+    }
 }
