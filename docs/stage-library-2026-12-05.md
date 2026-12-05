@@ -109,3 +109,8 @@ NPV, OAR, GRT, APL and APR for MX, BR, SA and AE, plus EXR for Brazil (examinati
 
 ## Added: India, US and EPO grant and appeal (drafts, version LIB-4)
 Fuller GRT, APL and APR workflows for IN, US and EP (9 drafts). **Approving one replaces the current workflow for that office and service for new cases** (IN GRT, EP GRT/APL/APR already exist; IN APL/APR and US GRT/APR are new). Existing cases keep their stages. Periods written in, all from rule text: EPC R.71(3) 4 months for fees and claim translations; Art. 99 nine-month opposition; Art. 108 two months for the notice of appeal and four for the grounds; unitary effect request 1 month from the mention of grant; USPTO issue fee 3 months from the notice of allowance; USPTO appeal brief and reply brief 2 months each (37 CFR 41.37, 41.41); IN Rule 80(3) renewal fees and S.25(2) opposition window as in the existing list. Indian appeal periods are left out until an attorney confirms them.
+
+---
+
+## Added: New Zealand, Russia, Indonesia and Vietnam (drafts, version LIB-5)
+NPV, OAR, EXR, GRT, APL and APR for NZ, RU, ID and VN (24 workflows), stored as drafts. Periods written in: NZ request for examination 5 years (IPONZ guidance, counted from the international filing date for PCT entries) and ID 36 months from filing (Law No. 14 of 2001, Art. 49). Russia and Vietnam have no period: the Russian period was not found and the Vietnamese sources conflict (36 or 42 months depending on the PCT filing date, to be checked against an official source). National-phase entry periods are left to the WIPO table.
