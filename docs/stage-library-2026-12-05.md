@@ -124,3 +124,8 @@ NPV, OAR, GRT, APL and APR for KW, LA, DZ and EA, plus EXR for Laos and EA (22 w
 
 ## Added: Thailand, Malaysia, the Philippines and Taiwan (drafts, version LIB-7)
 NPV, OAR, EXR, GRT, APL and APR for TH, MY, PH and TW (24 workflows), stored as drafts. Periods written in, from secondary sources (law-firm newsletters) that an attorney must confirm: Thailand 5 years from publication to request examination, Philippines 6 months from publication, Taiwan 3 years from filing. Malaysia has no period (none confirmed). Appeal bodies are named from general knowledge, not from a source; appeal periods and national-phase entry periods are left out.
+
+---
+
+## Added: Jordan, Qatar, Oman and Bahrain (drafts, version LIB-8)
+NPV, OAR, GRT, APL and APR for JO, QA, OM and BH, plus EXR for Jordan and Oman (22 workflows), stored as drafts. Period written in: Oman 36 months from filing to request examination (WIPO legislative summary of Royal Decree 67/2008, possibly amended, attorney to confirm). Jordan: examination is deferred (request later), no period found. Qatar: examined automatically per an agent network, so no EXR. Bahrain: no examination rule found, so no EXR. WIPO confirms 30-month PCT entry for all four; entry periods stay with the WIPO table. Appeal bodies are generic and unsourced; appeal periods are left out.
