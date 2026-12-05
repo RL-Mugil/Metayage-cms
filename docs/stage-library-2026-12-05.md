@@ -144,3 +144,8 @@ NPV, OAR, GRT, APL and APR for BD, LK, PK and NP (20 workflows), stored as draft
 
 ## Added: Ghana, Kenya, Nigeria and Egypt (drafts, version LIB-11)
 NPV, OAR, GRT, APL and APR for GH, KE, NG and EG, plus EXR for Kenya (21 workflows), stored as drafts. No period is written into any stage name: no examination-request deadline was found. Kenya: optional or deferred examination per agent notes, so an EXR workflow without a period. Ghana, Nigeria, Egypt: no EXR workflow because nothing confirmed a separate request. WIPO lists 30 months for PCT entry in all four; one Kenyan source counts from the international filing date rather than the priority date (to check). Ghana and Kenya are ARIPO members, so the ARIPO route should be considered. Appeal bodies are generic and unsourced (Kenya: Industrial Property Tribunal; Nigeria: Federal High Court); appeal periods are left out.
+
+---
+
+## Added: Zambia, Zimbabwe, Tanzania and Uganda (drafts, version LIB-12)
+NPV, OAR, GRT, APL and APR for ZM, ZW, TZ and UG (20 workflows), stored as drafts. No period is written into any stage name and there is no EXR workflow: nothing was found on the national examination-request rules. All four are ARIPO members; the only confirmed rule is ARIPO's own (Harare Protocol: examination must be requested, 36 months for applications filed after 1 January 2022, measured from the earliest priority date, the ARIPO filing date, or the international filing date for PCT entries), which belongs to a separate ARIPO workflow that has not been drafted. Appeal bodies are generic and unsourced; appeal periods are left out.
