@@ -114,3 +114,8 @@ Fuller GRT, APL and APR workflows for IN, US and EP (9 drafts). **Approving one 
 
 ## Added: New Zealand, Russia, Indonesia and Vietnam (drafts, version LIB-5)
 NPV, OAR, EXR, GRT, APL and APR for NZ, RU, ID and VN (24 workflows), stored as drafts. Periods written in: NZ request for examination 5 years (IPONZ guidance, counted from the international filing date for PCT entries) and ID 36 months from filing (Law No. 14 of 2001, Art. 49). Russia and Vietnam have no period: the Russian period was not found and the Vietnamese sources conflict (36 or 42 months depending on the PCT filing date, to be checked against an official source). National-phase entry periods are left to the WIPO table.
+
+---
+
+## Added: Kuwait, Laos, Algeria and the Eurasian Patent Office (drafts, version LIB-6)
+NPV, OAR, GRT, APL and APR for KW, LA, DZ and EA, plus EXR for Laos and EA (22 workflows), stored as drafts. Periods written in: Laos 24 months from filing to request substantive examination (single law-firm source on Decision No. 1714/MOST, attorney to confirm) and the EAPO grant fee within 4 months of the notification (EAPO fee statute). Kuwait and Algeria have no examination-request stage: sources conflict on whether and how those offices examine. EAPO examination-request and appeal periods and all national-phase entry periods are left out until confirmed.
