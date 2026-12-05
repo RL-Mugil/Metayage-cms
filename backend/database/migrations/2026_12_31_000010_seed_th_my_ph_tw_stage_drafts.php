@@ -26,7 +26,7 @@ return new class extends Migration
         // code => [office, translation language|null, agent stage, appeal body, examination request period]
         $offices = [
             'TH' => ['DIP Thailand', 'Thai', 'Thai agent appointed and power of attorney collected', 'DIP Board of Patents, then the IP and International Trade Court', ' (5 years from publication)', ''],
-            'MY' => ['MyIPO', null, 'Malaysian agent appointed and power of attorney collected', 'Registrar's decision, then the High Court', '', ''],
+            'MY' => ['MyIPO', null, 'Malaysian agent appointed and power of attorney collected', 'Registrar decision, then the High Court', '', ''],
             'PH' => ['IPOPHL', null, 'Philippine agent appointed and power of attorney collected', 'IPOPHL Bureau of Patents, then the Director General', ' (6 months from publication)', ''],
             'TW' => ['TIPO', 'Traditional Chinese', 'Taiwan agent appointed and power of attorney collected', 'TIPO review, then the IP and Commercial Court', ' (3 years from filing)', ''],
         ];
