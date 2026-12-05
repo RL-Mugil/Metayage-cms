@@ -1082,8 +1082,8 @@ export const api = {
   async deleteTemplate(id: number): Promise<void> {
     await this.request(`/rules-editor/templates/${id}`, { method: 'DELETE' })
   },
-  async approveTemplate(id: number): Promise<LifecycleTemplate> {
-    return this.request(`/rules-editor/templates/${id}/approve`, { method: 'POST' })
+  async approveTemplate(id: number, moveExistingCases = false): Promise<LifecycleTemplate & { moved?: number; migration_version?: string | null; project_ids?: number[] }> {
+    return this.request(`/rules-editor/templates/${id}/approve`, { method: 'POST', body: JSON.stringify({ move_existing_cases: moveExistingCases }) })
   },
   async restagePreview(id: number): Promise<RestageRow[]> {
     return this.request(`/rules-editor/templates/${id}/restage`)

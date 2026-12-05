@@ -169,6 +169,47 @@ class RulesEditorTest extends TestCase
         $this->assertSame($v1, (int) $p->fresh()->jurisdiction_lifecycle_template_id);
     }
 
+    public function test_approving_can_move_the_open_cases_in_the_same_step_and_leaves_finished_ones_alone(): void
+    {
+        $a = $this->user('partner', 'a@t.test');
+        $b = $this->user('partner', 'b@t.test');
+        $svc = app(JurisdictionLifecycleService::class);
+        $mk = fn (array $names) => ['jurisdiction' => 'KR', 'service_code' => 'CPT', 'name' => 'Korea', 'stages' => array_map(fn ($n) => ['stage_name' => $n, 'project_status' => 'In Progress'], $names)];
+
+        Sanctum::actingAs($a);
+        $v1 = $this->postJson('/api/rules-editor/templates', $mk(['One', 'Two']))->json('id');
+        Sanctum::actingAs($b);
+        $this->postJson('/api/rules-editor/templates/'.$v1.'/approve')->assertOk();
+        $open = $this->aCase('KR', 'CPT');
+        $done = $this->aCase('KR', 'CPT');
+        foreach ([$open, $done] as $p) {
+            $p->stages()->delete();
+            $svc->apply($p, $svc->resolve('KR', 'CPT'));
+        }
+        $done->update(['status' => 'Granted']);
+
+        Sanctum::actingAs($a);
+        $v2 = $this->postJson('/api/rules-editor/templates', $mk(['Alpha', 'Beta', 'Gamma']))->json('id');
+        Sanctum::actingAs($b);
+        // without the option nothing moves, as before
+        $plain = $this->postJson('/api/rules-editor/templates/'.$v2.'/approve')->assertOk();
+        $this->assertSame(0, $plain->json('moved'));
+        $this->assertSame(['One', 'Two'], $open->stages()->orderBy('sequence_order')->pluck('stage_name')->all());
+
+        Sanctum::actingAs($a);
+        $v3 = $this->postJson('/api/rules-editor/templates', $mk(['Red', 'Green', 'Blue', 'Black']))->json('id');
+        Sanctum::actingAs($b);
+        $out = $this->postJson('/api/rules-editor/templates/'.$v3.'/approve', ['move_existing_cases' => true])->assertOk();
+        $this->assertSame(1, $out->json('moved'));
+        $this->assertSame([$open->id], $out->json('project_ids'));
+        $this->assertSame(['Red', 'Green', 'Blue', 'Black'], $open->stages()->orderBy('sequence_order')->pluck('stage_name')->all());
+        $this->assertSame(['One', 'Two'], $done->stages()->orderBy('sequence_order')->pluck('stage_name')->all(), 'a finished case keeps its record');
+        $this->assertDatabaseHas('audit_logs', ['action' => 'restage_cases']);
+
+        $this->postJson('/api/rules-editor/restage/revert', ['migration_version' => $out->json('migration_version'), 'project_ids' => $out->json('project_ids')])->assertOk()->assertJsonPath('reverted', 1);
+        $this->assertSame(['One', 'Two'], $open->stages()->orderBy('sequence_order')->pluck('stage_name')->all());
+    }
+
     public function test_calendar_changes_wait_for_a_second_person_and_a_new_office_drives_the_schedule(): void
     {
         $this->assertSame(4, RenewalCalendar::configFor('GB')['first']);

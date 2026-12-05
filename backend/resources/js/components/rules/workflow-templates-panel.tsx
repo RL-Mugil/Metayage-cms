@@ -31,7 +31,25 @@ export function WorkflowTemplatesPanel({ userId, countries, services }: Props) {
     mutationFn: (v: { id: number | null; input: TemplateInput }) => (v.id ? api.saveTemplate(v.id, v.input) : api.createTemplate(v.input)),
     onSuccess: () => { toast.success("Saved as a draft. A different admin or partner must approve it."); setEditing(null); refresh() }, onError: fail,
   })
-  const approve = useMutation({ mutationFn: (id: number) => api.approveTemplate(id), onSuccess: () => { toast.success("Approved: new cases use this workflow."); refresh() }, onError: fail })
+  const [approving, setApproving] = useState<LifecycleTemplate | null>(null)
+  const [moveExisting, setMoveExisting] = useState(true)
+  const approve = useMutation({
+    mutationFn: (v: { id: number; move: boolean }) => api.approveTemplate(v.id, v.move),
+    onSuccess: (r) => {
+      setApproving(null)
+      if (r.moved && r.migration_version && r.project_ids) {
+        const version = r.migration_version, ids = r.project_ids
+        toast.success(`Approved. ${r.moved} existing case(s) moved onto it; their old stages are saved.`, {
+          duration: 30000,
+          action: { label: "Undo move", onClick: () => api.restageRevert(version, ids).then((x) => { toast.success(`${x.reverted} case(s) put back.`); refresh() }).catch((e: Error) => toast.error(e.message)) },
+        })
+      } else {
+        toast.success("Approved: new cases use this workflow.")
+      }
+      refresh()
+    },
+    onError: fail,
+  })
   const remove = useMutation({ mutationFn: (id: number) => api.deleteTemplate(id), onSuccess: () => { toast.success("Draft deleted."); refresh() }, onError: fail })
 
   const fromTemplate = (t: LifecycleTemplate, asNewVersion: boolean): TemplateInput => ({
@@ -72,7 +90,7 @@ export function WorkflowTemplatesPanel({ userId, countries, services }: Props) {
                 <span className="text-xs text-muted-foreground">{t.stages.length} stages · {t.cases} case{t.cases === 1 ? "" : "s"} · v{t.version}</span>
                 <span className="ml-auto flex gap-1" onClick={(e) => e.preventDefault()}>
                   {t.status === "Draft" && <Button variant="ghost" size="icon" className="h-7 w-7" title="Edit" onClick={() => setEditing({ id: t.id, input: fromTemplate(t, false) })}><Pencil className="h-3.5 w-3.5" /></Button>}
-                  {t.status === "Draft" && t.created_by !== userId && <Button variant="ghost" size="icon" className="h-7 w-7 text-emerald-600" title="Approve" onClick={() => approve.mutate(t.id)}><Check className="h-3.5 w-3.5" /></Button>}
+                  {t.status === "Draft" && t.created_by !== userId && <Button variant="ghost" size="icon" className="h-7 w-7 text-emerald-600" title="Approve" onClick={() => { setMoveExisting(true); setApproving(t) }}><Check className="h-3.5 w-3.5" /></Button>}
                   {t.status === "Draft" && <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" title="Delete draft" onClick={() => remove.mutate(t.id)}><Trash2 className="h-3.5 w-3.5" /></Button>}
                   {t.status === "Active" && <Button variant="ghost" size="icon" className="h-7 w-7" title="New version from this" onClick={() => setEditing({ id: null, input: fromTemplate(t, true) })}><Copy className="h-3.5 w-3.5" /></Button>}
                   {t.status === "Active" && t.service_code !== "*" && <Button variant="ghost" size="icon" className="h-7 w-7" title="Move cases onto this workflow" onClick={() => setRestage(t)}><RefreshCw className="h-3.5 w-3.5" /></Button>}
@@ -132,6 +150,26 @@ export function WorkflowTemplatesPanel({ userId, countries, services }: Props) {
         </Dialog>
       )}
 
+      {approving && (
+        <Dialog open onOpenChange={(o) => !o && setApproving(null)}>
+          <DialogContent className="max-w-lg">
+            <DialogHeader><DialogTitle>Approve “{approving.name}”</DialogTitle></DialogHeader>
+            <div className="space-y-3 text-sm">
+              <p>New cases at {approving.jurisdiction === "*" ? "other offices" : approving.jurisdiction} · {approving.service_code === "*" ? "any service" : approving.service_code} will use this workflow, and the workflow it replaces is retired.</p>
+              {approving.jurisdiction !== "*" && approving.service_code !== "*" && (
+                <label className="flex items-start gap-2 rounded-md border border-border p-3">
+                  <input type="checkbox" className="mt-1" checked={moveExisting} onChange={(e) => setMoveExisting(e.target.checked)} />
+                  <span>Also move the existing open cases at this office and service onto it. Progress is carried over by the share of stages completed, finished cases are left as they are, and the whole move can be undone.</span>
+                </label>
+              )}
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setApproving(null)}>Cancel</Button>
+              <Button disabled={approve.isPending} onClick={() => approve.mutate({ id: approving.id, move: moveExisting && approving.jurisdiction !== "*" && approving.service_code !== "*" })}>Approve</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
       {restage && <RestageDialog template={restage} onClose={() => { setRestage(null); refresh() }} />}
     </div>
   )

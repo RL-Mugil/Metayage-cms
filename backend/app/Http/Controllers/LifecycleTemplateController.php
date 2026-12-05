@@ -7,6 +7,7 @@ use App\Models\JurisdictionLifecycleStage;
 use App\Models\JurisdictionLifecycleTemplate;
 use App\Models\Project;
 use App\Services\LifecycleReapplyService;
+use App\Support\CaseStatuses;
 use App\Support\DocketRules;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -101,11 +102,12 @@ class LifecycleTemplateController extends Controller
         });
     }
 
-    public function approve(Request $request, int $id): JsonResponse
+    public function approve(Request $request, int $id, LifecycleReapplyService $reapply): JsonResponse
     {
         Gate::authorize('approve-deadline-rules');
+        $moveExisting = $request->boolean('move_existing_cases');
 
-        return DB::transaction(function () use ($request, $id) {
+        return DB::transaction(function () use ($request, $id, $moveExisting, $reapply) {
             $template = JurisdictionLifecycleTemplate::lockForUpdate()->findOrFail($id);
             abort_if($template->is_active, 422, 'This template is already active.');
             abort_if($template->created_by && (int) $template->created_by === (int) $request->user()->id, 422, 'The author of a template cannot approve it.');
@@ -116,9 +118,27 @@ class LifecycleTemplateController extends Controller
                 $old->update(['is_active' => false, 'approved_at' => $old->approved_at ?? now()]);
             }
             $template->update(['is_active' => true, 'approved_by' => $request->user()->id, 'approved_at' => now(), 'effective_from' => now()->toDateString()]);
-            $this->audit($request, 'approve_lifecycle_template', $template, ['version' => $template->version]);
+            $this->audit($request, 'approve_lifecycle_template', $template, ['version' => $template->version, 'move_existing_cases' => $moveExisting]);
 
-            return response()->json($this->present($template->fresh('stages'), 0));
+            // Optionally move the open cases at this office and service onto the new workflow in the same step. Each case's old
+            // stages are saved under one migration version so the whole move can be undone. Finished cases keep their record.
+            $moved = ['moved' => 0, 'migration_version' => null, 'project_ids' => []];
+            if ($moveExisting && $template->service_code !== '*' && $template->jurisdiction !== '*') {
+                $version = 'approve-'.$template->id.'-'.now()->format('YmdHis');
+                Project::whereRaw('UPPER(patent_office_code) = ?', [$template->jurisdiction])->whereRaw('UPPER(service_code) = ?', [$template->service_code])
+                    ->orderBy('id')->get()
+                    ->reject(fn (Project $p) => CaseStatuses::isFinished($p->status))
+                    ->each(function (Project $p) use ($reapply, $version, $request, &$moved) {
+                        if ($reapply->reapply($p, $version, $request->user()->id)) {
+                            $moved['moved']++;
+                            $moved['project_ids'][] = $p->id;
+                        }
+                    });
+                $moved['migration_version'] = $version;
+                $this->audit($request, 'restage_cases', $template, ['moved' => $moved['moved'], 'migration_version' => $version, 'on_approval' => true]);
+            }
+
+            return response()->json($this->present($template->fresh('stages'), 0) + $moved);
         });
     }
 
