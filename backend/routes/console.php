@@ -20,6 +20,9 @@ Schedule::command('reminders:send-docket-digests')->everyFiveMinutes()->withoutO
 
 // Keep the compliance read model aligned with projects, statutory docket rules,
 // patent lifecycle deadlines, trademark matters, and renewal schedules.
+Schedule::command('renewals:sync-calendars')->dailyAt('04:40')->timezone('Asia/Kolkata')->withoutOverlapping(30)->onOneServer();
+Schedule::command('epo:sync')->dailyAt('08:00')->timezone('Asia/Kolkata')->withoutOverlapping(60)->onOneServer();
+Schedule::command('epo:sync')->dailyAt('16:00')->timezone('Asia/Kolkata')->withoutOverlapping(60)->onOneServer();
 Schedule::command('compliance:sync')->hourly()->withoutOverlapping()->onOneServer();
 
 // Pull Google Task completions back into IPFlow every 15 minutes. Guarded against

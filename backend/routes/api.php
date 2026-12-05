@@ -212,6 +212,8 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::get('/projects/docket-import/sample', [\App\Http\Controllers\ProjectDocketImportController::class, 'sample']);
     Route::post('/projects/docket-import/preview', [\App\Http\Controllers\ProjectDocketImportController::class, 'preview'])->middleware('throttle:60,1,post-projects-docket-import-preview');
     Route::post('/projects/docket-import/import', [\App\Http\Controllers\ProjectDocketImportController::class, 'import'])->middleware('throttle:30,1,post-projects-docket-import-import');
+    Route::post('/projects/docket-import/reconcile/preview', [\App\Http\Controllers\DocketTrakReconcileController::class, 'preview'])->middleware('throttle:20,1,post-projects-docket-reconcile-preview');
+    Route::post('/projects/docket-import/reconcile/apply', [\App\Http\Controllers\DocketTrakReconcileController::class, 'apply'])->middleware('throttle:20,1,post-projects-docket-reconcile-apply');
 
 
     // Docketing engine — events, statutory deadlines, renewals
@@ -229,6 +231,47 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::patch('/docket/rules/{id}', [\App\Http\Controllers\DocketController::class, 'approveRule']);
     Route::post('/docket/rules/{id}/copy', [\App\Http\Controllers\DocketController::class, 'copyRule']);
     Route::post('/docket/rules/{id}/simulate', [\App\Http\Controllers\DocketController::class, 'simulateRule']);
+    // Rules & Workflows editor (super_admin, partner)
+    Route::get('/rules-editor/rules/meta', [\App\Http\Controllers\DeadlineRuleController::class, 'meta']);
+    Route::get('/rules-editor/rules/builtin', [\App\Http\Controllers\DeadlineRuleController::class, 'builtin']);
+    Route::get('/rules-editor/rules', [\App\Http\Controllers\DeadlineRuleController::class, 'index']);
+    Route::post('/rules-editor/rules', [\App\Http\Controllers\DeadlineRuleController::class, 'store']);
+    Route::put('/rules-editor/rules/{id}', [\App\Http\Controllers\DeadlineRuleController::class, 'update']);
+    Route::delete('/rules-editor/rules/{id}', [\App\Http\Controllers\DeadlineRuleController::class, 'destroy']);
+    Route::get('/rules-editor/holidays', [\App\Http\Controllers\DeadlineRuleController::class, 'holidays']);
+    Route::post('/rules-editor/holidays', [\App\Http\Controllers\DeadlineRuleController::class, 'storeHoliday']);
+    Route::delete('/rules-editor/holidays/{id}', [\App\Http\Controllers\DeadlineRuleController::class, 'destroyHoliday']);
+    Route::get('/rules-editor/templates/meta', [\App\Http\Controllers\LifecycleTemplateController::class, 'meta']);
+    Route::get('/rules-editor/templates', [\App\Http\Controllers\LifecycleTemplateController::class, 'index']);
+    Route::post('/rules-editor/templates', [\App\Http\Controllers\LifecycleTemplateController::class, 'store']);
+    Route::put('/rules-editor/templates/{id}', [\App\Http\Controllers\LifecycleTemplateController::class, 'update']);
+    Route::delete('/rules-editor/templates/{id}', [\App\Http\Controllers\LifecycleTemplateController::class, 'destroy']);
+    Route::post('/rules-editor/templates/{id}/approve', [\App\Http\Controllers\LifecycleTemplateController::class, 'approve']);
+    Route::get('/rules-editor/templates/{id}/restage', [\App\Http\Controllers\LifecycleTemplateController::class, 'restagePreview']);
+    Route::post('/rules-editor/templates/{id}/restage', [\App\Http\Controllers\LifecycleTemplateController::class, 'restageApply']);
+    Route::post('/rules-editor/restage/revert', [\App\Http\Controllers\LifecycleTemplateController::class, 'restageRevert']);
+    Route::get('/rules-editor/calendars', [\App\Http\Controllers\RenewalCalendarController::class, 'index']);
+    Route::post('/rules-editor/calendars', [\App\Http\Controllers\RenewalCalendarController::class, 'store']);
+    Route::put('/rules-editor/calendars/{id}', [\App\Http\Controllers\RenewalCalendarController::class, 'update']);
+    Route::post('/rules-editor/calendars/{id}/approve', [\App\Http\Controllers\RenewalCalendarController::class, 'approve']);
+    Route::delete('/rules-editor/calendars/{id}', [\App\Http\Controllers\RenewalCalendarController::class, 'discard']);
+    Route::post('/rules-editor/calendars/{id}/simulate', [\App\Http\Controllers\RenewalCalendarController::class, 'simulate']);
+    Route::post('/rules-editor/calendars/{id}/regenerate', [\App\Http\Controllers\RenewalCalendarController::class, 'regenerate']);
+    // Stage list editor on a case (super_admin, partner)
+    Route::get('/projects/{project}/stage-list', [\App\Http\Controllers\StageListController::class, 'show']);
+    Route::put('/projects/{project}/stage-list', [\App\Http\Controllers\StageListController::class, 'update']);
+    Route::post('/projects/{project}/stage-list/undo', [\App\Http\Controllers\StageListController::class, 'undo']);
+    Route::get('/vocabulary', [\App\Http\Controllers\VocabularyController::class, 'index']);
+    Route::get('/rules-editor/statuses', [\App\Http\Controllers\CaseStatusController::class, 'index']);
+    Route::put('/rules-editor/statuses', [\App\Http\Controllers\CaseStatusController::class, 'update']);
+    Route::get('/lifecycle-node-codes', [\App\Http\Controllers\LifecycleNodeCodesController::class, 'show']);
+    Route::put('/lifecycle-node-codes', [\App\Http\Controllers\LifecycleNodeCodesController::class, 'update']);
+    Route::get('/rules-editor/transitions', [\App\Http\Controllers\ServiceTransitionController::class, 'index']);
+    Route::post('/rules-editor/transitions', [\App\Http\Controllers\ServiceTransitionController::class, 'store']);
+    Route::put('/rules-editor/transitions/{id}', [\App\Http\Controllers\ServiceTransitionController::class, 'update']);
+    Route::delete('/rules-editor/transitions/{id}', [\App\Http\Controllers\ServiceTransitionController::class, 'destroy']);
+    Route::get('/rules-editor/event-types', [\App\Http\Controllers\EventTypeController::class, 'index']);
+    Route::put('/rules-editor/event-types', [\App\Http\Controllers\EventTypeController::class, 'update']);
     Route::patch('/projects/{id}/docket/application', [\App\Http\Controllers\DocketController::class, 'updateApplication']);
     Route::post('/projects/{id}/docket/renewals', [\App\Http\Controllers\DocketController::class, 'storeRenewal']);
     Route::patch('/docket/renewals/{id}', [\App\Http\Controllers\DocketController::class, 'updateRenewal']);
@@ -382,6 +425,15 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::get('/patent-portfolio/stats', [PatentPortfolioController::class, 'stats']);
     Route::get('/patent-portfolio/insights', [PatentPortfolioController::class, 'insights']);
 
+    // My IP Assets: granted-patent showcase and pending-patent progress (clients read, staff write the showcase)
+    Route::get('/ip-assets', [\App\Http\Controllers\IpAssetController::class, 'index']);
+    Route::get('/ip-assets/{project}', [\App\Http\Controllers\IpAssetController::class, 'show'])->whereNumber('project');
+    Route::put('/ip-assets/{project}', [\App\Http\Controllers\IpAssetController::class, 'update'])->whereNumber('project');
+    Route::delete('/ip-assets/{project}/figure', [\App\Http\Controllers\IpAssetController::class, 'removeFigure'])->whereNumber('project');
+    Route::post('/ip-assets/{project}/gallery', [\App\Http\Controllers\IpAssetController::class, 'addGallery'])->whereNumber('project')->middleware('throttle:20,1,post-ip-asset-gallery');
+    Route::delete('/ip-assets/{project}/gallery/{figure}', [\App\Http\Controllers\IpAssetController::class, 'deleteGallery'])->whereNumber('project')->whereNumber('figure');
+    Route::post('/ip-assets/{project}/figure', [\App\Http\Controllers\IpAssetController::class, 'uploadFigure'])->whereNumber('project')->middleware('throttle:20,1,post-ip-asset-figure');
+
     // My Portal (client_admin self-service user management)
     Route::get('/my-portal/users', [\App\Http\Controllers\MyPortalController::class, 'users']);
     Route::post('/my-portal/users', [\App\Http\Controllers\MyPortalController::class, 'store']);
@@ -529,6 +581,7 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::post('/compliance', [\App\Http\Controllers\ComplianceController::class, 'store']);
     Route::put('/compliance/{id}', [\App\Http\Controllers\ComplianceController::class, 'update']);
     Route::post('/compliance/{id}/remind', [\App\Http\Controllers\ComplianceController::class, 'remind']);
+    Route::post('/compliance/{id}/verify', [\App\Http\Controllers\ComplianceController::class, 'verify']);
 
     // Reminders
     Route::get('/reminders', [\App\Http\Controllers\ReminderController::class, 'index']);
@@ -575,6 +628,11 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::post('/integrations/{slug}/toggle', [\App\Http\Controllers\IntegrationController::class, 'toggle']);
     Route::post('/integrations/{slug}/config', [\App\Http\Controllers\IntegrationController::class, 'saveConfig']);
     Route::post('/integrations/{slug}/test', [\App\Http\Controllers\IntegrationController::class, 'test'])->middleware('throttle:integration-test');
+    Route::get('/integrations/epo/proposals', [\App\Http\Controllers\EpoSyncController::class, 'index']);
+    Route::post('/integrations/epo/sync', [\App\Http\Controllers\EpoSyncController::class, 'sync'])->middleware('throttle:integration-test');
+    Route::get('/integrations/epo/sync-status', [\App\Http\Controllers\EpoSyncController::class, 'syncStatus']);
+    Route::post('/integrations/epo/proposals/{id}/approve', [\App\Http\Controllers\EpoSyncController::class, 'approve']);
+    Route::post('/integrations/epo/proposals/{id}/reject', [\App\Http\Controllers\EpoSyncController::class, 'reject']);
     Route::get('/integrations/{slug}/logs', [\App\Http\Controllers\WebhookController::class, 'logs']);
     Route::get('/integrations/zoho/all', [\App\Http\Controllers\ZohoBooksController::class, 'index']);
     Route::get('/integrations/zoho/opening-balances', [\App\Http\Controllers\ZohoBooksController::class, 'openingBalances']);

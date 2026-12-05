@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\AuditLog;
+use App\Models\JurisdictionLifecycleTemplate;
 use App\Models\Project;
 use App\Models\ProjectStage;
 use Illuminate\Support\Facades\DB;
@@ -31,7 +32,8 @@ class LifecycleReapplyService
         }
         // Only onto a list made for this service code: never move a case onto the generic
         // office list (e.g. a trademark or misc. code that has no list of its own).
-        if ($template->service_code === '*'
+        // Nor onto an "All other offices" default: an existing case keeps the stages it has.
+        if ($template->service_code === '*' || $template->jurisdiction === '*'
             || (int) $project->jurisdiction_lifecycle_template_id === (int) $template->id || $template->stages->isEmpty()) {
             return null;
         }
@@ -114,5 +116,30 @@ class LifecycleReapplyService
         unset($plan['template']);
 
         return $plan;
+    }
+
+    /** Puts a case back on the stages and template it had before a re-stage, from its snapshot. */
+    public function revert(Project $project, string $migrationVersion, ?int $userId = null): bool
+    {
+        $snap = DB::table('project_stage_migration_snapshots')->where('project_id', $project->id)->where('migration_version', $migrationVersion)->first();
+        if (! $snap) {
+            return false;
+        }
+        $previous = json_decode((string) $snap->previous_stages, true) ?: [];
+        $map = json_decode((string) $snap->mapping_summary, true) ?: [];
+
+        DB::transaction(function () use ($project, $previous, $map, $migrationVersion, $userId) {
+            $project->stages()->delete();
+            foreach ($previous as $row) {
+                ProjectStage::unguarded(fn () => ProjectStage::create($row));
+            }
+            $fromId = $map['from_template_id'] ?? null;
+            $template = $fromId ? JurisdictionLifecycleTemplate::find($fromId) : null;
+            $project->update(['jurisdiction_lifecycle_template_id' => $fromId, 'lifecycle_template_version' => $template?->version]);
+            AuditLog::create(['user_id' => $userId, 'action' => 'lifecycle_template_reverted', 'subject_type' => 'Project', 'subject_id' => $project->id,
+                'metadata' => ['migration_version' => $migrationVersion]]);
+        });
+
+        return true;
     }
 }

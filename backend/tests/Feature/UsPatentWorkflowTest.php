@@ -151,8 +151,9 @@ class UsPatentWorkflowTest extends TestCase
     {
         $items = collect(json_decode(DB::table('system_settings')->where('key', 'dropdown_service_codes')->value('value'), true))->keyBy('code');
         $this->assertSame(['US'], $items['NFO']['countries']);
-        $this->assertSame(['IN'], $items['FER']['countries']);
-        $this->assertSame(['IN', 'US'], $items['PRV']['countries']);
+        $this->assertSame(['IN', 'EP'], $items['FER']['countries']);
+        $this->assertSame(['IN', 'US', 'EP'], $items['PRV']['countries']);
+        $this->assertSame(['EP'], $items['LIM']['countries']);
         $this->assertSame([], $items['PAS']['countries']);
 
         $admin = User::create(['name' => 'Admin', 'email' => 'admin@us.test', 'password' => bcrypt('password'), 'role' => 'super_admin', 'status' => 'Active']);

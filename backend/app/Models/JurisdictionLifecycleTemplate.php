@@ -9,7 +9,7 @@ class JurisdictionLifecycleTemplate extends Model
 {
     protected $fillable = [
         'jurisdiction', 'service_code', 'name', 'version', 'effective_from',
-        'effective_to', 'is_active', 'approved_by', 'approved_at',
+        'effective_to', 'is_active', 'approved_by', 'approved_at', 'created_by', 'parent_template_id', 'notes',
     ];
 
     protected $casts = [

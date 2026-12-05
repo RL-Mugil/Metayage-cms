@@ -125,7 +125,11 @@ const COLUMNS = [
   { key: "Client Review", label: "Client Review",  color: "border-rose-400",    bg: "bg-rose-400/10",    dot: "bg-rose-400"    },
   { key: "Filing",        label: "Filing",         color: "border-teal-400",    bg: "bg-teal-400/10",    dot: "bg-teal-400"    },
   { key: "Examination",   label: "Examination",    color: "border-purple-400",  bg: "bg-purple-400/10",  dot: "bg-purple-400"  },
+  { key: "Other",         label: "Other stages",   color: "border-slate-400",   bg: "bg-slate-400/10",   dot: "bg-slate-400"   },
 ];
+
+// Cases with these statuses are finished and are not shown on the board.
+const FINISHED_STATUSES = ["Closed", "Completed", "Granted", "Refused", "Abandoned", "Archived"];
 
 const URGENCY_COLOR: Record<string, string> = {
   Critical: "bg-red-500/10 text-red-400 border-red-500/20",
@@ -153,10 +157,25 @@ function getActiveStage(project: any): string | null {
   return completed[0]?.stage_name ?? null;
 }
 
-// Returns null for terminal/excluded stages → project is filtered out
-function getColumn(stageName: string | null): string | null {
-  if (!stageName) return null;
-  return STAGE_COLUMN[stageName] ?? null;
+// Which column a stage belongs to. The table covers the standard stages; a stage an admin renamed or added is placed by
+// the words in its name, and anything else goes to "Other stages" so a case never disappears from the board.
+function columnForStage(stageName: string): string {
+  const known = STAGE_COLUMN[stageName];
+  if (known) return known;
+  const n = stageName.toLowerCase();
+  if (/search|research|disclosure|intake|matter created|instruction|idf/.test(n)) return "Research";
+  if (/draft|claims|specification|drawing|prepared|amend/.test(n)) return "Drafting";
+  if (/client|review|approv|feedback|sign/.test(n)) return "Client Review";
+  if (/fil(e|ed|ing)|form|fee|submitted|publication|published|docket/.test(n)) return "Filing";
+  if (/exam|fer|office action|hearing|opposition|respon|objection|reply|grant|renew/.test(n)) return "Examination";
+  return "Other";
+}
+
+// Returns null only for finished cases (and cases with no stage yet).
+function getColumn(project: any): string | null {
+  if (FINISHED_STATUSES.includes(project.status)) return null;
+  const stage = getActiveStage(project);
+  return stage ? columnForStage(stage) : null;
 }
 
 export default function Kanban() {
@@ -187,13 +206,13 @@ export default function Kanban() {
   const projectTypes = Array.from(new Set(projects.map((p) => p.project_type).filter(Boolean)));
 
   // Only show projects whose active stage is in the active-work columns
-  const active = projects.filter((p) => getColumn(getActiveStage(p)) !== null);
+  const active = projects.filter((p) => getColumn(p) !== null);
   const displayed = filterType === "all"
     ? active
     : active.filter((p) => p.project_type === filterType);
 
   const grouped = COLUMNS.reduce<Record<string, any[]>>((acc, col) => {
-    acc[col.key] = displayed.filter((p) => getColumn(getActiveStage(p)) === col.key);
+    acc[col.key] = displayed.filter((p) => getColumn(p) === col.key);
     return acc;
   }, {});
 
@@ -214,7 +233,7 @@ export default function Kanban() {
       <PageHeader
         eyebrow="Practice"
         title="Kanban Board"
-        description={`${displayed.length} active matters${hiddenCount > 0 ? ` · ${hiddenCount} completed/filed hidden` : ""}`}
+        description={`${displayed.length} active matters${hiddenCount > 0 ? ` · ${hiddenCount} finished hidden` : ""}`}
         actions={
           <div className="flex items-center gap-2">
             {!isClientUser && <AnalystRoleFilter value={roleFilter} onChange={(v) => { setRoleFilter(v); }} />}
@@ -237,7 +256,7 @@ export default function Kanban() {
 
       <div className="px-6 py-6 overflow-x-auto">
         <div className="flex gap-4 min-w-max">
-          {COLUMNS.map((col) => {
+          {COLUMNS.filter((c) => c.key !== "Other" || (grouped.Other?.length ?? 0) > 0).map((col) => {
             const cards = grouped[col.key] ?? [];
             return (
               <div key={col.key} className="w-64 flex flex-col gap-3">

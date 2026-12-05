@@ -13,7 +13,7 @@ import { SearchCombobox } from "@/components/search-combobox";
 import { DocumentPicker, type PickedDocument } from "@/components/document-picker";
 import { api } from "@/lib/api-client";
 
-type ApprovalType = "Leave" | "Expense" | "Client" | "Colleague";
+type ApprovalType = "Leave" | "Expense" | "Client" | "Colleague" | "EpoSync";
 type ApprovalStatus = "pending" | "approved" | "rejected" | "cancelled";
 
 interface Approval {
@@ -44,7 +44,9 @@ const typeColors: Record<ApprovalType, string> = {
   Expense: "bg-amber-500/10 text-amber-600 border-amber-200",
   Client: "bg-purple-500/10 text-purple-600 border-purple-200",
   Colleague: "bg-teal-500/10 text-teal-600 border-teal-200",
+  EpoSync: "bg-indigo-500/10 text-indigo-600 border-indigo-200",
 };
+const typeLabels: Partial<Record<ApprovalType, string>> = { EpoSync: "EPO update" };
 
 export default function Approvals() {
   const { props: pageProps } = usePage() as any;
@@ -95,7 +97,7 @@ export default function Approvals() {
 
   const filterTypes: (ApprovalType | "All")[] = isClientUser || isInventor
     ? ["All"]
-    : ["All", "Leave", "Expense", "Client", "Colleague"];
+    : ["All", "Leave", "Expense", "Client", "Colleague", "EpoSync"];
 
   const load = () => {
     api.getApprovals(new URLSearchParams({ per_page: "500" }))
@@ -222,7 +224,7 @@ export default function Approvals() {
   // kind-aware from the backend (ApprovalController::canResolveClientApproval()) —
   // trust can_resolve rather than re-deriving role logic here.
   const canAct = (a: Approval) => {
-    if (a.type === "Client" || a.type === "Colleague") return a.can_resolve ?? false;
+    if (a.type === "Client" || a.type === "Colleague" || a.type === "EpoSync") return a.can_resolve ?? false;
     return canActInternal && !isClientUser;
   };
 
@@ -232,8 +234,8 @@ export default function Approvals() {
   const columns: Column<Approval>[] = [
     { key: "type", header: "Type", sortValue: (a) => a.type, render: (a) => (
       <>
-        <span className={`px-2 py-0.5 rounded text-xs font-medium border ${typeColors[a.type]}`}>{a.type}</span>
-        {a.kind && <span className="ml-1 px-1.5 py-0.5 rounded text-[10px] font-medium border border-border text-muted-foreground capitalize">{a.kind}</span>}
+        <span className={`px-2 py-0.5 rounded text-xs font-medium border ${typeColors[a.type]}`}>{typeLabels[a.type] ?? a.type}</span>
+        {a.kind && a.type !== "EpoSync" && <span className="ml-1 px-1.5 py-0.5 rounded text-[10px] font-medium border border-border text-muted-foreground capitalize">{a.kind}</span>}
       </>) },
     { key: "requester", header: "Requester", sortValue: (a) => a.requester, className: "font-medium", render: (a) => a.requester },
     { key: "details", header: "Details", render: (a) => (
@@ -567,7 +569,7 @@ export default function Approvals() {
                     filterType === t ? "bg-gold text-black border-gold" : "border-border text-muted-foreground hover:text-foreground"
                   }`}
                 >
-                  {t}
+                  {t === "EpoSync" ? "EPO updates" : t}
                 </button>
               ))}
             </div>

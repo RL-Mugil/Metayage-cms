@@ -28,6 +28,12 @@ class DocketDeadline extends Model
         'reviewed_at'       => 'datetime',
     ];
 
+    /** Current (not superseded) deadlines: the one scope every report, reminder and dashboard uses. */
+    public function scopeCurrent($query)
+    {
+        return $query->where(fn ($q) => $q->whereNull('supersession_status')->orWhere('supersession_status', 'Current'));
+    }
+
     public function event()
     {
         return $this->belongsTo(DocketEvent::class, 'docket_event_id');

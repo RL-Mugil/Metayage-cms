@@ -273,6 +273,17 @@ class CodeRenameService
             ['jurisdiction', 'service_code', 'version']
         );
 
+        // Rules & Workflows data keyed on the code follows a rename (calendars and holidays by office, deadline rules by service).
+        if ($type === 'country') {
+            foreach (['renewal_calendars', 'office_holidays'] as $table) {
+                if (\Illuminate\Support\Facades\Schema::hasTable($table)) {
+                    DB::table($table)->where('office', $old)->update(['office' => $new]);
+                }
+            }
+        } elseif (\Illuminate\Support\Facades\Schema::hasTable('deadline_rule_definitions')) {
+            DB::table('deadline_rule_definitions')->where('service_code', $old)->update(['service_code' => $new]);
+        }
+
         $jurisdictionTables = [];
         if ($type === 'country') {
             foreach (['patent_applications', 'deadline_rule_definitions', 'ip_records'] as $table) {

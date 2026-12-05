@@ -43,8 +43,8 @@ class ClientScorecard
             ],
             'deadlines' => [
                 'met' => $done->count(), 'on_time' => $onTime,
-                'open_overdue' => DocketDeadline::whereIn('project_id', $ids)->where('status', 'Open')->whereDate('due_date', '<', now()->startOfDay())->count(),
-                'next' => DocketDeadline::whereIn('project_id', $ids)->where('status', 'Open')->whereDate('due_date', '>=', now()->startOfDay())
+                'open_overdue' => DocketDeadline::current()->whereIn('project_id', $ids)->where('status', 'Open')->whereDate('due_date', '<', now()->startOfDay())->count(),
+                'next' => DocketDeadline::current()->whereIn('project_id', $ids)->where('status', 'Open')->whereDate('due_date', '>=', now()->startOfDay())
                     ->with('project:id,docket_number')->orderBy('due_date')->limit(6)->get()
                     ->map(fn ($d) => ['docket' => $d->project?->docket_number, 'title' => $d->title, 'due' => Carbon::parse($d->due_date)->format('j M Y')])->all(),
             ],

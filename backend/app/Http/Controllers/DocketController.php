@@ -10,11 +10,13 @@ use App\Models\Project;
 use App\Models\RenewalSchedule;
 use App\Models\User;
 use App\Services\InventionFamilyService;
+use App\Services\RenewalPaymentService;
 use App\Support\DocketRules;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\ValidationException;
 
 class DocketController extends Controller
 {
@@ -75,7 +77,7 @@ class DocketController extends Controller
     public function storeEvent(Request $request, $projectId)
     {
         $validated = $request->validate([
-            'event_type' => 'required|string|in:' . implode(',', array_keys(DocketRules::EVENT_TYPES)),
+            'event_type' => 'required|string|in:' . implode(',', array_keys(DocketRules::allEventTypes())),
             'event_date' => 'required|date',
             'notes'      => 'nullable|string|max:2000',
         ]);
@@ -115,7 +117,7 @@ class DocketController extends Controller
     public function storeRenewalPaid(Request $request, $projectId)
     {
         $validated = $request->validate([
-            'paid_through_year' => 'required|integer|min:3|max:20',
+            'paid_through_year' => 'required|integer|min:1|max:30',
             'paid_date'         => 'required|date',
             'notes'             => 'nullable|string|max:2000',
         ]);
@@ -132,189 +134,36 @@ class DocketController extends Controller
         $paidThroughYear = (int) $validated['paid_through_year'];
         $user = $request->user();
 
+        $service = app(RenewalPaymentService::class);
         if (DocketRules::jurisdictionOf($project, $app) === 'US') {
-            return $this->storeUsMaintenancePaid($request, $project, $app, $paidThroughYear, $paidDate, $validated['notes'] ?? null);
-        }
-
-        $target = DB::transaction(function () use ($project, $app, $paidDate, $paidThroughYear, $validated, $user, $request) {
-            $target = $this->resolveRenewalTargetProject($project, $app, $user, $request);
-
-            $event = DocketRules::recordEvent(
-                'renewal_fee_paid',
-                $paidDate,
-                $target->id,
-                $app->id,
-                $validated['notes'] ?? "Renewal/maintenance fees paid through year {$paidThroughYear}",
-                $user->id
-            );
-
-            // Mark every renewal year up to and including the paid one — creating the row
-            // first if this is the very first payment recorded for the case. Never
-            // downgrade an already Paid/Waived row.
-            for ($year = 3; $year <= $paidThroughYear; $year++) {
-                $row = RenewalSchedule::firstOrCreate(
-                    ['patent_application_id' => $app->id, 'renewal_year' => $year],
-                    ['due_date' => $paidDate, 'status' => 'Unpaid']
-                );
-                if (! in_array($row->status, ['Paid', 'Waived'], true)) {
-                    $row->update(['status' => 'Paid', 'paid_at' => $paidDate]);
-                }
-            }
-
-            // Anniversary-of-payment rule for every year still ahead — applied only
-            // going forward from this real payment, and only to rows still Unpaid
-            // (mirrors the guard already in DocketRules::generateRenewalSchedule()).
-            for ($year = $paidThroughYear + 1; $year <= 20; $year++) {
-                $due = $paidDate->copy()->addYears($year - $paidThroughYear);
-                $row = RenewalSchedule::firstOrCreate(
-                    ['patent_application_id' => $app->id, 'renewal_year' => $year],
-                    ['due_date' => $due, 'status' => 'Unpaid']
-                );
-                if ($row->status === 'Unpaid' && ! $row->due_date->isSameDay($due)) {
-                    $row->update(['due_date' => $due]);
-                }
-            }
-
-            $this->advanceRenewalStages($target, $paidThroughYear, $paidDate);
-
-            AuditLog::create([
-                'user_id'    => $user->id,
-                'action'     => 'record_renewal_payment',
-                'subject_type' => 'Project',
-                'subject_id' => $target->id,
-                'metadata'   => [
-                    'source_project_id' => $project->id,
-                    'application_id'    => $app->id,
-                    'paid_through_year' => $paidThroughYear,
-                    'paid_date'         => $paidDate->toDateString(),
-                    'docket_event_id'   => $event->id,
-                    'successor_created' => $target->id !== $project->id,
-                ],
-                'ip_address' => $request->ip(),
-                'user_agent' => $request->userAgent(),
-            ]);
-
-            return $target;
-        });
-
-        return response()->json($target->fresh(['stages', 'patentApplication']));
-    }
-
-    /**
-     * US patents: maintenance fees at 3.5 / 7.5 / 11.5 years (renewal_year 4 / 8 / 12),
-     * not annual renewals. Marks the paid fee and any earlier one Paid, on the case's MFE
-     * (maintenance) engagement, created on the first payment like REN/RNF for India.
-     */
-    private function storeUsMaintenancePaid(Request $request, Project $project, PatentApplication $app, int $paidThroughYear, Carbon $paidDate, ?string $notes)
-    {
-        if (! in_array($paidThroughYear, [4, 8, 12], true)) {
-            throw \Illuminate\Validation\ValidationException::withMessages([
-                'paid_through_year' => 'For a US patent choose the maintenance fee paid: 3.5, 7.5 or 11.5 years (4, 8 or 12).',
-            ]);
-        }
-        $user = $request->user();
-
-        $target = DB::transaction(function () use ($request, $project, $app, $paidThroughYear, $paidDate, $notes, $user) {
-            $target = Project::where('patent_application_id', $app->id)->where('service_code', 'MFE')->first()
-                ?? app(InventionFamilyService::class)->createBranch($project, [
-                    'patent_office_code' => $project->patent_office_code,
-                    'service_code'       => 'MFE',
-                    'note'               => 'Auto-created on first maintenance fee payment',
-                    'complete_source'    => true,
-                ], $user, ['ip_address' => $request->ip(), 'user_agent' => $request->userAgent()]);
-
-            $label = DocketRules::maintenanceLabel($paidThroughYear);
-            $event = DocketRules::recordEvent('renewal_fee_paid', $paidDate, $target->id, $app->id, $notes ?? "{$label} paid", $user->id);
-
-            $schedule = $app->grant_date ? DocketRules::usMaintenanceSchedule(Carbon::parse($app->grant_date)) : [];
-            foreach ([4, 8, 12] as $year) {
-                if ($year > $paidThroughYear) {
-                    break;
-                }
-                $fee = collect($schedule)->firstWhere('renewal_year', $year);
-                $row = RenewalSchedule::firstOrCreate(
-                    ['patent_application_id' => $app->id, 'renewal_year' => $year],
-                    ['due_date' => $fee['due'] ?? $paidDate, 'status' => 'Unpaid', 'label' => DocketRules::maintenanceLabel($year),
-                        'window_opens_on' => $fee['window_opens'] ?? null, 'grace_ends_on' => $fee['grace_ends'] ?? null]
-                );
-                if (! in_array($row->status, ['Paid', 'Waived'], true)) {
-                    $row->update(['status' => 'Paid', 'paid_at' => $paidDate]);
-                }
-            }
-
-            AuditLog::create([
-                'user_id'      => $user->id,
-                'action'       => 'record_renewal_payment',
-                'subject_type' => 'Project',
-                'subject_id'   => $target->id,
-                'metadata'     => [
-                    'source_project_id' => $project->id, 'application_id' => $app->id,
-                    'paid_through_year' => $paidThroughYear, 'maintenance_fee' => $label,
-                    'paid_date' => $paidDate->toDateString(), 'docket_event_id' => $event->id,
-                    'successor_created' => $target->id !== $project->id,
-                ],
-                'ip_address' => $request->ip(),
-                'user_agent' => $request->userAgent(),
-            ]);
-
-            return $target;
-        });
-
-        return response()->json($target->fresh(['stages', 'patentApplication']));
-    }
-
-    /**
-     * Find the case's existing REN/RNF engagement, or auto-create one from whichever
-     * engagement the payment was docketed against — not service-code-specific, since the
-     * seeded service_transition_rules already cover every real path to grant (FER/SER/TER/
-     * HRG -> RNF, each gated on application legal_status = Granted).
-     */
-    private function resolveRenewalTargetProject(Project $project, PatentApplication $app, User $user, Request $request): Project
-    {
-        $existing = Project::where('patent_application_id', $app->id)
-            ->whereIn('service_code', ['REN', 'RNF'])
-            ->first();
-        if ($existing) {
-            return $existing;
-        }
-
-        return app(InventionFamilyService::class)->createBranch($project, [
-            'patent_office_code' => $project->patent_office_code,
-            'service_code'       => 'RNF',
-            'note'               => 'Auto-created on first renewal fee payment',
-            'complete_source'    => true,
-        ], $user, ['ip_address' => $request->ip(), 'user_agent' => $request->userAgent()]);
-    }
-
-    /**
-     * Advances the renewal ProjectStage rows to match a payment through $paidThroughYear —
-     * stage sequence_order N corresponds to renewal year N+2 (0 = "Not renewed", per
-     * DocketRules::renewalStageNames()). Every stage up to and including that year is
-     * Completed with the real payment date; the next one (if any) becomes the active
-     * "In Progress" stage, matching this app's existing stage-advancement convention.
-     */
-    private function advanceRenewalStages(Project $target, int $paidThroughYear, Carbon $paidDate): void
-    {
-        $completedThroughIndex = $paidThroughYear - 2;
-        foreach ($target->stages as $stage) {
-            if ($stage->sequence_order <= $completedThroughIndex) {
-                $stage->update([
-                    'status'          => 'Completed',
-                    'actual_start_at' => $stage->actual_start_at ?? $paidDate,
-                    'actual_end_at'   => $paidDate,
+            if (! in_array($paidThroughYear, [4, 8, 12], true)) {
+                throw ValidationException::withMessages([
+                    'paid_through_year' => 'For a US patent choose the maintenance fee paid: 3.5, 7.5 or 11.5 years (4, 8 or 12).',
                 ]);
-            } elseif ($stage->sequence_order === $completedThroughIndex + 1) {
-                $stage->update(['status' => 'In Progress', 'actual_start_at' => $paidDate, 'actual_end_at' => null]);
-            } elseif ($stage->status !== 'Pending') {
-                $stage->update(['status' => 'Pending', 'actual_start_at' => null, 'actual_end_at' => null]);
             }
+            $target = $service->recordUsMaintenance($project, $app, $paidThroughYear, $paidDate, $validated['notes'] ?? null, $user, $request->ip(), $request->userAgent());
+        } elseif (\App\Models\RenewalCalendar::configFor(DocketRules::jurisdictionOf($project, $app)) !== null && DocketRules::jurisdictionOf($project, $app) !== 'IN') {
+            // Offices with an editor-managed renewal calendar (EP, GB, AU, NZ, SG, CA, any added office): rows keep their calendar dates.
+            $cfg = \App\Models\RenewalCalendar::configFor(DocketRules::jurisdictionOf($project, $app));
+            if ($paidThroughYear < (int) $cfg['first'] || $paidThroughYear > (int) $cfg['last']) {
+                throw ValidationException::withMessages(['paid_through_year' => 'This office charges renewal fees for years '.$cfg['first'].' to '.$cfg['last'].'.']);
+            }
+            $service->recordOnCalendar($project, $app, $paidThroughYear, $paidDate, $validated['notes'] ?? null, $user, $request->ip(), $request->userAgent());
+            $target = $project;
+        } else {
+            if ($paidThroughYear < 3 || $paidThroughYear > 20) {
+                throw ValidationException::withMessages(['paid_through_year' => 'Indian renewal fees are paid for years 3 to 20.']);
+            }
+            $target = $service->record($project, $app, $paidThroughYear, $paidDate, $validated['notes'] ?? null, $user, $request->ip(), $request->userAgent());
         }
+
+        return response()->json($target->fresh(['stages', 'patentApplication']));
     }
 
     public function updateEvent(Request $request, $eventId)
     {
         $validated = $request->validate([
-            'event_type' => 'required|string|in:'.implode(',', array_keys(DocketRules::EVENT_TYPES)),
+            'event_type' => 'required|string|in:'.implode(',', array_keys(DocketRules::allEventTypes())),
             'event_date' => 'required|date',
             'notes' => 'nullable|string|max:2000',
         ]);
@@ -324,7 +173,8 @@ class DocketController extends Controller
         $this->authorize('update', $project);
 
         DB::transaction(function () use ($request, $event, $project, $validated): void {
-            $event->deadlines()->delete();
+            // only untouched generated rows are replaced; Completed, Waived, edited or manual ones stay
+            $event->deadlines()->where('status', 'Open')->where('operational_adjustment', 'none')->whereIn('source_type', ['Built-in Rule', 'System Rule'])->delete();
             $event->update($validated);
             DocketRules::generateDeadlines($event, $project, $event->application);
             AuditLog::create([
@@ -405,7 +255,8 @@ class DocketController extends Controller
         $this->authorize('update', $project);
         DB::transaction(function () use ($request, $deadline, $validated): void {
             $changes = $validated;
-            if (isset($validated['due_date'])) $changes['statutory_due_date'] = $validated['due_date'];
+            // the statutory date is the law's date: set once, never overwritten by an operational edit
+            if (isset($validated['due_date']) && ! $deadline->statutory_due_date) $changes['statutory_due_date'] = $validated['due_date'];
             if (isset($validated['status'])) $changes['completed_at'] = $validated['status'] === 'Completed' ? now() : null;
             $deadline->update($changes);
             AuditLog::create([

@@ -1,4 +1,4 @@
-import { Head } from "@inertiajs/react";
+import { Head, Link } from "@inertiajs/react";
 import { Fragment, useEffect, useState, useCallback } from "react";
 import { Shield, AlertTriangle, CheckCircle, Clock, Globe, Download, Loader2, X, Search, ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { api, downloadCSV } from "@/lib/api-client";
@@ -25,6 +25,8 @@ interface ComplianceItem {
   assignee: string | null;
   assignee_id: number | null;
   source_type: string;
+  verification?: "verified" | "rule" | "manual" | "unverified";
+  verified_basis?: string | null;
   client: { id: number; client_code: string; legal_name?: string; company_name?: string } | null;
   project: { id: number; project_code: string; docket_number?: string; application_number?: string } | null;
   notes: { text: string; by: string; at: string }[];
@@ -144,7 +146,10 @@ export default function Compliance() {
   const [noteText, setNoteText] = useState("");
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<Record<number, string>>({});
-  const [complianceStats, setComplianceStats] = useState({ critical: 0, at_risk: 0, on_track: 0, compliant: 0 });
+  const [complianceStats, setComplianceStats] = useState({ critical: 0, at_risk: 0, on_track: 0, compliant: 0, unverified: 0 });
+  const [tab, setTab] = useState<"deadlines" | "needs_verification">("deadlines");
+  const [showAll, setShowAll] = useState(false);
+  const [epoWaiting, setEpoWaiting] = useState(0);
   const [kpiModal, setKpiModal] = useState<ComplianceKpiDef | null>(null);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
@@ -168,6 +173,8 @@ export default function Compliance() {
     if (toDate) params.set("to_date", toDate);
     if (filterType !== "All") params.set((['USPTO','EPO','WIPO','IPO India','EUIPO'].includes(filterType) ? "jurisdiction" : "type"), filterType);
     if (filterStatus !== "All") params.set("status", filterStatus);
+    if (tab === "needs_verification") params.set("tab", "needs_verification");
+    if (showAll) params.set("show_all", "1");
     return api.getCompliancePaged(params).then((d: any) => {
         setItems((d?.data ?? []) as unknown as ComplianceItem[]);
         setTotal(d?.total ?? 0);
@@ -176,18 +183,19 @@ export default function Compliance() {
       .catch((e: Error) => setError(e.message || "Compliance data could not be loaded."))
       .finally(() => setLoading(false));
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search, clientId, fromDate, toDate, filterType, filterStatus]);
+  }, [search, clientId, fromDate, toDate, filterType, filterStatus, tab, showAll]);
 
   // Any filter change re-queries from page 1 — paging itself calls load(pg) directly.
   useEffect(() => {
     load(1);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search, clientId, fromDate, toDate, filterType, filterStatus]);
+  }, [search, clientId, fromDate, toDate, filterType, filterStatus, tab, showAll]);
 
   useEffect(() => {
     api.getUsers().then(setUsers).catch((e: Error) => setError(e.message));
     api.getAllClients().then(setClients).catch((e: Error) => setError(e.message));
-    api.getComplianceStats().then(setComplianceStats).catch(() => {});
+    api.getComplianceStats().then((st) => setComplianceStats({ ...st, unverified: st.unverified ?? 0 })).catch(() => {});
+    api.getEpoProposals().then((rows) => setEpoWaiting(rows.filter((r) => r.status === "pending" && r.kind !== "needs_match").length)).catch(() => {});
   }, []);
 
   const totalPages = Math.max(1, Math.ceil(total / PER_PAGE));
@@ -246,6 +254,17 @@ export default function Compliance() {
     setBusy(true);
     try { await api.updateCompliance(item.id, { note: noteText.trim() }); setNoteText(""); say(item.id, "Note logged."); load(); }
     catch (e: any) { say(item.id, e.message || "Failed."); }
+    finally { setBusy(false); }
+  }
+
+  async function confirmRenewal(item: ComplianceItem, action: "paid" | "not_due") {
+    setBusy(true);
+    try {
+      await api.verifyCompliance(item.id, action);
+      setActionItem(null);
+      await load();
+      setComplianceStats(await api.getComplianceStats());
+    } catch (e: any) { say(item.id, e.message || "Failed."); }
     finally { setBusy(false); }
   }
 
@@ -349,6 +368,19 @@ export default function Compliance() {
           </form>
         </div>}
         {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error} <button className="ml-2 underline" onClick={() => load()}>Retry</button></div>}
+        {epoWaiting > 0 && (
+          <Link href="/approvals" className="flex items-center justify-between rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 hover:bg-amber-100">
+            <span><strong>{epoWaiting} EPO update{epoWaiting !== 1 ? "s" : ""}</strong> from the patent office register {epoWaiting !== 1 ? "are" : "is"} waiting for your approval.</span>
+            <span className="font-semibold underline">Open Approvals</span>
+          </Link>
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {([["deadlines", "Deadlines"], ["needs_verification", `Needs verification (${complianceStats.unverified})`]] as const).map(([k, label]) => (
+            <button key={k} onClick={() => setTab(k)} className={`px-3 py-1.5 rounded text-xs font-medium border transition-colors ${tab === k ? "bg-gold text-black border-gold" : "border-border text-muted-foreground hover:text-foreground"}`}>{label}</button>
+          ))}
+          <label className="ml-auto flex items-center gap-1.5 text-xs text-muted-foreground"><input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />Include items more than 180 days away</label>
+        </div>
+        {tab === "needs_verification" && <div className="rounded-lg border border-border bg-muted/30 px-4 py-2 text-xs text-muted-foreground">These dates are past due, but the portal has no payment record and the patent office could not confirm them. Mark each one paid or not due so it stops appearing.</div>}
         {/* Alert summary */}
         <div className="grid grid-cols-4 gap-4">
           {COMPLIANCE_KPI_DEFS.map((kpi) => {
@@ -431,6 +463,7 @@ export default function Compliance() {
                       <tr className="border-t border-border hover:bg-muted/30">
                         <td className="px-4 py-3">
                           <div className="font-medium text-xs">{item.matter}</div>
+                          {item.verification && <span title={item.verified_basis ?? ""} className={`mt-0.5 inline-block rounded px-1.5 py-0.5 text-[10px] font-medium ${item.verification === "verified" ? "bg-green-100 text-green-700" : item.verification === "unverified" ? "bg-amber-100 text-amber-800" : "bg-muted text-muted-foreground"}`}>{item.verification === "verified" ? "EPO verified" : item.verification === "rule" ? "By rule" : item.verification === "manual" ? "Manual" : "Unverified"}</span>}
                           <div className="text-xs text-muted-foreground">{item.assignee}</div>
                         </td>
                         <td className="px-4 py-3"><Badge variant="outline" className="text-xs">{item.type}</Badge></td>
@@ -466,6 +499,10 @@ export default function Compliance() {
                                   <option value="" disabled>Assign attorney…</option>
                                   {users.map((u) => <option key={u.id} value={u.id}>{u.name} ({u.role})</option>)}
                                 </select>
+                                {item.source_type === "renewal_schedule" && item.verification === "unverified" && <>
+                                  <Button size="sm" className="h-7 text-xs" disabled={busy} onClick={() => confirmRenewal(item, "paid")}>Mark paid</Button>
+                                  <Button size="sm" variant="outline" className="h-7 text-xs" disabled={busy} onClick={() => confirmRenewal(item, "not_due")}>Not due / not applicable</Button>
+                                </>}
                                 <Button size="sm" variant="outline" className="h-7 text-xs border-green-200 text-green-600" disabled={busy}
                                   onClick={() => markResolved(item)}>Mark Resolved</Button>
                                 <span className="text-xs text-muted-foreground ml-auto">Deadline: <strong>{item.deadline}</strong> · {item.daysLeft} days remaining</span>

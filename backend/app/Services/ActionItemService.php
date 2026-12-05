@@ -18,7 +18,7 @@ use Illuminate\Support\Collection;
  */
 class ActionItemService
 {
-    public const TERMINAL_STATUSES = ['Granted', 'Refused', 'Abandoned', 'Closed', 'Completed', 'Archived'];
+    public const TERMINAL_STATUSES = ['Granted', 'Refused', 'Abandoned', 'Closed', 'Completed', 'Archived']; // built-in; use CaseStatuses::finished() for the full list
 
     /**
      * Action items for an already-scoped (client/analyst/circle/etc.) Project
@@ -30,7 +30,7 @@ class ActionItemService
     public function forBase(Builder $base, ?int $limit = 100): Collection
     {
         $query = (clone $base)
-            ->whereNotIn('status', self::TERMINAL_STATUSES)
+            ->whereNotIn('status', \App\Support\CaseStatuses::finished())
             ->with(['stages' => fn ($q) => $q->where('status', 'In Progress')->orderBy('sequence_order')])
             // Urgency tier first, then a deterministic tiebreak (nearest deadline first,
             // undated last, then id) — without this, rows within the same urgency tier
@@ -135,6 +135,13 @@ class ActionItemService
             default => 'Awaiting next action',
         };
 
+        // Wording and owner set on the stage itself (Add or change stages → options) win over the name-based defaults,
+        // so a stage an admin renamed or added still reads correctly. Urgent cases keep their urgency wording.
+        $gate = is_array($stage?->gate_criteria) ? $stage->gate_criteria : [];
+        if (! empty($gate['pending_action']) && ! in_array($p->urgency, ['Critical', 'High'], true)) {
+            $pendingAction = (string) $gate['pending_action'];
+        }
+
         // Derived independently of $pendingAction — NOT `$pendingAction === 'Renewal due'`.
         // That chain's urgency arms (lines above) short-circuit before any stage check
         // runs, so a Critical/High-urgency renewal would otherwise report is_renewal as
@@ -145,7 +152,7 @@ class ActionItemService
         // Nth year") no longer contain the word "Renewal", so the RNF/REN service-code
         // check is now the only reliable signal here, not the str_contains fallback.
         $isRenewal = str_contains($stageName, 'Renewal') || in_array($svcCode, ['RNF', 'REN'], true);
-        $owner = $this->ownerFor($stageName, $svcCode, $isRenewal);
+        $owner = in_array($gate['owner'] ?? null, ['client', 'internal'], true) ? $gate['owner'] : $this->ownerFor($stageName, $svcCode, $isRenewal);
         $service = \App\Support\ServiceExplainer::for($svcCode, $p->patent_office_code) ?? \App\Support\ServiceExplainer::fromDocket($p->docket_number);
 
         return [
@@ -186,6 +193,10 @@ class ActionItemService
         $svcCode = strtoupper($p->service_code ?? substr($p->docket_number ?? '', -3));
         $stageName = $stage?->stage_name ?? '';
         $isRenewal = str_contains($stageName, 'Renewal') || in_array($svcCode, ['RNF', 'REN'], true);
+        $gate = is_array($stage?->gate_criteria) ? $stage->gate_criteria : [];
+        if (in_array($gate['owner'] ?? null, ['client', 'internal'], true)) {
+            return $gate['owner'];
+        }
 
         return $this->ownerFor($stageName, $svcCode, $isRenewal);
     }

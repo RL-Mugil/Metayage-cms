@@ -1,4 +1,6 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
+import { api } from "@/lib/api-client";
 import { Edit2, X, ChevronDown, RotateCcw } from "lucide-react";
 
 // ── All available service codes (master list) ─────────────────────────────────
@@ -358,7 +360,11 @@ export function IndianPatentLifecycle({
   counts?: Record<string, number>;
   onNodeClick?: (nodeId: string, label: string, serviceCodes: string[]) => void;
 }) {
+  // The assignment is shared by everyone (kept on the server); this browser's old copy is only the starting point.
   const [customCodes, setCustomCodes] = useState<Record<string, string[]>>(loadCustomCodes);
+  useEffect(() => {
+    api.getLifecycleNodeCodes().then((r) => { if (r.codes && Object.keys(r.codes).length > 0) setCustomCodes(r.codes); }).catch(() => {});
+  }, []);
   const [editId, setEditId] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -376,12 +382,14 @@ export function IndianPatentLifecycle({
     const next = { ...customCodes, [editId]: codes };
     setCustomCodes(next);
     localStorage.setItem(LS_KEY, JSON.stringify(next));
+    api.saveLifecycleNodeCodes(next).catch((e: Error) => toast.error(`Saved on this device only: ${e.message}`));
     setEditId(null);
   }
 
   function resetAll() {
     setCustomCodes({});
     localStorage.removeItem(LS_KEY);
+    api.saveLifecycleNodeCodes({}).catch((e: Error) => toast.error(e.message));
   }
 
   function handleNodeClick(nodeId: string, label: string) {

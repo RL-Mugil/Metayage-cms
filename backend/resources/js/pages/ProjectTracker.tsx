@@ -13,45 +13,6 @@ import { downloadCSV } from "@/lib/api-client";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
-// Stage arrays per service code — exact mirror of backend stagesForServiceCode()
-const STAGES_BY_SERVICE: Record<string, readonly string[]> = {
-  PAS: ["Matter Created","Inventor / Technology Disclosure Requested","Disclosure Received","Search Parameters Defined","Prior Art Search In Progress","Search Report Drafted","Search Report Reviewed Internally","Search Report Shared with Client"],
-  SRH: ["Matter Created","Inventor / Technology Disclosure Requested","Disclosure Received","Search Parameters Defined","Prior Art Search In Progress","Search Report Drafted","Search Report Reviewed Internally","Search Report Shared with Client"],
-  PAT: ["Matter Created","Inventor / Technology Disclosure Requested","Disclosure Received","Search Parameters Defined","Prior Art Search In Progress","Search Report Drafted","Search Report Reviewed Internally","Search Report Shared with Client"],
-  FTO: ["Matter Created","Inventor / Technology Disclosure Requested","Disclosure Received","Search Parameters Defined","Prior Art Search In Progress","Search Report Drafted","Search Report Reviewed Internally","Search Report Shared with Client"],
-  PRV: ["Matter Created","Inventor Disclosure Requested","Inventor Disclosure Received","Prior Art Search (Optional)","Draft Started","Draft Completed","Internal Review","Corrections Incorporated","Partner Review","Client Review","Client Approved","Forms Prepared (Form 1, 2, 3)","Government Fees Calculated","Filed with IPO","Application Number Received","Completed — CPT Deadline Set (12 months)"],
-  CPT: ["Matter Created","Inventor Disclosure Reviewed","Claims Drafted","Claims Shared with Client","Claims Approved by Client","Specification Drafting Started","Draft Completed","Internal Review","Corrections Incorporated","Partner Review","Draft Shared with Client","Client Feedback Received","Revised Draft Completed","Forms Prepared (Form 1, 2, 3)","Government Fees Paid","Filed with IPO","Completed — Awaiting Publication"],
-  CPE: ["Matter Created","Inventor Disclosure Reviewed","Claims Drafted","Claims Shared with Client","Claims Approved by Client","Specification Drafting Started","Draft Completed","Internal Review","Corrections Incorporated","Partner Review","Draft Shared with Client","Client Feedback Received","Revised Draft Completed","Forms Prepared (Form 1, 2, 3)","Government Fees Paid","Filed with IPO","Completed — Awaiting Publication"],
-  CPD: ["Matter Created","Inventor Disclosure Requested","Inventor Disclosure Received","Claims Drafted","Claims Shared with Client","Claims Approved by Client","Specification Drafting Started","Draft Completed","Internal Review","Corrections Incorporated","Partner Review","Draft Shared with Client","Client Feedback Received","Revised Draft Completed","Forms Prepared (Form 1, 2, 3)","Government Fees Paid","Filed with IPO — Awaiting Publication"],
-  CVP: ["Matter Created","Priority Application Documents Received","Priority Date Verified","12-Month Deadline Confirmed","Claims Drafted (adapted for Indian law)","Specification Drafted","Internal Review","Partner Review","Client Approval","Forms Prepared (Form 1, 2, 3, 4 — Priority)","Filed with IPO (within 12 months of priority)","Completed — Awaiting Publication"],
-  PCT: ["Matter Created","Priority Date Verified","International Application Drafted","Receiving Office Selected (RO/IN or others)","International Fees Calculated","Application Filed at Receiving Office","Filing Receipt / IB Reference Received","International Search Report (ISR) Received","Written Opinion Received","Chapter II Examination (Optional)","Client Review of ISR / Written Opinion","National Phase Entry Deadline Set (India: 31 months from priority)","International Publication Confirmed (18 months)","Completed — National Phase Entry Pending"],
-  NAP: ["Matter Created","PCT Application Documents Received","31-Month National Phase Deadline Verified","National Phase Entry Decision Confirmed","Translation Prepared (if required)","National Phase Entry Application Drafted","Claims Adapted for Indian Law","Internal Review","Partner Review","Forms Prepared (Form 1, 2, 3 — National Phase)","Government Fees Paid","Filed with IPO (within 31 months)","Application Number Received","Completed — Awaiting Publication"],
-  NPE: ["Matter Created","PCT Application Documents Received","31-Month National Phase Deadline Verified","National Phase Entry Decision Confirmed","Translation Prepared (if required)","National Phase Entry Application Drafted","Claims Adapted for Indian Law","Internal Review","Partner Review","Forms Prepared (Form 1, 2, 3 — National Phase)","Government Fees Paid","Filed with IPO (within 31 months)","Application Number Received","Completed — Awaiting Publication"],
-  NAF: ["Matter Created","PCT Application Documents Received","31-Month National Phase Deadline Verified","National Phase Entry Decision Confirmed","Translation Prepared (if required)","National Phase Entry Application Drafted","Claims Adapted for Indian Law","Internal Review","Partner Review","Forms Prepared (Form 1, 2, 3 — National Phase)","Government Fees Paid","Filed with IPO (within 31 months)","Application Number Received","Completed — Awaiting Publication"],
-  NPA: ["Matter Created","PCT Application Documents Received","31-Month National Phase Deadline Verified","National Phase Entry Decision Confirmed","Translation Prepared (if required)","National Phase Entry Application Drafted","Claims Adapted for Indian Law","Internal Review","Partner Review","Forms Prepared (Form 1, 2, 3 — National Phase)","Government Fees Paid","Filed with IPO (within 31 months)","Application Number Received","Completed — Awaiting Publication"],
-  DVA: ["Matter Created","Parent Application Identified","Claims to Divide Identified","Controller Objection / Invitation Noted","Divisional Claims Drafted","Specification Prepared","Internal Review","Partner Review","Client Approval","Forms Prepared (Form 1, 2)","Government Fees Paid","Filed with IPO — Linked to Parent","Completed — Awaiting Publication"],
-  PAD: ["Matter Created","Parent Patent Identified","Improvement / Addition Defined","Addition Claims Drafted","Claims Reviewed Internally","Partner Review","Client Approval","Forms Prepared (Form 1, 2 — Addition)","Government Fees Paid","Filed with IPO","Application Number Received","Completed — Awaiting Publication"],
-  "9EP": ["Application Filed and Priority Date Recorded","Publication Date Calculated (18 months from earliest priority — S.11A)","Early Publication Requested (Form 9 — optional)","Published in Official Journal","Publication Number Confirmed","Completed — Ready for Examination Request"],
-  "98A": ["Application Filed and Priority Date Recorded","Publication Date Calculated (18 months from earliest priority — S.11A)","Early Publication Requested (Form 9 — optional)","Published in Official Journal","Publication Number Confirmed","Completed — Ready for Examination Request"],
-  "18F": ["Application Published (18F Trigger)","RFE Deadline Docketed (31 months from earliest priority; 48 months if filed before 15.03.2024)","Examination Request Decision Made","Form 18 Prepared","Government Fee Calculated","RFE Filed with IPO","Completed — Awaiting First Examination Report"],
-  "18A": ["Application Published (18A Trigger)","RFE Deadline Docketed (31 months from earliest priority; 48 months if filed before 15.03.2024)","Grounds for Acceleration Verified (Rule 24C eligibility)","Examination Request Decision Made","Form 18A Prepared","Government Fee Calculated","RFE Filed with IPO","Completed — Awaiting First Examination Report (Expedited)"],
-  FER: ["Examination Report Received","Response Deadline Docketed (6 months from FER; +3 months via Form 4 — Rule 24B)","Objections Analyzed","Response Strategy Formulated","Claims Amended / Arguments Drafted","Internal Review","Partner Review","Client Communicated","Response Filed (Form 3 / 13)","Completed — Awaiting Controller Decision"],
-  SER: ["Examination Report Received","Response Deadline Docketed (6 months from FER; +3 months via Form 4 — Rule 24B)","Objections Analyzed","Response Strategy Formulated","Claims Amended / Arguments Drafted","Internal Review","Partner Review","Client Communicated","Response Filed (Form 3 / 13)","Completed — Awaiting Controller Decision"],
-  TER: ["Examination Report Received","Response Deadline Docketed (6 months from FER; +3 months via Form 4 — Rule 24B)","Objections Analyzed","Response Strategy Formulated","Claims Amended / Arguments Drafted","Internal Review","Partner Review","Client Communicated","Response Filed (Form 3 / 13)","Completed — Awaiting Controller Decision"],
-  HRG: ["Hearing Notice Received","Hearing Date Set (max 2 adjournments of 30 days each — Rule 129A)","Arguments Prepared","Prior Art / Documents Compiled","Internal Review","Partner Review","Hearing Attended","Written Submissions Filed (within 15 days of hearing — Rule 28(7))","Awaiting Hearing Order"],
-  GRT: ["Grant Order Received","Patent Certificate Issued","Patent Number Recorded","Accumulated Renewal Fees Docketed (due 3 months from grant recordal — Rule 80(3))","Renewal Schedule Set (Years 3–20)","Form 27 Schedule Set (once every 3 financial years)","Completed — Patent Active"],
-  RNF: ["Renewal Year Identified","Renewal Fee Due Date Confirmed","Renewal Decision Made by Client","Renewal Fee Paid","Completed — Next Renewal Set"],
-  RPO: ["Patent Lapse Identified (renewal fee missed — S.53)","Restoration Window Verified (18 months from lapse — S.60)","Restoration Petition Prepared (Form 15)","Evidence of Unintentional Lapse Compiled","Restoration Petition Filed","Controller Decision Received","Completed — Patent Restored or Ceased"],
-  ABN: ["Abandonment Trigger Identified (missed response deadline — S.21(1))","Rule 138 Extension Window Evaluated (up to 6 months)","Client Advised of Options","Extension Petition Filed / Matter Closed","Completed — Restored to Prosecution or Abandoned"],
-  PGO: ["Pre-Grant Opposition Received / Filed (S.25(1))","Representation Analyzed","Reply Statement Drafted (within 2 months of notice — Rule 55(4))","Evidence Prepared","Reply Filed with IPO","Hearing Scheduled (if requested)","Hearing Attended","Controller Order Received","Completed — Application Proceeds or Refused"],
-  WDR: ["Withdrawal Decision by Client","Pre-Publication Check (withdraw before publication to preserve secrecy — S.11B(4))","Withdrawal Request Prepared","Withdrawal Request Filed","Withdrawal Recorded by IPO","Completed — Application Withdrawn"],
-  OPP: ["Post-Grant Opposition Filed / Received (S.25(2) — within 12 months of grant publication)","Opposition Petition Analyzed","Reply Statement Drafted","Evidence Affidavit Prepared","Evidence of Opponent Received","Evidence Reply Prepared","Hearing Scheduled","Hearing Arguments Prepared","Hearing Attended","Order Received","Completed — Patent Maintained or Revoked"],
-  "27F": ["Form 27 Due Date Identified (once every 3 financial years)","Working Statement Prepared","Client Approval","Form 27 Filed"],
-  ROA: ["Refusal Order Received","Review Petition Evaluated (S.77(1)(f) — within 1 month)","Appeal Decision Made (High Court — S.117A)","Completed — Review/Appeal Filed or Matter Closed"],
-  ERH: ["Appeal Decision Made","Appeal Filed at High Court (S.117A)","Grounds of Appeal Prepared","Counter-Statement by Respondent Received","Reply Filed","Oral Arguments Scheduled","Hearing Attended","Judgment / Order Received","Completed — Decision"],
-  "24F": ["Revocation Petition Received","Reply Statement Prepared","Evidence Filed","Counter-Evidence Received","Hearing Scheduled","Hearing Attended","Order Received","Completed — Patent Maintained or Revoked"],
-};
-
 // Resolve service code: authoritative project.service_code first; docket-number
 // position parsing is only a legacy fallback for rows with no linked project.
 function resolveServiceCode(serviceCode?: string | null, docketNumber?: string | null): string | null {
@@ -60,46 +21,25 @@ function resolveServiceCode(serviceCode?: string | null, docketNumber?: string |
   return null;
 }
 
-// Return stage options for the dropdown: service-code stages + cross-cutting
-function getStatusesForServiceCode(docketNumber: string | null | undefined, serviceCode?: string | null): string[] {
-  const svc = resolveServiceCode(serviceCode, docketNumber);
-  const stages = svc ? STAGES_BY_SERVICE[svc] : undefined;
-  if (!stages) return ALL_STATUSES;
-  return [...stages, "On Hold", "Abandoned"];
+// Stage options for the dropdown: the case's own stages (its office and service workflow from
+// Settings → Rules & Workflows) plus the cross-cutting statuses.
+function getStatusesForServiceCode(_docketNumber: string | null | undefined, _serviceCode?: string | null, caseStages?: string[]): string[] {
+  return [...(caseStages ?? []), "On Hold", "Abandoned"];
 }
 
-// All statuses — superset: union of all stage names + cross-cutting
-const ALL_STATUSES: string[] = [
-  ...Array.from(new Set(Object.values(STAGES_BY_SERVICE).flat())),
-  "On Hold",
-  "Abandoned",
-];
-
-// Keep STATUSES as alias for COLS config fallback
-const STATUSES = ALL_STATUSES;
+// Generic fallback for the status column; each row offers its own case's stages (see above).
+const STATUSES: string[] = ["On Hold", "Abandoned"];
 
 const RECORD_TYPES = ["Patent", "FTO", "Design", "TM"];
 const PAYMENT_STATUSES = ["Pending", "Partial", "Paid"];
 
-// % completion derived from stage position in service-code array.
+// % completion derived from the stage's position in the case's own stage list.
 // INTERNAL metric only — prosecution outcomes are never "94% done";
 // client-facing surfaces must show the phase label instead (see getPhaseForStatus).
-function getCompletionForStatus(status: string, docketNumber?: string | null, serviceCode?: string | null): number | null {
+function getCompletionForStatus(status: string, caseStages?: string[]): number | null {
   if (!status || status === "On Hold" || status === "Abandoned") return null;
-  // Try service-specific lookup first (most accurate)
-  const svc = resolveServiceCode(serviceCode, docketNumber);
-  if (svc) {
-    const stages = STAGES_BY_SERVICE[svc];
-    if (stages) {
-      const idx = stages.indexOf(status);
-      if (idx !== -1) return Math.round(((idx + 1) / stages.length) * 100);
-    }
-  }
-  // Search all service arrays
-  for (const stages of Object.values(STAGES_BY_SERVICE)) {
-    const idx = stages.indexOf(status);
-    if (idx !== -1) return Math.round(((idx + 1) / stages.length) * 100);
-  }
+  const idx = (caseStages ?? []).indexOf(status);
+  if (idx !== -1 && caseStages) return Math.round(((idx + 1) / caseStages.length) * 100);
   if (status === "Granted" || status.startsWith("Completed")) return 100;
   if (status === "Renewal Due") return 95;
   return null;
@@ -176,6 +116,7 @@ interface TrackerRow {
   circle_id: number;
   project_id: number | null;
   service_code: string | null;
+  stage_names?: string[];
   docket_number: string | null;
   client_name: string | null;
   record_type: string | null;
@@ -322,7 +263,7 @@ export default function ProjectTracker() {
 
     // For status: also update % completion locally (locked)
     if (col === "status") {
-      const pct = getCompletionForStatus(value, row.docket_number, row.service_code);
+      const pct = getCompletionForStatus(value, row.stage_names);
       if (pct !== null && pct !== undefined) updates.percentage_of_completion = pct;
     }
 
@@ -642,7 +583,7 @@ export default function ProjectTracker() {
             const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
             // For status column, filter options by the row's service code
             const effectiveOpts = col === "status"
-              ? getStatusesForServiceCode(row.docket_number, row.service_code)
+              ? getStatusesForServiceCode(row.docket_number, row.service_code, row.stage_names)
               : opts;
             setSelectPickerMenu({ rowId: row.id, col, opts: effectiveOpts, rect });
           } else {

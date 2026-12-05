@@ -68,22 +68,9 @@ class ServiceChangeService
 
             return;
         }
-        try {
-            $template = app(JurisdictionLifecycleService::class)->resolve($project->patent_office_code ?: 'IN', $svc);
-            app(JurisdictionLifecycleService::class)->apply($project, $template);
-        } catch (ValidationException) {
-            $project->update(['jurisdiction_lifecycle_template_id' => null, 'lifecycle_template_version' => null]);
-            foreach (app(ProjectController::class)->stagesForServiceCode($svc) as $index => $stageName) {
-                ProjectStage::create([
-                    'project_id' => $project->id,
-                    'stage_name' => $stageName,
-                    'status' => $index === 0 ? 'In Progress' : 'Pending',
-                    'sequence_order' => $index,
-                    'duration_days' => 15,
-                    'due_date' => Carbon::now()->addDays(($index + 1) * 15),
-                ]);
-            }
-        }
+        // The workflow of the office and service from Rules & Workflows (an "Other offices" default exists for any service).
+        $template = app(JurisdictionLifecycleService::class)->resolve($project->patent_office_code ?: 'IN', $svc);
+        app(JurisdictionLifecycleService::class)->apply($project, $template);
     }
 
     /**

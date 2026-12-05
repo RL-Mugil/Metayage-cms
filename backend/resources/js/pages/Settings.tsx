@@ -4,7 +4,7 @@ import { ConnectedAppsCard } from "@/components/settings/connected-apps-card";
 import { Head, usePage, router } from "@inertiajs/react";
 import { Fragment, useState, useEffect, useRef, useCallback } from "react";
 import { createPortal } from "react-dom";
-import { User, Bell, Shield, Palette, Settings as SettingsIcon, Key, Building, Loader2, Camera, Trash2, ZoomIn, ZoomOut, RotateCcw, Plus, X, Landmark, Check, Hash, Pencil, ArrowRightLeft, LayoutGrid, Wallet, ChevronUp, ChevronDown, Globe, FileText } from "lucide-react";
+import { User, Bell, Shield, Palette, Settings as SettingsIcon, Key, Building, Loader2, Camera, Trash2, ZoomIn, ZoomOut, RotateCcw, Plus, X, Landmark, Check, Hash, Pencil, ArrowRightLeft, LayoutGrid, Wallet, ChevronUp, ChevronDown, Globe, FileText, ListChecks } from "lucide-react";
 import AppLayout from "@/layouts/AppLayout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -13,6 +13,7 @@ import { api } from "@/lib/api-client";
 import { isAllCountries, taggedCountries, type CodeItem } from "@/lib/service-codes";
 import { SiteAdminPanel } from "@/components/site-admin-panel";
 import { IpoSettingsPanel } from "@/components/ipo/ipo-settings-panel";
+import { RulesWorkflowsPanel } from "@/components/rules/rules-workflows-panel";
 import { FirmSwitches, AiBrandingCard, ZohoSyncCard } from "@/components/settings/firm-switches";
 import { NotificationChannels } from "@/components/settings/notification-channels";
 import { PaymentDetailsCard } from "@/components/settings/payment-details-card";
@@ -38,7 +39,7 @@ const TIMEZONES = [
 
 const LANGUAGES = ["English", "Hindi", "Tamil", "Telugu"];
 
-type Tab = "profile" | "notifications" | "security" | "appearance" | "system" | "codes" | "projectTabs" | "finance" | "payroll" | "ipo" | "site";
+type Tab = "profile" | "notifications" | "security" | "appearance" | "system" | "codes" | "projectTabs" | "finance" | "payroll" | "ipo" | "rules" | "site";
 
 const tabs: SettingsSection<Tab>[] = [
   { id: "profile",       label: "Profile",       icon: User,       group: "Your account", color: "#d4a017", hint: "Name, photo, contact and language" },
@@ -48,6 +49,7 @@ const tabs: SettingsSection<Tab>[] = [
   { id: "system",        label: "System",        icon: Building,   group: "Firm",         color: "#3b82f6", hint: "Firm details, access and billing rules" },
   { id: "codes",         label: "Codes",         icon: Hash,       group: "Firm",         color: "#06b6d4", hint: "Service and office codes" },
   { id: "projectTabs",   label: "Project Tabs",  icon: LayoutGrid, group: "Firm",         color: "#14b8a6", hint: "Tabs shown on a case" },
+  { id: "rules",         label: "Rules & Workflows", icon: ListChecks, group: "Firm", color: "#f59e0b", hint: "Deadline rules, case stages and renewal calendars per country", wide: true },
   { id: "site",          label: "Site",          icon: Globe,      group: "Firm",         color: "#0ea5e9", hint: "Public site content" },
   { id: "finance",       label: "Finance",       icon: Landmark,   group: "Money & forms", color: "#16a34a", hint: "Fee rate cards and payment details", wide: true },
   { id: "payroll",       label: "Payroll",       icon: Wallet,     group: "Money & forms", color: "#22c55e", hint: "Salary components, tax and signatory", wide: true },
@@ -763,7 +765,7 @@ export default function Settings() {
   const [savingTabs, setSavingTabs] = useState(false);
 
   const visibleTabs = tabs.filter((item) => {
-    if (item.id === "system" || item.id === "finance" || item.id === "codes" || item.id === "ipo") return canManageSystem;
+    if (item.id === "system" || item.id === "finance" || item.id === "codes" || item.id === "ipo" || item.id === "rules") return canManageSystem;
     if (item.id === "projectTabs" || item.id === "site") return isSuperAdmin;
     if (item.id === "payroll") return canManagePayroll;
     return true;
@@ -781,7 +783,7 @@ export default function Settings() {
     if (!canManageSystem && (tab === "system" || tab === "finance" || tab === "codes")) setTab("profile");
     if (!isSuperAdmin && (tab === "projectTabs" || tab === "site")) setTab("profile");
     if (!canManagePayroll && tab === "payroll") setTab("profile");
-    if (!canManageSystem && tab === "ipo") setTab("profile");
+    if (!canManageSystem && (tab === "ipo" || tab === "rules")) setTab("profile");
   }, [canManageSystem, isSuperAdmin, canManagePayroll, tab]);
 
   const [feeRows, setFeeRows] = useState<any[]>([]);
@@ -1738,6 +1740,7 @@ export default function Settings() {
 
           {tab === "site" && isSuperAdmin && <SiteAdminPanel />}
           {tab === "ipo" && canManageSystem && <IpoSettingsPanel />}
+          {tab === "rules" && canManageSystem && <RulesWorkflowsPanel userId={user?.id ?? null} countries={ctyCodes} services={svcCodes} />}
 
           {tab === "projectTabs" && isSuperAdmin && (
             <div className="space-y-6">
