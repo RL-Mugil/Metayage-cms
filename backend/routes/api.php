@@ -702,7 +702,9 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     });
 
     // Analytics read models (staff only)
+    Route::get('/analytics/collections-forecast', [\App\Http\Controllers\AnalyticsController::class, 'collectionsForecast']);
     Route::middleware('can:view-client-intelligence')->group(function () {
+        Route::get('/analytics/client-health', [\App\Http\Controllers\AnalyticsController::class, 'clientHealth']);
         Route::get('/analytics/turnaround', [\App\Http\Controllers\AnalyticsController::class, 'turnaround']);
     });
 

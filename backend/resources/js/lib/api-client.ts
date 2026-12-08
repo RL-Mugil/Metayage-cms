@@ -398,6 +398,10 @@ export interface TeamInsights {
   leaderboard: Array<{ user_id: number; name: string; stages: number; deadlines: number; score: number }> | null
 }
 export interface ClientTipRow { id: number; client_id: number; rule: string; window_days: number; title: string; body: string; status: string; created_at: string; client?: { company_name?: string | null; legal_name?: string | null; client_code?: string | null } }
+export interface ForecastItem { invoice_id: number; invoice_uin: string | null; invoice_date: string | null; client_id: number; client_code: string | null; company_name: string | null; legal_name: string | null; amount_inr: string; due_on: string; predicted_date: string; slow_date: string; probability_late: string; confidence: string; basis: string; sample_size: number; promise_broken: boolean | number; priority: string }
+export interface CollectionsForecastData { items: ForecastItem[]; inflow: Record<string, number>; totals: { open_amount: number; overdue_amount: number; likely_late_amount: number; broken_promises: number }; computed_at: string | null }
+export interface ClientHealthRow { client_id: number; client_code: string | null; company_name: string | null; legal_name: string | null; score: number; previous_score: number | null; components: Record<string, number | null>; at_risk: boolean | number; growth_opportunity: boolean | number; reasons: string[]; computed_at: string }
+export interface ClientHealthData { data: ClientHealthRow[]; summary: { at_risk: number; growth: number; scored: number }; weights: Record<string, number>; computed_at: string | null }
 export interface TurnaroundRow { office: string; service_code: string; stage: string; samples: number; median_days: string; p25_days: string; p75_days: string; p90_days: string; planned_days: string | null }
 export interface TurnaroundData { data: TurnaroundRow[]; min_samples: number; window_months: number; computed_at: string | null; quality: { completed_stages: number; usable_stages: number; usable_pct: number } }
 export interface SavedViewRow { id: number; name: string; filters: Record<string, unknown> }
@@ -1356,6 +1360,8 @@ export const api = {
     const query = params ? '?' + params.toString() : ''
     return this.request(`/audit-logs${query}`)
   },
+  async getCollectionsForecast(): Promise<CollectionsForecastData> { return this.request('/analytics/collections-forecast') },
+  async getClientHealth(): Promise<ClientHealthData> { return this.request('/analytics/client-health') },
   async getTurnaround(office?: string): Promise<TurnaroundData> { return this.request(`/analytics/turnaround${office ? '?office=' + encodeURIComponent(office) : ''}`) },
   async getClientTips(status: string): Promise<{ data: ClientTipRow[]; counts: Record<string, number> }> { return this.request(`/client-tips?status=${status}`) },
   async updateClientTip(id: number, body: { title: string; body: string }): Promise<ClientTipRow> { return this.request(`/client-tips/${id}`, { method: 'PUT', body: JSON.stringify(body) }) },

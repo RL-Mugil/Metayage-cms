@@ -18,6 +18,11 @@ Schedule::command('docket:notify-deadlines')->dailyAt('08:30');
 // profile's timezone, frequency and idempotency period itself.
 Schedule::command('reminders:send-docket-digests')->everyFiveMinutes()->withoutOverlapping()->onOneServer();
 
+// Portal-login rollup must run before the 04:45 audit-log prune, which keeps only 7 days.
+Schedule::command('analytics:client-health --rollup-only')->dailyAt('04:15')->timezone('Asia/Kolkata')->withoutOverlapping(30)->onOneServer();
+Schedule::command('analytics:collections-forecast')->dailyAt('05:00')->timezone('Asia/Kolkata')->withoutOverlapping(30)->onOneServer();
+Schedule::command('analytics:client-health')->dailyAt('05:10')->timezone('Asia/Kolkata')->withoutOverlapping(30)->onOneServer();
+
 // Nightly analytics window (after the 04:45 prune): benchmarks from the firm's own stage history.
 Schedule::command('analytics:turnaround')->dailyAt('04:50')->timezone('Asia/Kolkata')->withoutOverlapping(30)->onOneServer();
 
