@@ -6,7 +6,7 @@ import {
   LayoutDashboard, Users, Briefcase, GitBranch, ListChecks,
   BellRing, UserCircle2, FolderLock, MessagesSquare, CheckCircle2,
   Bell, BarChart3, FileBarChart2, Wallet, Sparkles, Building2, Star, Layers,
-  CalendarDays, Plug, Settings, IdCard, Scale, LogOut, TableProperties, ShieldCheck, Award, LayoutGrid, Trash2, CreditCard, Banknote, Receipt,
+  CalendarDays, Plug, Settings, IdCard, Scale, LogOut, TableProperties, ShieldCheck, Award, LayoutGrid, Trash2, CreditCard, Banknote, Receipt, Bug,
 } from "lucide-react";
 import {
   Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarGroupLabel,
@@ -155,6 +155,7 @@ const groups = [
       { to: "/bulk", title: "Bulk Operations", icon: Layers },
       { to: "/compliance", title: "Compliance", icon: ShieldCheck },
       { to: "/audit-logs", title: "Audit Log", icon: ShieldCheck, roles: ["super_admin", "partner"] },
+      { to: "/error-log", title: "Error Log", icon: Bug, roles: ["super_admin"] },
       { to: "/beta-readiness", title: "Beta Readiness", icon: ShieldCheck, roles: ["super_admin"] },
       { to: "/server-workspace", title: "Server Workspace", icon: FolderLock, roles: ["super_admin"] },
       { to: "/recycle-bin", title: "Recycle Bin", icon: Trash2, roles: ["super_admin", "partner", "manager"] },

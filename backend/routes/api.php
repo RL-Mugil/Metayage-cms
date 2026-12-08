@@ -686,6 +686,12 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::get('/audit-logs/zoho-monitoring', [AuditLogController::class, 'zohoMonitoring']);
     Route::get('/audit-logs/zoho-control-panel', [AuditLogController::class, 'zohoControlPanel']);
 
+    // Error Log (super admin only)
+    Route::middleware('can:manage-site')->group(function () {
+        Route::get('/ops-incidents', [\App\Http\Controllers\OpsIncidentController::class, 'index']);
+        Route::post('/ops-incidents/{id}/resolve', [\App\Http\Controllers\OpsIncidentController::class, 'resolve'])->whereNumber('id');
+    });
+
     // Recycle Bin
     Route::get('/recycle-bin', [\App\Http\Controllers\RecycleBinController::class, 'index']);
     Route::post('/recycle-bin/restore', [\App\Http\Controllers\RecycleBinController::class, 'restore']);

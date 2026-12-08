@@ -38,6 +38,14 @@ export interface FinancialStats {
   monthly?: { month: string; key: string; billed: number; received: number; outstanding: number; quoted: number }[]
 }
 
+/** One collected problem on the Error Log screen (ops_incidents). */
+export interface OpsIncidentRow {
+  id: number; source: 'app' | 'frontend' | 'monitor' | string; scope: string | null; title: string
+  meaning: string; impact: string; action: string; technical: string | null
+  occurrences: number; first_seen_at: string; last_seen_at: string; status: 'open' | 'resolved'; resolved_at: string | null
+}
+export interface OpsIncidentSummary { open: number; open_frontend: number; seen_last_24h: number; occurrences_last_24h: number; resolved_last_7d: number }
+
 export function getCsrfToken(): string {
   if (typeof document === 'undefined') return ''
   const match = document.cookie.match(/XSRF-TOKEN=([^;]+)/)
@@ -1342,6 +1350,12 @@ export const api = {
   async getAuditLogs(params?: URLSearchParams): Promise<PaginatedResponse<AuditLog>> {
     const query = params ? '?' + params.toString() : ''
     return this.request(`/audit-logs${query}`)
+  },
+  async getOpsIncidents(params?: URLSearchParams): Promise<PaginatedResponse<OpsIncidentRow> & { summary?: OpsIncidentSummary }> {
+    return this.request(`/ops-incidents${params ? '?' + params.toString() : ''}`)
+  },
+  async resolveOpsIncident(id: number): Promise<OpsIncidentRow> {
+    return this.request(`/ops-incidents/${id}/resolve`, { method: 'POST' })
   },
   async getZohoAuditMonitoring(): Promise<ZohoAuditMonitoring> {
     return this.request('/audit-logs/zoho-monitoring')

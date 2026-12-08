@@ -53,11 +53,17 @@ class OpsIncidentService
         ];
 
         if ($incident) {
-            return tap($incident)->update($values);
+            $incident->update($values);
+            app(GlitchTipForwarder::class)->forward($incident);
+
+            return $incident;
         }
 
         try {
-            return OpsIncident::create(['fingerprint' => $fingerprint] + $values);
+            $created = OpsIncident::create(['fingerprint' => $fingerprint] + $values);
+            app(GlitchTipForwarder::class)->forward($created);
+
+            return $created;
         } catch (\Illuminate\Database\UniqueConstraintViolationException) {
             // A parallel worker recorded the same problem between our check and our insert: count this one against it.
             return $this->countOccurrence(OpsIncident::where('fingerprint', $fingerprint)->firstOrFail(), $technical, $now);

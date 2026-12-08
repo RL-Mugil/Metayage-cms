@@ -1,0 +1,59 @@
+# Self-hosted GlitchTip (free, open source). Sentry-compatible error tracker for IPFlow.
+# Runs on the production droplet but is NOT public: it listens on 127.0.0.1 (the app sends errors here) and on the
+# Tailscale address (so the team can open the dashboard). No nginx site, no certificate, no public port.
+#
+# Memory is capped so it can never starve the portal. Valkey/Redis is switched off (Postgres does the queue and cache),
+# and log ingestion and uptime monitoring are off, which is what the GlitchTip docs recommend for a small footprint.
+name: glitchtip
+
+x-environment: &env
+  DATABASE_URL: postgres://glitchtip:${GLITCHTIP_DB_PASSWORD:?set in .env}@postgres:5432/glitchtip
+  VALKEY_URL: ""
+  SECRET_KEY: ${GLITCHTIP_SECRET_KEY:?set in .env}
+  GLITCHTIP_DOMAIN: ${GLITCHTIP_DOMAIN:?set in .env}
+  DEFAULT_FROM_EMAIL: ${GLITCHTIP_FROM_EMAIL:-glitchtip@localhost}
+  EMAIL_URL: consolemail://
+  ENABLE_USER_REGISTRATION: "False"       # accounts are created from the command line, see README
+  ENABLE_ORGANIZATION_CREATION: "False"
+  ENABLE_ADMIN: "False"
+  GLITCHTIP_ENABLE_LOGS: "False"
+  GLITCHTIP_ENABLE_UPTIME: "False"
+  GLITCHTIP_RETENTION_DAYS: "7"           # same 7-day retention as the rest of IPFlow's operational data
+  TRUSTED_PROXIES: private
+
+services:
+  postgres:
+    image: postgres:16
+    # GlitchTip's partitioned tables need more locks than the default allows.
+    command: -c max_locks_per_transaction=512 -c shared_buffers=64MB
+    environment:
+      POSTGRES_USER: glitchtip
+      POSTGRES_PASSWORD: ${GLITCHTIP_DB_PASSWORD:?set in .env}
+      POSTGRES_DB: glitchtip
+    restart: unless-stopped
+    mem_limit: 384m
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U glitchtip -d glitchtip"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  web:
+    image: glitchtip/glitchtip:7
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment: *env
+    ports:
+      - "127.0.0.1:8100:8000"
+      - "${GLITCHTIP_TAILSCALE_IP:?set in .env}:8100:8000"
+    restart: unless-stopped
+    mem_limit: 768m
+    volumes:
+      - uploads:/code/uploads
+
+volumes:
+  pg-data:
+  uploads:
