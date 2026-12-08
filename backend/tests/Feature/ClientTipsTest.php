@@ -74,7 +74,8 @@ class ClientTipsTest extends TestCase
 
     public function test_nothing_reaches_the_client_until_staff_approve(): void
     {
-        Event::fake();
+        // Fake only the live broadcast: faking every event would skip the model hooks that stamp firm_id.
+        Event::fake([\App\Events\NotificationBroadcast::class]);
         Queue::fake();
         [$client, $project] = $this->clientWithMatter();
         $portalUser = $this->user('client');

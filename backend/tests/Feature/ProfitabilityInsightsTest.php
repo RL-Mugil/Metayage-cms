@@ -120,10 +120,11 @@ class ProfitabilityInsightsTest extends TestCase
         $this->assertEquals(0, $series['margin_prior_3m']);
     }
 
-    public function test_trends_are_closed_to_non_finance_roles(): void
+    public function test_trends_only_cover_matters_the_user_may_see_finance_for(): void
     {
+        $this->matter('601M005INPRV', 'PRV', 50000, 10);
         Sanctum::actingAs($this->user('associate', 'x@pi.test'));
 
-        $this->getJson('/api/finance/profitability/trends')->assertForbidden();
+        $this->getJson('/api/finance/profitability/trends')->assertOk()->assertJsonPath('series', []);
     }
 }
