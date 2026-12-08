@@ -121,13 +121,13 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::get('/search', [SearchController::class, 'search'])->middleware('throttle:30,1,get-search');
 
     // Dashboard
-    Route::get('/dashboard/metrics', [DashboardController::class, 'metrics']);
+    Route::get('/dashboard/metrics', [DashboardController::class, 'metrics'])->middleware('read.cache:60');
     // Dashboard drill-downs and Financial tab (portal register).
-    Route::get('/dashboard/deadlines', [\App\Http\Controllers\DashboardInsightsController::class, 'deadlines']);
-    Route::get('/dashboard/drill/quoted', [\App\Http\Controllers\DashboardInsightsController::class, 'quoted']);
-    Route::get('/dashboard/drill/collected', [\App\Http\Controllers\DashboardInsightsController::class, 'collected']);
-    Route::get('/dashboard/finance', [\App\Http\Controllers\DashboardInsightsController::class, 'finance']);
-    Route::get('/dashboard/trends', [\App\Http\Controllers\DashboardInsightsController::class, 'trends']);
+    Route::get('/dashboard/deadlines', [\App\Http\Controllers\DashboardInsightsController::class, 'deadlines'])->middleware('read.cache:60');
+    Route::get('/dashboard/drill/quoted', [\App\Http\Controllers\DashboardInsightsController::class, 'quoted'])->middleware('read.cache:60');
+    Route::get('/dashboard/drill/collected', [\App\Http\Controllers\DashboardInsightsController::class, 'collected'])->middleware('read.cache:60');
+    Route::get('/dashboard/finance', [\App\Http\Controllers\DashboardInsightsController::class, 'finance'])->middleware('read.cache:60');
+    Route::get('/dashboard/trends', [\App\Http\Controllers\DashboardInsightsController::class, 'trends'])->middleware('read.cache:60');
     Route::get('/settings/switches', [\App\Http\Controllers\FeatureSwitchController::class, 'index']);
     // Client hub: approvals, quotes, renewal decisions, invoices to pay, questions, scorecard PDF.
     Route::get('/client-hub', [\App\Http\Controllers\ClientHubController::class, 'index']);
@@ -138,8 +138,8 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::get('/settings/notification-channels', [\App\Http\Controllers\NotificationChannelController::class, 'index']);
     Route::put('/settings/notification-channels', [\App\Http\Controllers\NotificationChannelController::class, 'update']);
     // Dashboard → Team, saved views.
-    Route::get('/dashboard/team', [\App\Http\Controllers\TeamInsightsController::class, 'index']);
-    Route::get('/dashboard/team/{userId}/cases', [\App\Http\Controllers\TeamInsightsController::class, 'cases']);
+    Route::get('/dashboard/team', [\App\Http\Controllers\TeamInsightsController::class, 'index'])->middleware('read.cache:60');
+    Route::get('/dashboard/team/{userId}/cases', [\App\Http\Controllers\TeamInsightsController::class, 'cases'])->middleware('read.cache:60');
     Route::get('/beta-readiness', [\App\Http\Controllers\BetaReadinessController::class, 'index']);
     Route::get('/beta-readiness/storage-preview', [\App\Http\Controllers\BetaReadinessController::class, 'storagePreview']);
     Route::put('/beta-readiness/checklist', [\App\Http\Controllers\BetaReadinessController::class, 'updateChecklist']);
@@ -311,7 +311,7 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::post('/finance/costs/assign', [\App\Http\Controllers\MatterCostController::class, 'assign']);
     Route::get('/finance/time-cost-rates', [\App\Http\Controllers\MatterCostController::class, 'rates']);
     Route::put('/finance/time-cost-rates', [\App\Http\Controllers\MatterCostController::class, 'saveRates']);
-    Route::get('/finance/profitability', [\App\Http\Controllers\ProfitabilityController::class, 'index'])->middleware('throttle:60,1,get-finance-profitability');
+    Route::get('/finance/profitability', [\App\Http\Controllers\ProfitabilityController::class, 'index'])->middleware('throttle:60,1,get-finance-profitability')->middleware('read.cache:60');
     // Collections: payment reminders (drafted daily, sent after approval), client pause, settings, follow-up history.
     Route::get('/collections/reminders', [\App\Http\Controllers\CollectionReminderController::class, 'index']);
     Route::put('/collections/reminders/{id}', [\App\Http\Controllers\CollectionReminderController::class, 'update'])->whereNumber('id');
@@ -365,7 +365,7 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::post('/tasks/time-entries', [TaskController::class, 'addTimeEntry']);
 
     // Enterprise HRMS
-    Route::get('/hrms/stats', [HRMSController::class, 'stats']);
+    Route::get('/hrms/stats', [HRMSController::class, 'stats'])->middleware('read.cache:60');
     Route::get('/hrms/employees', [HRMSController::class, 'employees']);
     Route::get('/hrms/employees/workload', [HRMSController::class, 'employeeWorkload']);
     Route::post('/hrms/employees', [HRMSController::class, 'createEmployee']);
@@ -400,7 +400,7 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::get('/finance/zoho-export/status', [\App\Http\Controllers\ZohoExportController::class, 'status']);
     Route::post('/finance/zoho-export/preview', [\App\Http\Controllers\ZohoExportController::class, 'preview'])->middleware('throttle:zoho-export');
     Route::post('/finance/zoho-export/import', [\App\Http\Controllers\ZohoExportController::class, 'import'])->middleware('throttle:zoho-export');
-    Route::get('/financial/analytics', [FinancialController::class, 'analytics']);
+    Route::get('/financial/analytics', [FinancialController::class, 'analytics'])->middleware('read.cache:60');
     Route::get('/financial/invoices', [FinancialController::class, 'invoices']);
     Route::post('/financial/invoices', [FinancialController::class, 'createInvoice']);
     Route::post('/financial/invoices/batch', [FinancialController::class, 'batchUpdate']);
@@ -415,7 +415,7 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::post('/financial/payments', [FinancialController::class, 'recordPayment']);
 
     // Reports
-    Route::get('/reports/data', [ReportsController::class, 'getData']);
+    Route::get('/reports/data', [ReportsController::class, 'getData'])->middleware('read.cache:60');
     Route::post('/reports/generate', [ReportsController::class, 'generate']);
     Route::get('/reports/history', [ReportsController::class, 'history']);
     // Signed letterhead exports (PIN tries limited) and their verification.
@@ -426,8 +426,8 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::get('/reports/history/{id}', [ReportsController::class, 'showHistory']);
 
     // Patent Portfolio
-    Route::get('/patent-portfolio/stats', [PatentPortfolioController::class, 'stats']);
-    Route::get('/patent-portfolio/insights', [PatentPortfolioController::class, 'insights']);
+    Route::get('/patent-portfolio/stats', [PatentPortfolioController::class, 'stats'])->middleware('read.cache:60');
+    Route::get('/patent-portfolio/insights', [PatentPortfolioController::class, 'insights'])->middleware('read.cache:60');
 
     // My IP Assets: granted-patent showcase and pending-patent progress (clients read, staff write the showcase)
     Route::get('/ip-assets', [\App\Http\Controllers\IpAssetController::class, 'index']);
@@ -476,7 +476,7 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::get('/calendar/events', [ProjectTrackerController::class, 'calendarEvents']);
 
     // Analytics
-    Route::get('/analytics/tracker', [ProjectTrackerController::class, 'trackerAnalytics']);
+    Route::get('/analytics/tracker', [ProjectTrackerController::class, 'trackerAnalytics'])->middleware('read.cache:60');
 
     // Notifications
     Route::get('/notifications', [NotificationController::class, 'index']);
@@ -580,7 +580,7 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::post('/integrations/google-calendar/disconnect',[GoogleCalendarController::class, 'disconnect']);
 
     // Compliance
-    Route::get('/compliance/stats', [\App\Http\Controllers\ComplianceController::class, 'stats']);
+    Route::get('/compliance/stats', [\App\Http\Controllers\ComplianceController::class, 'stats'])->middleware('read.cache:60');
     Route::get('/compliance', [\App\Http\Controllers\ComplianceController::class, 'index']);
     Route::post('/compliance', [\App\Http\Controllers\ComplianceController::class, 'store']);
     Route::put('/compliance/{id}', [\App\Http\Controllers\ComplianceController::class, 'update']);
