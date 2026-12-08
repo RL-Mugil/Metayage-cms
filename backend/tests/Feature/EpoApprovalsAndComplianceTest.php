@@ -5,7 +5,6 @@ namespace Tests\Feature;
 use App\Models\Client;
 use App\Models\ComplianceItem;
 use App\Models\ExternalSyncProposal;
-use App\Models\Notification;
 use App\Models\PatentApplication;
 use App\Models\Project;
 use App\Models\RenewalSchedule;
@@ -15,6 +14,7 @@ use App\Services\ComplianceVerifier;
 use App\Services\Epo\EpoNotifier;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -81,10 +81,10 @@ class EpoApprovalsAndComplianceTest extends TestCase
         $this->postJson('/api/approvals/resolve', ['type' => 'EpoSync', 'id' => $p->id, 'action' => 'Approved'])->assertOk();
         $this->assertSame('2025-07-23', $app->fresh()->grant_date->toDateString());
         $this->assertSame('approved', $p->fresh()->status);
-        $this->assertSame(1, Notification::where('user_id', $associate->id)->where('title', 'like', 'Grant!%')->count());
-        $this->assertSame(0, Notification::where('user_id', $client->id)->count());
+        $this->assertSame(1, DB::table('ip_notifications')->where('user_id', $associate->id)->where('title', 'like', 'Grant!%')->count());
+        $this->assertSame(0, DB::table('ip_notifications')->where('user_id', $client->id)->count());
         $this->postJson('/api/approvals/resolve', ['type' => 'EpoSync', 'id' => $p->id, 'action' => 'Approved'])->assertStatus(422);
-        $this->assertSame(1, Notification::where('user_id', $associate->id)->where('title', 'like', 'Grant!%')->count());
+        $this->assertSame(1, DB::table('ip_notifications')->where('user_id', $associate->id)->where('title', 'like', 'Grant!%')->count());
     }
 
     public function test_rejecting_through_approvals_is_audited_and_changes_nothing(): void
@@ -110,9 +110,9 @@ class EpoApprovalsAndComplianceTest extends TestCase
         $this->assertSame(3, EpoNotifier::proposalsWaiting());
         $this->assertSame(0, EpoNotifier::proposalsWaiting(), 'a second run announces nothing new');
         foreach ([$manager, $admin, $partner] as $u) {
-            $this->assertSame(1, Notification::where('user_id', $u->id)->where('title', 'EPO update needs your approval')->count());
+            $this->assertSame(1, DB::table('ip_notifications')->where('user_id', $u->id)->where('title', 'EPO update needs your approval')->count());
         }
-        $this->assertSame(0, Notification::where('user_id', $associate->id)->count());
+        $this->assertSame(0, DB::table('ip_notifications')->where('user_id', $associate->id)->count());
     }
 
     public function test_classification_rules(): void

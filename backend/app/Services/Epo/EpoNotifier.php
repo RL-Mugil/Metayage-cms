@@ -4,10 +4,10 @@ namespace App\Services\Epo;
 
 use App\Models\ComplianceItem;
 use App\Models\ExternalSyncProposal;
-use App\Models\Notification;
 use App\Models\Project;
 use App\Models\User;
 use App\Services\ActionRecipients;
+use App\Support\Notifier;
 use Illuminate\Support\Facades\Cache;
 
 /** In-app messages for EPO sync results: approvals to the people who decide, grants to the whole team, verified dues to the people who pay. */
@@ -31,9 +31,9 @@ class EpoNotifier
         foreach ($perUser as $userId => $items) {
             $n = count($items);
             $first = $items[0]->project?->docket_number;
-            Notification::create(['user_id' => $userId, 'title' => 'EPO update needs your approval',
-                'message' => $n === 1 ? "{$first}: the EPO register shows a change. Review and approve it in Approvals." : "{$n} changes from the EPO register are waiting in Approvals ({$first} and others).",
-                'channel' => 'in_app', 'is_read' => false, 'action_url' => '/approvals']);
+            Notifier::push($userId, 'approval', 'EPO update needs your approval',
+                $n === 1 ? "{$first}: the EPO register shows a change. Review and approve it in Approvals." : "{$n} changes from the EPO register are waiting in Approvals ({$first} and others).",
+                '/approvals');
             $sent++;
         }
         ExternalSyncProposal::withoutGlobalScopes()->whereIn('id', $pending->pluck('id'))->update(['notified_at' => now()]);
@@ -51,11 +51,9 @@ class EpoNotifier
         $docket = $project?->docket_number ?? 'A case';
         $date = $p->proposed_date?->format('d M Y');
         $staff = User::withoutGlobalScopes()->whereIn('role', User::FIRM_STAFF_ROLES)->where('status', 'Active')->pluck('id');
-        foreach ($staff as $id) {
-            Notification::create(['user_id' => $id, 'title' => "Grant! {$docket} is granted",
-                'message' => "Congratulations to the team: {$docket} was granted on {$date} (EPO register). Well done everyone.",
-                'channel' => 'in_app', 'is_read' => false, 'action_url' => $project ? "/projects/{$project->id}" : '/projects']);
-        }
+        Notifier::push($staff, 'grant', "Grant! {$docket} is granted",
+            "Congratulations to the team: {$docket} was granted on {$date} (EPO register). Well done everyone.",
+            $project ? "/projects/{$project->id}" : '/projects');
 
         return $staff->count();
     }
@@ -76,8 +74,7 @@ class EpoNotifier
         }
         foreach ($perUser as $userId => $list) {
             $lines = collect($list)->take(5)->map(fn ($i) => "{$i->matter}: {$i->action_required} due {$i->deadline->format('d M')}")->implode('; ');
-            Notification::create(['user_id' => $userId, 'title' => count($list).' deadline(s) need action',
-                'message' => $lines.(count($list) > 5 ? ' and more' : ''), 'channel' => 'in_app', 'is_read' => false, 'action_url' => '/compliance']);
+            Notifier::push($userId, 'deadline', count($list).' deadline(s) need action', $lines.(count($list) > 5 ? ' and more' : ''), '/compliance');
         }
 
         return count($perUser);

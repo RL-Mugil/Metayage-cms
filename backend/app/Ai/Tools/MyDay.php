@@ -4,7 +4,6 @@ namespace App\Ai\Tools;
 
 use App\Ai\Tool;
 use App\Models\ComplianceItem;
-use App\Models\Notification;
 use App\Models\Task;
 use App\Models\User;
 use App\Support\DataAccess;
@@ -49,7 +48,7 @@ class MyDay extends Tool
             'tasks_due_or_overdue' => $tasks->all(),
             "deadlines_next_{$days}_days_on_my_cases" => $deadlines->all(),
             'my_compliance_items' => $compliance->all(),
-            'unread_notifications' => Notification::where('user_id', $user->id)->where('is_read', false)->count(),
+            'unread_notifications' => \Illuminate\Support\Facades\DB::table('ip_notifications')->where('user_id', $user->id)->whereNull('read_at')->count(),
             'finance_access' => DataAccess::canOpenFinance($user),
         ];
     }
