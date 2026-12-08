@@ -32,6 +32,8 @@ use App\Http\Controllers\PatentInvoiceController;
 Route::post('/webhooks/zoho/deletions', [\App\Http\Controllers\ZohoDeletionWebhookController::class, 'receive'])->middleware('throttle:120,1');
 // Liveness/readiness probe for the uptime monitor (reports ok/fail only).
 Route::get('/health', \App\Http\Controllers\HealthController::class)->middleware('throttle:120,1');
+// Browser errors from pages with no logged-in user (e.g. the login page). Tight limits; see ClientErrorController::storePublic.
+Route::post('/client-errors/public', [\App\Http\Controllers\ClientErrorController::class, 'storePublic'])->middleware('throttle:5,1,post-client-errors-public');
 // Public marketing-site enquiry form (CORS-limited to myipstrategy.com, see config/cors.php).
 Route::post('/public/contact', [\App\Http\Controllers\PublicContactController::class, 'store'])->middleware(['throttle:public-contact', 'throttle:5,1,post-public-contact']);
 Route::prefix('public/cpi')->group(function () {
@@ -104,6 +106,8 @@ Route::post('/logout', [AuthController::class, 'logout'])
 
 Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(function () {
     Route::get('/me', [AuthController::class, 'me']);
+    Route::post('/session/ping', fn () => response()->noContent());
+    Route::post('/client-errors', [\App\Http\Controllers\ClientErrorController::class, 'store'])->middleware('throttle:20,1,post-client-errors');
     Route::get('/users', [AuthController::class, 'users']);
     Route::put('/users/{id}/reset-password', [\App\Http\Controllers\SettingsController::class, 'resetUserPassword']);
 

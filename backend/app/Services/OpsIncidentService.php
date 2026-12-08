@@ -98,7 +98,7 @@ class OpsIncidentService
     /** Resolve app problems that have not repeated for their quiet period, then send ONE recovery email for any that had been reported. */
     public function sweep(): int
     {
-        $stale = OpsIncident::where('status', 'open')->where('source', 'app')->where('quiet_minutes', '>', 0)->get()
+        $stale = OpsIncident::where('status', 'open')->whereIn('source', ['app', 'frontend'])->where('quiet_minutes', '>', 0)->get()
             ->filter(fn (OpsIncident $i) => $i->last_seen_at->lt(now()->subMinutes($i->quiet_minutes)));
         $stale->each(fn (OpsIncident $i) => $i->update(['status' => 'resolved', 'resolved_at' => now()]));
         $this->mailRecoveries($stale);

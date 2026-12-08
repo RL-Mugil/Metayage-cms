@@ -21,6 +21,7 @@ return Application::configure(basePath: dirname(__DIR__))
         // Runs before route middleware, so an old /reports?verify=CODE link reaches the public page instead of the login.
         $middleware->web(prepend: [\App\Http\Middleware\RedirectReportVerify::class]);
         $middleware->web(append: [
+            \App\Http\Middleware\EnforceIdleTimeout::class,
             \App\Http\Middleware\HandleInertiaRequests::class,
             \App\Http\Middleware\RestrictClientPages::class,
             \App\Http\Middleware\EnforceMaintenanceMode::class,
@@ -30,6 +31,7 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
         $middleware->api(append: [
             \App\Http\Middleware\RestrictConnectorTokens::class,
+            \App\Http\Middleware\EnforceIdleTimeout::class,
             \App\Http\Middleware\EnsureUserIsActive::class,
             \App\Http\Middleware\EnsureClientPortalEnabled::class,
             \App\Http\Middleware\ClientApiAccess::class,

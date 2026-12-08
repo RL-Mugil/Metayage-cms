@@ -14,6 +14,7 @@ import { toast } from "sonner";
 import { Toaster } from "@/components/ui/sonner";
 import { AiChatWidget } from "@/components/ai/ai-chat-widget";
 import echo from "@/lib/echo";
+import { IdleLogoutGuard } from "@/components/idle-logout-guard";
 import { CommandPalette } from "@/components/command-palette";
 import { GuidedTour, TourRestartIcon } from "@/components/guided-tour";
 
@@ -337,6 +338,7 @@ export default function AppLayout({ children }: Props) {
       </div>
 
       <AiChatWidget />
+      <IdleLogoutGuard />
       <GuidedTour pageKey={currentPath} userKey={tourUserKey} request={tourRequest} />
 
       {/* ── Help / keyboard shortcuts modal ── */}

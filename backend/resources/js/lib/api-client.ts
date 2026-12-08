@@ -466,7 +466,11 @@ export const api = {
       ...options, headers, credentials: 'same-origin',
     })
     if (!response.ok) {
-      if (response.status === 401) { window.location.href = '/login'; return null as unknown as T }
+      if (response.status === 401) {
+        const body = await response.clone().json().catch(() => ({})) as { reason?: string }
+        window.location.href = body.reason === 'idle' ? '/login?reason=idle' : '/login'
+        return null as unknown as T
+      }
       if (response.status === 503) {
         const body = await response.clone().json().catch(() => ({})) as { maintenance?: boolean }
         // Maintenance mode was switched on while this tab was open: reload to show the maintenance page.

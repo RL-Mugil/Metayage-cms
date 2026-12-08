@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { IdleLogoutGuard } from "@/components/idle-logout-guard";
 import { useState } from "react";
 import { Link, usePage } from "@inertiajs/react";
 import {
@@ -187,6 +188,7 @@ export default function PayrollPortalLayout({ children }: Props) {
           </div>
         </header>
         <main className="flex-1 min-w-0">{children}</main>
+        <IdleLogoutGuard />
       </div>
     </div>
   );

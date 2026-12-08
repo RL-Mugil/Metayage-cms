@@ -34,6 +34,9 @@ return [
 
     'lifetime' => (int) env('SESSION_LIFETIME', 120),
 
+    // Minutes of no real activity after which a logged-in browser session is ended (0 disables). See EnforceIdleTimeout.
+    'idle_minutes' => (int) env('SESSION_IDLE_MINUTES', 5),
+
     'expire_on_close' => env('SESSION_EXPIRE_ON_CLOSE', false),
 
     /*
