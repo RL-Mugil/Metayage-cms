@@ -82,6 +82,8 @@ Route::middleware(['auth', 'firm.context'])->group(function () {
     Route::get('/my-integrations', fn () => Inertia::render('MyIntegrations'))->name('my-integrations');
     Route::get('/staff-users', fn () => Inertia::render('StaffUsers'))->name('staff-users');
     Route::get('/audit-logs', fn () => Inertia::render('AuditLogs'))->name('audit-logs');
+    Route::get('/analytics/turnaround', fn () => Inertia::render('Turnaround'))->middleware('can:view-client-intelligence')->name('analytics-turnaround');
+    Route::get('/client-tips', fn () => Inertia::render('ClientTips'))->middleware('can:view-client-intelligence')->name('client-tips');
     Route::get('/error-log', fn () => Inertia::render('ErrorLog'))->middleware('can:manage-site')->name('error-log');
     Route::get('/beta-readiness', fn () => Inertia::render('BetaReadiness'))->middleware('can:manage-site')->name('beta-readiness');
     Route::get('/server-workspace', fn () => Inertia::render('ServerWorkspace'))->middleware('can:manage-site')->name('server-workspace');

@@ -66,7 +66,7 @@ class NotifyDocketDeadlinesCommand extends Command
                     . ($d->legal_basis ? "({$d->legal_basis}) " : '')
                     . "Due {$d->due_date->format('d-m-Y')}"),
                 $d->project_id ? "/projects/{$d->project_id}" : null,
-                ['deadline_id' => $d->id, 'days_remaining' => $days]
+                ['deadline_id' => $d->id, 'days_remaining' => $days, 'urgent' => true]
             );
             $sent++;
         }
@@ -98,7 +98,7 @@ class NotifyDocketDeadlinesCommand extends Command
                     . "Was due {$d->due_date->format('d-m-Y')}"
                     . ($d->extended_due_date ? " — outer limit {$d->extended_due_date->format('d-m-Y')}" : '')),
                 $d->project_id ? "/projects/{$d->project_id}" : null,
-                ['deadline_id' => $d->id, 'days_overdue' => $daysOver]
+                ['deadline_id' => $d->id, 'days_overdue' => $daysOver, 'urgent' => true]
             );
             $sent++;
         }

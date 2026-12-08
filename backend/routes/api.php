@@ -311,6 +311,7 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::post('/finance/costs/assign', [\App\Http\Controllers\MatterCostController::class, 'assign']);
     Route::get('/finance/time-cost-rates', [\App\Http\Controllers\MatterCostController::class, 'rates']);
     Route::put('/finance/time-cost-rates', [\App\Http\Controllers\MatterCostController::class, 'saveRates']);
+    Route::get('/finance/profitability/trends', [\App\Http\Controllers\ProfitabilityController::class, 'trends'])->middleware('throttle:60,1,get-finance-profitability-trends')->middleware('read.cache:60');
     Route::get('/finance/profitability', [\App\Http\Controllers\ProfitabilityController::class, 'index'])->middleware('throttle:60,1,get-finance-profitability')->middleware('read.cache:60');
     // Collections: payment reminders (drafted daily, sent after approval), client pause, settings, follow-up history.
     Route::get('/collections/reminders', [\App\Http\Controllers\CollectionReminderController::class, 'index']);
@@ -690,6 +691,19 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::middleware('can:manage-site')->group(function () {
         Route::get('/ops-incidents', [\App\Http\Controllers\OpsIncidentController::class, 'index']);
         Route::post('/ops-incidents/{id}/resolve', [\App\Http\Controllers\OpsIncidentController::class, 'resolve'])->whereNumber('id');
+    });
+
+    // Client messages drafted from the docket (staff only; clients never see drafts)
+    Route::middleware('can:view-client-intelligence')->group(function () {
+        Route::get('/client-tips', [\App\Http\Controllers\ClientTipController::class, 'index']);
+        Route::put('/client-tips/{id}', [\App\Http\Controllers\ClientTipController::class, 'update'])->whereNumber('id');
+        Route::post('/client-tips/{id}/approve', [\App\Http\Controllers\ClientTipController::class, 'approve'])->whereNumber('id');
+        Route::post('/client-tips/{id}/dismiss', [\App\Http\Controllers\ClientTipController::class, 'dismiss'])->whereNumber('id');
+    });
+
+    // Analytics read models (staff only)
+    Route::middleware('can:view-client-intelligence')->group(function () {
+        Route::get('/analytics/turnaround', [\App\Http\Controllers\AnalyticsController::class, 'turnaround']);
     });
 
     // Recycle Bin

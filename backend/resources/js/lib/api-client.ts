@@ -397,8 +397,13 @@ export interface TeamInsights {
   heatmap: { start: string; days: Record<string, number>; overdue: number }
   leaderboard: Array<{ user_id: number; name: string; stages: number; deadlines: number; score: number }> | null
 }
+export interface ClientTipRow { id: number; client_id: number; rule: string; window_days: number; title: string; body: string; status: string; created_at: string; client?: { company_name?: string | null; legal_name?: string | null; client_code?: string | null } }
+export interface TurnaroundRow { office: string; service_code: string; stage: string; samples: number; median_days: string; p25_days: string; p75_days: string; p90_days: string; planned_days: string | null }
+export interface TurnaroundData { data: TurnaroundRow[]; min_samples: number; window_months: number; computed_at: string | null; quality: { completed_stages: number; usable_stages: number; usable_pct: number } }
 export interface SavedViewRow { id: number; name: string; filters: Record<string, unknown> }
-export interface NotificationChannelPrefs { categories: Record<string, string>; channels: Record<string, 'in_app' | 'email' | 'both' | 'off'> }
+export type NotificationChannelChoice = 'in_app' | 'email' | 'both' | 'digest' | 'off'
+export interface QuietHours { enabled: boolean; start: string; end: string }
+export interface NotificationChannelPrefs { categories: Record<string, string>; channels: Record<string, NotificationChannelChoice>; quiet_hours: QuietHours; timezone: string }
 
 /** Six-month KPI trend lines (oldest first). */
 export interface DashboardTrends {
@@ -525,8 +530,8 @@ export const api = {
   },
   async deleteSavedView(id: number): Promise<{ ok: boolean }> { return this.request(`/saved-views/${id}`, { method: 'DELETE' }) },
   async getNotificationChannels(): Promise<NotificationChannelPrefs> { return this.request('/settings/notification-channels') },
-  async updateNotificationChannels(channels: Record<string, string>): Promise<NotificationChannelPrefs> {
-    return this.request('/settings/notification-channels', { method: 'PUT', body: JSON.stringify({ channels }) })
+  async updateNotificationChannels(change: { channels?: Record<string, string>; quiet_hours?: Partial<QuietHours> }): Promise<NotificationChannelPrefs> {
+    return this.request('/settings/notification-channels', { method: 'PUT', body: JSON.stringify(change) })
   },
   async getDashboardQuoted(): Promise<any[]> { return this.request('/dashboard/drill/quoted') },
   async getDashboardTrends(): Promise<DashboardTrends> { return this.request('/dashboard/trends') },
@@ -1351,6 +1356,11 @@ export const api = {
     const query = params ? '?' + params.toString() : ''
     return this.request(`/audit-logs${query}`)
   },
+  async getTurnaround(office?: string): Promise<TurnaroundData> { return this.request(`/analytics/turnaround${office ? '?office=' + encodeURIComponent(office) : ''}`) },
+  async getClientTips(status: string): Promise<{ data: ClientTipRow[]; counts: Record<string, number> }> { return this.request(`/client-tips?status=${status}`) },
+  async updateClientTip(id: number, body: { title: string; body: string }): Promise<ClientTipRow> { return this.request(`/client-tips/${id}`, { method: 'PUT', body: JSON.stringify(body) }) },
+  async approveClientTip(id: number): Promise<ClientTipRow> { return this.request(`/client-tips/${id}/approve`, { method: 'POST' }) },
+  async dismissClientTip(id: number): Promise<ClientTipRow> { return this.request(`/client-tips/${id}/dismiss`, { method: 'POST' }) },
   async getOpsIncidents(params?: URLSearchParams): Promise<PaginatedResponse<OpsIncidentRow> & { summary?: OpsIncidentSummary }> {
     return this.request(`/ops-incidents${params ? '?' + params.toString() : ''}`)
   },

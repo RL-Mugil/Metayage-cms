@@ -143,15 +143,8 @@ class PortalController extends Controller
             'portal_enabled'    => true,
         ]);
 
-        DB::table('ip_notifications')->insert([
-            'user_id'     => $request->user()->id,
-            'type'        => 'portal_invite',
-            'title'       => 'Portal invitations sent',
-            'description' => "Invitations recorded for {$count} inactive clients",
-            'meta'        => json_encode(['count' => $count]),
-            'created_at'  => now(),
-            'updated_at'  => now(),
-        ]);
+        \App\Support\Notifier::push($request->user()->id, 'portal_invite', 'Portal invitations sent',
+            "Invitations recorded for {$count} inactive clients", null, ['count' => $count]);
 
         return response()->json(['ok' => true, 'invited' => $count]);
     }
@@ -183,15 +176,9 @@ class PortalController extends Controller
             'password'    => $validated['password'],
         ], $request->user(), $request->ip(), $request->userAgent());
 
-        DB::table('ip_notifications')->insert([
-            'user_id'     => $request->user()->id,
-            'type'        => 'portal_invite',
-            'title'       => 'Client portal created',
-            'description' => "Created by {$request->user()->name} for {$companyName} ({$row['email']})",
-            'meta'        => json_encode(['client_id' => $client->id, 'email' => $row['email']]),
-            'created_at'  => now(),
-            'updated_at'  => now(),
-        ]);
+        \App\Support\Notifier::push($request->user()->id, 'portal_invite', 'Client portal created',
+            "Created by {$request->user()->name} for {$companyName} ({$row['email']})", null,
+            ['client_id' => $client->id, 'email' => $row['email']]);
 
         return response()->json([
             'ok'             => true,

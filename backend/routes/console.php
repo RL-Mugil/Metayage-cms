@@ -18,6 +18,15 @@ Schedule::command('docket:notify-deadlines')->dailyAt('08:30');
 // profile's timezone, frequency and idempotency period itself.
 Schedule::command('reminders:send-docket-digests')->everyFiveMinutes()->withoutOverlapping()->onOneServer();
 
+// Nightly analytics window (after the 04:45 prune): benchmarks from the firm's own stage history.
+Schedule::command('analytics:turnaround')->dailyAt('04:50')->timezone('Asia/Kolkata')->withoutOverlapping(30)->onOneServer();
+
+// Draft proactive client messages from the docket; staff review them before anything is sent.
+Schedule::command('tips:generate')->dailyAt('07:30')->timezone('Asia/Kolkata')->withoutOverlapping()->onOneServer();
+
+// Alerts and email copies held back by someone's quiet hours go out when the window ends.
+Schedule::command('notifications:release-deferred')->everyFiveMinutes()->withoutOverlapping()->onOneServer();
+
 // Keep the compliance read model aligned with projects, statutory docket rules,
 // patent lifecycle deadlines, trademark matters, and renewal schedules.
 Schedule::command('renewals:sync-calendars')->dailyAt('04:40')->timezone('Asia/Kolkata')->withoutOverlapping(30)->onOneServer();

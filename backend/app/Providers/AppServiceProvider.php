@@ -229,6 +229,8 @@ class AppServiceProvider extends ServiceProvider
             }
         });
         Gate::define('manage-site', fn (User $user): bool => $user->role === 'super_admin');
+        // Client health scores, forecasts and client-facing drafts: partners and managers only, never clients.
+        Gate::define('view-client-intelligence', fn (User $user): bool => in_array($user->role, ['super_admin', 'partner', 'director', 'manager'], true));
         Gate::define('approve-deadline-rules', fn (User $user): bool => in_array($user->role, ['super_admin', 'partner'], true));
         Gate::define('review-docket-deadline', fn (User $user, Project $project): bool =>
             in_array($user->role, ['super_admin', 'partner'], true)
