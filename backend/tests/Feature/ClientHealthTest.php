@@ -74,7 +74,7 @@ class ClientHealthTest extends TestCase
         $c = $this->client('803M');
         $this->invoice($c, 20, 30, 0);
         $staff = $this->user('partner', 'p@ch.test');
-        $approval = Approval::create(['requester_id' => $staff->id, 'approver_id' => $staff->id, 'client_id' => $c->id, 'type' => 'client', 'title' => 'Approve quote', 'status' => 'Pending']);
+        $approval = Approval::create(['requester_id' => $staff->id, 'approver_id' => $staff->id, 'client_id' => $c->id, 'type' => 'client', 'subject_type' => 'Quote', 'subject_id' => 1, 'title' => 'Approve quote', 'status' => 'Pending']);
         DB::table('approvals')->where('id', $approval->id)->update(['created_at' => now()->subDays(30)]);
 
         app(ClientHealth::class)->refresh();
