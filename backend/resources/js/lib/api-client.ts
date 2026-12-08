@@ -398,6 +398,11 @@ export interface TeamInsights {
   leaderboard: Array<{ user_id: number; name: string; stages: number; deadlines: number; score: number }> | null
 }
 export interface ClientTipRow { id: number; client_id: number; rule: string; window_days: number; title: string; body: string; status: string; created_at: string; client?: { company_name?: string | null; legal_name?: string | null; client_code?: string | null } }
+export interface SkillDef { id: number; category: string; code: string; name: string }
+export interface PersonSkillRow { skill_id: number; name: string; category: string; level: number; source: 'self' | 'manager' | 'derived'; verified: boolean }
+export interface MySkillsData { skills: PersonSkillRow[]; evidence: { skill_id: number; name: string; category: string; matters: number; hours: string; last_worked_on: string | null }[] }
+export interface SkillPerson { type: 'user' | 'contractor'; id: number; name: string; role: string; skills: PersonSkillRow[] }
+export interface SkillPeopleData { people: SkillPerson[]; consultants: SkillPerson[] }
 export interface ForecastItem { invoice_id: number; invoice_uin: string | null; invoice_date: string | null; client_id: number; client_code: string | null; company_name: string | null; legal_name: string | null; amount_inr: string; due_on: string; predicted_date: string; slow_date: string; probability_late: string; confidence: string; basis: string; sample_size: number; promise_broken: boolean | number; priority: string }
 export interface CollectionsForecastData { items: ForecastItem[]; inflow: Record<string, number>; totals: { open_amount: number; overdue_amount: number; likely_late_amount: number; broken_promises: number }; computed_at: string | null }
 export interface ClientHealthRow { client_id: number; client_code: string | null; company_name: string | null; legal_name: string | null; score: number; previous_score: number | null; components: Record<string, number | null>; at_risk: boolean | number; growth_opportunity: boolean | number; reasons: string[]; computed_at: string }
@@ -1359,6 +1364,20 @@ export const api = {
   async getAuditLogs(params?: URLSearchParams): Promise<PaginatedResponse<AuditLog>> {
     const query = params ? '?' + params.toString() : ''
     return this.request(`/audit-logs${query}`)
+  },
+  async getSkillCatalog(): Promise<{ skills: Record<string, SkillDef[]> }> { return this.request('/skills') },
+  async getMySkills(): Promise<MySkillsData> { return this.request('/skills/mine') },
+  async saveMySkills(skills: { skill_id: number; level: number }[]): Promise<MySkillsData> { return this.request('/skills/mine', { method: 'PUT', body: JSON.stringify({ skills }) }) },
+  async getSkillPeople(): Promise<SkillPeopleData> { return this.request('/skills/people') },
+  async setPersonSkills(type: 'user' | 'contractor', id: number, skills: { skill_id: number; level: number }[]): Promise<SkillPeopleData> {
+    return this.request(`/skills/people/${type}/${id}`, { method: 'PUT', body: JSON.stringify({ skills }) })
+  },
+  async importSkills(file: File): Promise<{ imported: number; errors: string[] }> {
+    const formData = new FormData(); formData.append('file', file)
+    const response = await fetch('/api/skills/import', { method: 'POST', headers: { 'X-XSRF-TOKEN': getCsrfToken(), Accept: 'application/json' }, credentials: 'same-origin', body: formData })
+    const body = await response.json().catch(() => ({})) as { message?: string; imported?: number; errors?: string[] }
+    if (!response.ok) throw new Error(body.message || 'Import failed')
+    return body as { imported: number; errors: string[] }
   },
   async getCollectionsForecast(): Promise<CollectionsForecastData> { return this.request('/analytics/collections-forecast') },
   async getClientHealth(): Promise<ClientHealthData> { return this.request('/analytics/client-health') },

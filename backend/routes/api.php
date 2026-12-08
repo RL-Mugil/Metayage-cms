@@ -701,6 +701,18 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
         Route::post('/client-tips/{id}/dismiss', [\App\Http\Controllers\ClientTipController::class, 'dismiss'])->whereNumber('id');
     });
 
+    // Skills (own entry for all firm staff; team view, verification and import for managers and HR)
+    Route::middleware('can:use-skills')->group(function () {
+        Route::get('/skills', [\App\Http\Controllers\SkillController::class, 'catalog']);
+        Route::get('/skills/mine', [\App\Http\Controllers\SkillController::class, 'mine']);
+        Route::put('/skills/mine', [\App\Http\Controllers\SkillController::class, 'saveMine']);
+    });
+    Route::middleware('can:manage-skills')->group(function () {
+        Route::get('/skills/people', [\App\Http\Controllers\SkillController::class, 'people']);
+        Route::put('/skills/people/{type}/{id}', [\App\Http\Controllers\SkillController::class, 'setPerson'])->whereNumber('id');
+        Route::post('/skills/import', [\App\Http\Controllers\SkillController::class, 'import'])->middleware('throttle:10,1');
+    });
+
     // Analytics read models (staff only)
     Route::get('/analytics/collections-forecast', [\App\Http\Controllers\AnalyticsController::class, 'collectionsForecast']);
     Route::middleware('can:view-client-intelligence')->group(function () {

@@ -157,6 +157,7 @@ const groups = [
       { to: "/compliance", title: "Compliance", icon: ShieldCheck },
       { to: "/audit-logs", title: "Audit Log", icon: ShieldCheck, roles: ["super_admin", "partner"] },
       { to: "/analytics/turnaround", title: "Office Turnaround", icon: BarChart3, roles: ["super_admin", "partner", "director", "manager"] },
+      { to: "/skills", title: "Skills", icon: Star, roles: ["super_admin", "partner", "director", "manager", "hr", "finance", "associate", "paralegal", "galvanizer"] },
       { to: "/analytics/client-health", title: "Client Health", icon: Star, roles: ["super_admin", "partner", "director", "manager"] },
       { to: "/client-tips", title: "Client Messages", icon: Layers, roles: ["super_admin", "partner", "director", "manager"] },
       { to: "/error-log", title: "Error Log", icon: Bug, roles: ["super_admin"] },

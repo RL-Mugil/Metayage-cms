@@ -26,6 +26,9 @@ Schedule::command('analytics:client-health')->dailyAt('05:10')->timezone('Asia/K
 // Nightly analytics window (after the 04:45 prune): benchmarks from the firm's own stage history.
 Schedule::command('analytics:turnaround')->dailyAt('04:50')->timezone('Asia/Kolkata')->withoutOverlapping(30)->onOneServer();
 
+// Learn who has handled what from past matters (suggested levels only; set levels are never overwritten).
+Schedule::command('skills:sync --derive')->dailyAt('05:20')->timezone('Asia/Kolkata')->withoutOverlapping(30)->onOneServer();
+
 // Draft proactive client messages from the docket; staff review them before anything is sent.
 Schedule::command('tips:generate')->dailyAt('07:30')->timezone('Asia/Kolkata')->withoutOverlapping()->onOneServer();
 
