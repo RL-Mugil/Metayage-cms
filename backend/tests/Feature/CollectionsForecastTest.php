@@ -104,7 +104,7 @@ class CollectionsForecastTest extends TestCase
         $this->assertEquals(1.0, $rows[$overdue->id]['probability_late']);
         $this->assertGreaterThanOrEqual(now()->toDateString(), $rows[$overdue->id]['predicted_date']);   // never predicted in the past
         $this->assertGreaterThan(0, $rows[$overdue->id]['priority']);
-        $this->assertLessThan($rows[$current->id]['priority'], $rows[$current->id]['priority'] + 1);
+        $this->assertGreaterThan(0, $rows[$current->id]['priority']);
     }
 
     public function test_a_broken_promise_is_flagged_and_a_future_promise_sets_the_date(): void

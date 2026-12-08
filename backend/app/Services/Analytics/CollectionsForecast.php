@@ -120,7 +120,8 @@ class CollectionsForecast
                 $slow = $slow->lt($promised) ? $promised : $slow;
                 $basis = 'promise';
             }
-            $confidence = $n >= 8 && $pick && $pick['basis'] === 'client' ? 'high' : ($n >= self::MIN_CLIENT_SAMPLES ? 'medium' : 'low');
+            // Only the client's own history earns more than low confidence.
+            $confidence = ($pick && $pick['basis'] === 'client') ? ($n >= 8 ? 'high' : 'medium') : 'low';
 
             $rows->push([
                 'patent_invoice_in_id' => $inv->id, 'client_id' => $inv->client_id, 'amount_inr' => $open['amount'],

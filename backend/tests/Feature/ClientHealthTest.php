@@ -43,7 +43,7 @@ class ClientHealthTest extends TestCase
         $w = ['payment' => 30, 'responsiveness' => 20, 'satisfaction' => 20, 'engagement' => 15, 'volume' => 15];
 
         $this->assertSame(80, ClientHealth::combine(['payment' => 80, 'responsiveness' => null, 'satisfaction' => null, 'engagement' => null, 'volume' => null], $w));
-        $this->assertSame(70, ClientHealth::combine(['payment' => 100, 'responsiveness' => 50, 'satisfaction' => null, 'engagement' => null, 'volume' => null], $w));   // (3000+1000)/50 = 80? see below
+        $this->assertSame(80, ClientHealth::combine(['payment' => 100, 'responsiveness' => 50, 'satisfaction' => null, 'engagement' => null, 'volume' => null], $w));   // (100x30 + 50x20) / 50
         $this->assertNull(ClientHealth::combine(['payment' => null], $w));
     }
 
@@ -74,7 +74,7 @@ class ClientHealthTest extends TestCase
         $c = $this->client('803M');
         $this->invoice($c, 20, 30, 0);
         $staff = $this->user('partner', 'p@ch.test');
-        $approval = Approval::create(['requester_id' => $staff->id, 'client_id' => $c->id, 'type' => 'client', 'title' => 'Approve quote', 'status' => 'Pending']);
+        $approval = Approval::create(['requester_id' => $staff->id, 'approver_id' => $staff->id, 'client_id' => $c->id, 'type' => 'client', 'title' => 'Approve quote', 'status' => 'Pending']);
         DB::table('approvals')->where('id', $approval->id)->update(['created_at' => now()->subDays(30)]);
 
         app(ClientHealth::class)->refresh();
