@@ -398,6 +398,9 @@ export interface TeamInsights {
   leaderboard: Array<{ user_id: number; name: string; stages: number; deadlines: number; score: number }> | null
 }
 export interface ClientTipRow { id: number; client_id: number; rule: string; window_days: number; title: string; body: string; status: string; created_at: string; client?: { company_name?: string | null; legal_name?: string | null; client_code?: string | null } }
+export interface CapacityWeek { week_start: string; capacity_hours: number; task_hours: number; deadline_hours: number; demand_hours: number; utilization: number; leave_days: number }
+export interface CapacityPerson { user_id: number; name: string; role: string | null; overloaded: boolean; weeks: CapacityWeek[] }
+export interface CapacityData { people: CapacityPerson[]; weeks: string[]; team: { capacity_hours: number; demand_hours: number; utilization: number; people_short: number; weeks: number }; overload_over: number; computed_at: string | null }
 export interface SkillDef { id: number; category: string; code: string; name: string }
 export interface PersonSkillRow { skill_id: number; name: string; category: string; level: number; source: 'self' | 'manager' | 'derived'; verified: boolean }
 export interface MySkillsData { skills: PersonSkillRow[]; evidence: { skill_id: number; name: string; category: string; matters: number; hours: string; last_worked_on: string | null }[] }
@@ -1365,6 +1368,8 @@ export const api = {
     const query = params ? '?' + params.toString() : ''
     return this.request(`/audit-logs${query}`)
   },
+  async getCapacity(): Promise<CapacityData> { return this.request('/analytics/capacity') },
+  async setWeeklyHours(userId: number, hours: number | null): Promise<{ ok: boolean }> { return this.request(`/analytics/capacity/people/${userId}`, { method: 'PUT', body: JSON.stringify({ weekly_capacity_hours: hours }) }) },
   async getSkillCatalog(): Promise<{ skills: Record<string, SkillDef[]> }> { return this.request('/skills') },
   async getMySkills(): Promise<MySkillsData> { return this.request('/skills/mine') },
   async saveMySkills(skills: { skill_id: number; level: number }[]): Promise<MySkillsData> { return this.request('/skills/mine', { method: 'PUT', body: JSON.stringify({ skills }) }) },

@@ -2,7 +2,9 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\Analytics\CapacityForecast;
 use App\Support\DataAccess;
+use Carbon\CarbonImmutable;
 use App\Services\Analytics\TurnaroundBenchmarks;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -77,5 +79,43 @@ class AnalyticsController extends Controller
             'weights' => config('client_health.weights'),
             'computed_at' => $rows->max('computed_at'),
         ]);
+    }
+
+    /** Forecast workload against available hours per person for the coming weeks (managers and partners). */
+    public function capacity(Request $request): JsonResponse
+    {
+        $rows = DB::table('analytics_capacity_weekly')->orderBy('week_start')->get();
+        $names = DB::table('users')->whereIn('id', $rows->pluck('user_id')->unique())->pluck('name', 'id');
+        $roles = DB::table('users')->whereIn('id', $rows->pluck('user_id')->unique())->pluck('role', 'id');
+        $summary = CapacityForecast::summarize($rows);
+
+        $people = $rows->groupBy('user_id')->map(fn ($weeks, $uid) => [
+            'user_id' => (int) $uid, 'name' => $names[$uid] ?? 'User '.$uid, 'role' => $roles[$uid] ?? null,
+            'overloaded' => isset($summary['overloaded'][(int) $uid]),
+            'weeks' => $weeks->map(fn ($w) => [
+                'week_start' => $w->week_start, 'capacity_hours' => (float) $w->capacity_hours, 'task_hours' => (float) $w->task_hours,
+                'deadline_hours' => (float) $w->deadline_hours, 'demand_hours' => (float) $w->demand_hours, 'utilization' => (int) $w->utilization, 'leave_days' => (int) $w->leave_days,
+            ])->values(),
+        ])->sortByDesc(fn ($p) => max(array_column($p['weeks']->all(), 'utilization') ?: [0]))->values();
+
+        return response()->json([
+            'people' => $people,
+            'weeks' => $rows->pluck('week_start')->unique()->values(),
+            'team' => $summary['team'],
+            'overload_over' => config('capacity.overload_over'),
+            'computed_at' => DB::table('analytics_capacity_weekly')->max('computed_at'),
+        ]);
+    }
+
+    /** Set how many hours a week someone works (part-time staff). Needs an employee record. */
+    public function setCapacityHours(Request $request, int $userId): JsonResponse
+    {
+        $data = $request->validate(['weekly_capacity_hours' => 'nullable|numeric|min:1|max:80']);
+        $updated = DB::table('employees')->where('user_id', $userId)->update(['weekly_capacity_hours' => $data['weekly_capacity_hours'] ?? null, 'updated_at' => now()]);
+        abort_unless($updated, 422, 'This person has no employee record, so their weekly hours cannot be set.');
+        \App\Models\AuditLog::create(['user_id' => $request->user()->id, 'action' => 'update', 'subject_type' => 'WeeklyCapacity', 'subject_id' => $userId,
+            'metadata' => ['weekly_capacity_hours' => $data['weekly_capacity_hours'] ?? null], 'ip_address' => $request->ip(), 'user_agent' => $request->userAgent()]);
+
+        return response()->json(['ok' => true]);
     }
 }

@@ -29,6 +29,9 @@ Schedule::command('analytics:turnaround')->dailyAt('04:50')->timezone('Asia/Kolk
 // Learn who has handled what from past matters (suggested levels only; set levels are never overwritten).
 Schedule::command('skills:sync --derive')->dailyAt('05:20')->timezone('Asia/Kolkata')->withoutOverlapping(30)->onOneServer();
 
+// Forecast workload against available hours (after the skills job at 05:20).
+Schedule::command('analytics:capacity-forecast')->dailyAt('05:30')->timezone('Asia/Kolkata')->withoutOverlapping(30)->onOneServer();
+
 // Draft proactive client messages from the docket; staff review them before anything is sent.
 Schedule::command('tips:generate')->dailyAt('07:30')->timezone('Asia/Kolkata')->withoutOverlapping()->onOneServer();
 
