@@ -28,7 +28,7 @@ class UsdCurrencyGateTest extends TestCase
             'project_type' => 'Patent', 'patent_office_code' => 'US', 'service_code' => 'PRD', 'status' => 'Open']);
 
         return PatentInvoiceIn::create(['type' => 'invoice', 'status' => 'Sent', 'client_id' => $client->id, 'project_id' => $project->id, 'docket_number' => $project->docket_number,
-            'invoice_uin' => "INV-{$code}", 'invoice_date' => now()->toDateString(), 'due_date' => now()->addDays(10)->toDateString(), 'currency' => $currency,
+            'invoice_uin' => "INV-{$code}", 'payment_status' => 'Pending', 'invoice_date' => now()->toDateString(), 'due_date' => now()->addDays(10)->toDateString(), 'currency' => $currency,
             'invoice_amount' => $amount, 'balance_due' => $amount, 'exchange_rate' => $rate, 'total_bcy' => round($amount * $rate, 2), 'source' => 'portal']);
     }
 
