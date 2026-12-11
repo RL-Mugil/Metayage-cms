@@ -11,6 +11,14 @@ class IdleTimeoutAndClientErrorTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        // The migration that switches idle sign-out off stores a saved value; these tests exercise the config default.
+        \Illuminate\Support\Facades\DB::table('system_settings')->where('key', 'idle_timeout_minutes')->delete();
+        \Illuminate\Support\Facades\Cache::forget('idle_timeout_setting');
+    }
+
     private function staff(): User
     {
         return User::factory()->create(['role' => 'manager', 'status' => 'Active']);
