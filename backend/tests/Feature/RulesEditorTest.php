@@ -226,13 +226,13 @@ class RulesEditorTest extends TestCase
         $this->postJson('/api/rules-editor/calendars/'.$gb->id.'/approve')->assertOk();
         $this->assertSame(5, RenewalCalendar::configFor('GB')['first']);
 
-        $this->postJson('/api/rules-editor/calendars', ['office' => 'za'] + $body)->assertCreated();
-        $this->assertNull(RenewalCalendar::configFor('ZA'), 'a draft calendar is not used');
-        $zaId = RenewalCalendar::where('office', 'ZA')->value('id');
+        $this->postJson('/api/rules-editor/calendars', ['office' => 'mx'] + $body)->assertCreated();
+        $this->assertNull(RenewalCalendar::configFor('MX'), 'a draft calendar is not used');
+        $mxId = RenewalCalendar::where('office', 'MX')->value('id');
         Sanctum::actingAs($a);
-        $this->postJson('/api/rules-editor/calendars/'.$zaId.'/approve')->assertOk();
-        $app = $this->aCase('ZA', 'CPT', ['filing_date' => Carbon::today()->subYear()->toDateString()])->patentApplication;
-        DocketRules::generateCalendarRenewals($app, 'ZA');
+        $this->postJson('/api/rules-editor/calendars/'.$mxId.'/approve')->assertOk();
+        $app = $this->aCase('MX', 'CPT', ['filing_date' => Carbon::today()->subYear()->toDateString()])->patentApplication;
+        DocketRules::generateCalendarRenewals($app, 'MX');
         $this->assertSame(Carbon::today()->addYears(4)->toDateString(), $app->renewals()->where('renewal_year', 5)->first()->due_date->toDateString());
     }
 
