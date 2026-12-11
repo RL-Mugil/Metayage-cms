@@ -174,9 +174,18 @@ class RenewalActionController extends Controller
             $profFee = $totals['professional_fee'];
             $currency = $totals['currency'];
 
+            // A foreign (Y) client is always billed in USD as an export of services: no GST, the forex line, the frozen rate.
+            $export = null;
+            if ($client->isForeign()) {
+                $export = \App\Support\UsdBilling::renewalDocument($govtFee, $profFee, $currency);
+                if (! $export) {
+                    throw \Illuminate\Validation\ValidationException::withMessages(['years' => "This renewal is priced in {$currency}; staff will raise the USD document for you."]);
+                }
+            }
+
             // Quote-first billing: the client's approval raises a proforma; the tax invoice follows payment.
             $docType = \App\Services\QuoteFirst::applies($client->id) ? 'quote' : 'invoice';
-            $invoice = PatentInvoiceIn::create([
+            $invoice = PatentInvoiceIn::create(($export ?? []) + [
                 'type'                 => $docType,
                 'status'               => 'Sent',
                 'payment_status'       => 'Pending',
@@ -279,8 +288,22 @@ class RenewalActionController extends Controller
         $totals = $this->renewalTotals((string) ($project?->patent_office_code ?: $application->jurisdiction), $client->fee_entity_tier, collect([$renewal->renewal_year]));
         $docketForUin = $project?->docket_number ?? $application->application_number ?? "APP{$application->id}";
 
-        return DB::transaction(function () use ($application, $project, $client, $renewal, $totals, $docketForUin, $status) {
-            $quote = PatentInvoiceIn::create([
+        // A foreign (Y) client's estimate is in USD, zero-rated, with the forex line and today's frozen rate. If that cannot be
+        // priced (no rate on file, or a fee card in another currency) no estimate is raised and staff handle it.
+        $export = null;
+        if ($client->isForeign()) {
+            try {
+                $export = \App\Support\UsdBilling::renewalDocument((float) $totals['government_fee'], (float) $totals['professional_fee'], (string) $totals['currency']);
+            } catch (\Symfony\Component\HttpKernel\Exception\HttpException) {
+                $export = null;
+            }
+            if (! $export) {
+                return null;
+            }
+        }
+
+        return DB::transaction(function () use ($application, $project, $client, $renewal, $totals, $docketForUin, $status, $export) {
+            $quote = PatentInvoiceIn::create(($export ?? []) + [
                 'type'                 => 'quote',
                 'status'               => $status,
                 'payment_status'       => 'Pending',

@@ -371,6 +371,7 @@ export interface PaymentDetails {
   upi_qr_url: string | null; razorpay_enabled: boolean; razorpay_mode: 'test' | 'live'
   razorpay_key_id: string | null; razorpay_key_secret?: string | null; razorpay_webhook_secret?: string | null
   razorpay_configured: boolean; razorpay_fee_notice: string
+  usd_bank?: { account_name?: string; bank_name?: string; account_number?: string; swift?: string; iban?: string; branch?: string; address?: string; note?: string } | null
 }
 /** What a service code means, in plain words (App\Support\ServiceExplainer). */
 export interface ServiceInfo { code: string; label: string; what: string; why: string | null; office: string | null }

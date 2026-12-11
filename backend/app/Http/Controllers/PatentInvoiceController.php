@@ -82,26 +82,7 @@ class PatentInvoiceController extends Controller
      */
     private function exportFields(array $input, ?PatentInvoiceIn $existing = null): array
     {
-        $s = \App\Support\UsdBilling::settings();
-        $fields = [
-            'currency' => 'USD', 'supply_type' => 'export_lut', 'state_of_supply' => 'Outside India',
-            'place_of_supply' => $s['place_of_supply'] ?: 'Outside India', 'sac_code' => $s['sac_code'],
-            'lut_number' => $existing?->lut_number ?: $s['lut_number'], 'lut_date' => $existing?->lut_date ?: $s['lut_date'],
-            'forex_charge_pct' => $existing?->forex_charge_pct ?? $s['forex_charge_pct'],
-        ];
-
-        if (! empty($input['exchange_rate'])) {
-            abort_if(strlen(trim((string) ($input['rate_override_reason'] ?? ''))) < 3, 422, 'Give a reason for entering the exchange rate by hand.');
-            return $fields + ['exchange_rate' => (float) $input['exchange_rate'], 'rate_date' => now('Asia/Kolkata')->toDateString(), 'rate_source' => 'Entered by finance',
-                'rate_overridden' => true, 'rate_override_reason' => trim($input['rate_override_reason'])];
-        }
-        if ($existing && (float) $existing->exchange_rate > 0) {
-            return $fields + $existing->only(['exchange_rate', 'rate_date', 'rate_source', 'rate_overridden', 'rate_override_reason']);
-        }
-        $rate = app(\App\Services\Fx\FxRateService::class)->at(now());
-        abort_if(! $rate, 422, 'There is no USD exchange rate on file yet. Enter one with a reason, or wait for the daily rate.');
-
-        return $fields + ['exchange_rate' => $rate['rate'], 'rate_date' => $rate['rate_date'], 'rate_source' => $rate['source'], 'rate_overridden' => false, 'rate_override_reason' => null];
+        return \App\Support\UsdBilling::exportFields($input, $existing);
     }
 
     // ── LIST ──────────────────────────────────────────────────────────────────────
@@ -435,6 +416,13 @@ class PatentInvoiceController extends Controller
             $data['invoice_date']   = now()->toDateString();
             $data['created_by_id']  = $user->id;
             $data['invoice_uin']    = $this->computeUin($record->docket_number, 'invoice');
+            // A USD quote's rate was frozen when it was raised; the invoice is a new issue, so it takes the rate in force today
+            // (IST). The money-received check below still compares USD amounts, so a payment on the quote carries over unchanged.
+            if ($record->supply_type === 'export_lut' && ! $record->rate_overridden) {
+                $fx = \App\Support\UsdBilling::exportFields([], $record, true);
+                $data = array_merge($data, \Illuminate\Support\Arr::only($fx, ['exchange_rate', 'rate_date', 'rate_source', 'rate_overridden', 'rate_override_reason']));
+                $data['total_bcy'] = round((float) $record->invoice_amount * (float) $fx['exchange_rate'], 2);
+            }
 
             $inv = PatentInvoiceIn::create($data);
             // Money received on the quote now settles the invoice.
