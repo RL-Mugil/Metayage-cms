@@ -91,4 +91,18 @@ class RenewalStartRulesTest extends TestCase
         $this->assertNull(DocketRules::renewalYearRange('NZ'), 'NZ is back to Draft: docketed by hand');
         $this->assertNull(DocketRules::renewalYearRange('BR'));
     }
+
+    public function test_brazil_south_africa_and_taiwan_are_seeded_as_draft_and_generate_nothing(): void
+    {
+        foreach (['BR', 'ZA', 'TW'] as $office) {
+            $this->assertNotNull(RenewalCalendar::where('office', $office)->first(), "{$office} row exists");
+            $this->assertNull(RenewalCalendar::configFor($office), "{$office} is Draft");
+            $app = $this->app($office, now()->subYears(1)->toDateString(), $office === 'TW' ? now()->subMonth()->toDateString() : null);
+            DocketRules::generateCalendarRenewals($app->fresh(), $office);
+            $this->assertSame([], $this->years($app));
+            \App\Models\Project::query()->delete();
+            PatentApplication::query()->delete();
+            Client::query()->delete();
+        }
+    }
 }
