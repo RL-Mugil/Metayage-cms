@@ -650,8 +650,8 @@ export const api = {
     return this.request(`/patent-portfolio/insights${q.toString() ? `?${q}` : ''}`)
   },
   /** Firm-wide switches (weekly digest, leaderboard); only a super admin can change them. */
-  async getSwitches(): Promise<Record<string, boolean>> { return this.request('/settings/switches') },
-  async updateSwitches(data: Record<string, boolean>): Promise<Record<string, boolean>> {
+  async getSwitches(): Promise<Record<string, boolean> & { idle_timeout_minutes?: number }> { return this.request('/settings/switches') },
+  async updateSwitches(data: Record<string, boolean | number>): Promise<Record<string, boolean> & { idle_timeout_minutes?: number }> {
     return this.request('/settings/switches', { method: 'PUT', body: JSON.stringify(data) })
   },
   async getDashboardCollected(month?: string): Promise<any[]> {
