@@ -22,6 +22,15 @@ class ImpersonationController extends Controller
             'metadata' => ['target_name' => $target->name, 'target_role' => $target->role], 'ip_address' => $request->ip(), 'user_agent' => $request->userAgent()]);
     }
 
+    /**
+     * Sanctum's AuthenticateSession middleware keeps a hash of the signed-in user's password in the session and signs the session
+     * out when it no longer matches. After swapping users the hash must be forgotten so it is stored again for the new user.
+     */
+    private function forgetPasswordHash(Request $request): void
+    {
+        $request->session()->forget('password_hash_'.Auth::getDefaultDriver());
+    }
+
     public function start(Request $request, int $user): RedirectResponse|JsonResponse
     {
         $admin = $request->user();
@@ -36,6 +45,7 @@ class ImpersonationController extends Controller
         $request->session()->put('impersonator_id', $admin->id);
         $request->session()->put('impersonation_return_url', $request->input('return_to') && str_starts_with((string) $request->input('return_to'), '/') && ! str_starts_with((string) $request->input('return_to'), '//') ? $request->input('return_to') : '/staff-users');
         Auth::guard('web')->loginUsingId($target->id);
+        $this->forgetPasswordHash($request);
         $request->session()->regenerate();
 
         return $request->wantsJson() && ! $request->header('X-Inertia') ? response()->json(['ok' => true]) : redirect('/');
@@ -58,6 +68,7 @@ class ImpersonationController extends Controller
         $back = $request->session()->pull('impersonation_return_url', '/staff-users');
         $request->session()->forget('impersonator_id');
         Auth::guard('web')->loginUsingId($admin->id);
+        $this->forgetPasswordHash($request);
         $request->session()->regenerate();
         $this->log($request, 'impersonate_stop', $admin, $target);
 

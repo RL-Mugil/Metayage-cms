@@ -22,11 +22,15 @@ class ImpersonationTest extends TestCase
     {
         $admin = $this->user('super_admin', 'a@t.test');
         $target = $this->user($role, $email);
-        $this->actingAs($admin)->post("/impersonate/{$target->id}")->assertRedirect('/');
+        // The session holds the admin's password hash (Sanctum AuthenticateSession); it must not survive the swap.
+        $this->actingAs($admin)->withSession(['password_hash_web' => 'admin-hash'])->post("/impersonate/{$target->id}")->assertRedirect('/');
+        $this->assertNull(session('password_hash_web'));
         $this->assertSame($target->id, session(Auth::guard('web')->getName()));
         $this->assertSame($admin->id, session('impersonator_id'));
 
+        session(['password_hash_web' => 'target-hash']);
         $this->post('/impersonate/stop')->assertRedirect();
+        $this->assertNull(session('password_hash_web'));
         $this->assertSame($admin->id, session(Auth::guard('web')->getName()));
         $this->assertNull(session('impersonator_id'));
         $this->assertSame(1, AuditLog::where('action', 'impersonate_start')->where('user_id', $admin->id)->count());
