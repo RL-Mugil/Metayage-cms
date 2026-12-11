@@ -1,7 +1,8 @@
 import type { ReactNode, KeyboardEvent } from "react";
 import { useEffect, useRef, useState, useCallback } from "react";
 import { usePage, Link, router } from "@inertiajs/react";
-import { Search, Bell, HelpCircle, X, Users, Briefcase, ListChecks } from "lucide-react";
+import { Search, Bell, HelpCircle, X, Users, Briefcase, ListChecks, UserCog, Undo2 } from "lucide-react";
+import { ImpersonateBox, startImpersonation } from "@/components/impersonate-box";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/app-sidebar";
 import { Input } from "@/components/ui/input";
@@ -231,8 +232,17 @@ export default function AppLayout({ children }: Props) {
       <div className="flex min-h-screen w-full bg-background">
         <AppSidebar />
         <div className="flex flex-1 flex-col min-w-0">
+          {props.auth?.impersonator && (
+            <div className="sticky top-0 z-30 flex flex-wrap items-center gap-3 bg-amber-500 px-4 py-1.5 text-sm font-medium text-black">
+              <UserCog className="h-4 w-4" />
+              <span>You are signed in as {props.auth.user?.name} ({props.auth.user?.role}). Everything you do is recorded under {props.auth.impersonator.name}.</span>
+              <button type="button" className="ml-auto inline-flex items-center gap-1 rounded bg-black px-3 py-1 text-xs text-amber-300 hover:bg-black/80"
+                onClick={() => router.post("/impersonate/stop")}><Undo2 className="h-3.5 w-3.5" />Return to my account</button>
+            </div>
+          )}
           <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-border bg-background/85 px-4 backdrop-blur">
             <SidebarTrigger />
+            {props.auth?.user?.role === "super_admin" && !props.auth?.impersonator && <ImpersonateBox />}
 
             {/* ── Global search ── */}
             <div className="relative max-w-md flex-1">

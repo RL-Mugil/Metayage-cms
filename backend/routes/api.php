@@ -227,6 +227,7 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::post('/docket/rules/{id}/copy', [\App\Http\Controllers\DocketController::class, 'copyRule']);
     Route::post('/docket/rules/{id}/simulate', [\App\Http\Controllers\DocketController::class, 'simulateRule']);
     // Rules & Workflows editor (super_admin, partner)
+    Route::get('/impersonation/users', [\App\Http\Controllers\ImpersonationController::class, 'search']);
     Route::get('/rules-editor/rules/meta', [\App\Http\Controllers\DeadlineRuleController::class, 'meta']);
     Route::get('/rules-editor/rules/builtin', [\App\Http\Controllers\DeadlineRuleController::class, 'builtin']);
     Route::get('/rules-editor/rules', [\App\Http\Controllers\DeadlineRuleController::class, 'index']);

@@ -650,8 +650,8 @@ export const api = {
     return this.request(`/patent-portfolio/insights${q.toString() ? `?${q}` : ''}`)
   },
   /** Firm-wide switches (weekly digest, leaderboard); only a super admin can change them. */
-  async getSwitches(): Promise<Record<string, boolean>> { return this.request('/settings/switches') },
-  async updateSwitches(data: Record<string, boolean>): Promise<Record<string, boolean>> {
+  async getSwitches(): Promise<Record<string, boolean> & { idle_timeout_minutes?: number }> { return this.request('/settings/switches') },
+  async updateSwitches(data: Record<string, boolean | number>): Promise<Record<string, boolean> & { idle_timeout_minutes?: number }> {
     return this.request('/settings/switches', { method: 'PUT', body: JSON.stringify(data) })
   },
   async getDashboardCollected(month?: string): Promise<any[]> {
@@ -1003,6 +1003,9 @@ export const api = {
     link.download = name
     link.click()
     URL.revokeObjectURL(url)
+  },
+  async searchImpersonationUsers(q: string): Promise<{ id: number; name: string; email: string; role: string }[]> {
+    return this.request(`/impersonation/users?q=${encodeURIComponent(q)}`)
   },
   async createUsdDraft(projectId: number, type: 'invoice' | 'quote'): Promise<{ id: number; invoice_uin: string; from_quote: string | null }> {
     return this.request(`/usd-billing/projects/${projectId}/draft`, { method: 'POST', body: JSON.stringify({ type }) })

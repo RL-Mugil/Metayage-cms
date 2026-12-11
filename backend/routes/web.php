@@ -25,6 +25,8 @@ Route::middleware('guest')->group(function () {
 });
 
 Route::post('/logout', [AuthController::class, 'logout'])->middleware('auth')->name('logout');
+Route::post('/impersonate/stop', [\App\Http\Controllers\ImpersonationController::class, 'stop'])->middleware('auth')->name('impersonate.stop');
+Route::post('/impersonate/{user}', [\App\Http\Controllers\ImpersonationController::class, 'start'])->whereNumber('user')->middleware('auth')->name('impersonate.start');
 
 // Public verification page for any signed report or payslip (the link printed beside the signature seal). No login;
 // it shows only genuine / not valid, the kind of document, the company and the signed time.

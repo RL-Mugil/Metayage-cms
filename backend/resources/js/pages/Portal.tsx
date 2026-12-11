@@ -2,7 +2,8 @@ import { Head, usePage } from "@inertiajs/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useEffect, useState, useRef } from "react";
-import { Globe, Eye, EyeOff, Mail, Loader2, Plus, X, CheckCircle, Search, KeyRound, ChevronLeft, ChevronRight, AlertCircle, Trash2, ToggleLeft, ToggleRight, CheckCheck, Users, UserPlus, UserMinus, Shield } from "lucide-react";
+import { Globe, Eye, EyeOff, Mail, Loader2, Plus, X, CheckCircle, Search, KeyRound, ChevronLeft, ChevronRight, AlertCircle, Trash2, ToggleLeft, ToggleRight, CheckCheck, Users, UserPlus, UserMinus, Shield, UserCog } from "lucide-react";
+import { startImpersonation } from "@/components/impersonate-box";
 import AppLayout from "@/layouts/AppLayout";
 import { PageHeader } from "@/components/page-header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -747,6 +748,12 @@ export default function Portal() {
                             onClick={() => openProfile(client)}>
                             <Users className="h-3 w-3" /> Users
                           </Button>
+                          {client.portal_user_id && pageProps.auth?.user?.role === "super_admin" && !pageProps.auth?.impersonator && (
+                            <Button size="sm" variant="outline" className="text-xs h-7"
+                              onClick={() => { if (window.confirm(`Sign in as ${client.company_name ?? "this client"}'s portal user? Your actions will be recorded under your name.`)) startImpersonation(client.portal_user_id, "/portal") }}>
+                              <UserCog className="h-3 w-3 mr-1" /> Log in as
+                            </Button>
+                          )}
                           {client.portal_user_id && (
                             <Button size="sm" variant="outline" className="text-xs h-7"
                               onClick={() => { setResetTarget(client); setResetPw(""); setResetDone(false); setResetError(""); }}>

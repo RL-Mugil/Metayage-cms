@@ -23,6 +23,8 @@ class HandleInertiaRequests extends Middleware
         return [
             ...parent::share($request),
             'auth' => [
+                'impersonator' => $request->hasSession() && $request->session()->has('impersonator_id') && $user
+                    ? ['id' => (int) $request->session()->get('impersonator_id'), 'name' => \App\Models\User::whereKey($request->session()->get('impersonator_id'))->value('name')] : null,
                 'user' => $user ? [
                     'id'         => $user->id,
                     'name'       => $user->name,

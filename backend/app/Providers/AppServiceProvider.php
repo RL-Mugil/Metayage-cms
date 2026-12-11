@@ -235,6 +235,8 @@ class AppServiceProvider extends ServiceProvider
         // Skills: every firm staff member keeps their own; managers and HR verify and import for the team.
         Gate::define('use-skills', fn (User $user): bool => in_array($user->role, User::FIRM_STAFF_ROLES, true));
         Gate::define('manage-skills', fn (User $user): bool => in_array($user->role, ['super_admin', 'partner', 'director', 'manager', 'hr'], true));
+        // Sign in as another login (super admin only; the controller also refuses other super admins).
+        Gate::define('impersonate-users', fn (User $user): bool => $user->role === 'super_admin');
         // Rules & Workflow: every firm staff member may read the rules and their notes; only super admin and partner change them.
         Gate::define('view-rules', fn (User $user): bool => in_array($user->role, User::FIRM_STAFF_ROLES, true));
         Gate::define('approve-deadline-rules', fn (User $user): bool => in_array($user->role, ['super_admin', 'partner'], true));

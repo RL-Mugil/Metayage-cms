@@ -1,7 +1,8 @@
 import { Head, usePage } from "@inertiajs/react";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { Users, Plus, X, Loader2, Trash2, KeyRound, Pencil, Search, ShieldCheck, CheckCircle, Ban, ShieldOff } from "lucide-react";
+import { Users, Plus, X, Loader2, Trash2, KeyRound, Pencil, Search, ShieldCheck, CheckCircle, Ban, ShieldOff, UserCog } from "lucide-react";
+import { startImpersonation } from "@/components/impersonate-box";
 import AppLayout from "@/layouts/AppLayout";
 import { PageHeader } from "@/components/page-header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -363,6 +364,12 @@ export default function StaffUsers() {
                             onClick={() => { setPwTarget(u); setNewPw(""); setPwError(""); }}>
                             <KeyRound className="h-3.5 w-3.5 text-amber-500" />
                           </Button>
+                          {isAdmin && u.id !== myId && u.role !== "super_admin" && u.status === "Active" && (
+                            <Button variant="ghost" size="sm" className="h-8 w-8 p-0" title="Log in as this user"
+                              onClick={() => { if (window.confirm(`Sign in as ${u.name}? Your actions will be recorded under your name.`)) startImpersonation(u.id, "/staff-users") }}>
+                              <UserCog className="h-3.5 w-3.5 text-blue-500" />
+                            </Button>
+                          )}
                           {u.id !== myId && (
                             <Button variant="ghost" size="sm" className="h-8 w-8 p-0"
                               title={u.status === "Suspended" ? "Unsuspend (set Active)" : "Suspend"}

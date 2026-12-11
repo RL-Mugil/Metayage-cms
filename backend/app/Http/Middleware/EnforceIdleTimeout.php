@@ -10,7 +10,7 @@ use Symfony\Component\HttpFoundation\Response;
 /**
  * Server-side idle logout. The browser logs itself out after the idle period, but a closed tab or a stolen cookie
  * cannot be trusted to do that, so the session itself expires: if the last real request was longer ago than
- * session.idle_minutes, the session is ended and the request is refused with reason "idle".
+ * the idle setting (Settings → Security, falling back to session.idle_minutes), the session is ended and the request is refused with reason "idle".
  *
  * Applies only to cookie sessions (staff in the browser). Bearer-token clients (mobile, connectors) have no session.
  * Passive requests (error reports, websocket auth) neither count as activity nor extend the session.
@@ -21,7 +21,7 @@ class EnforceIdleTimeout
 
     public function handle(Request $request, Closure $next): Response
     {
-        $minutes = (int) config('session.idle_minutes', 0);
+        $minutes = \App\Http\Controllers\FeatureSwitchController::idleMinutes();
         if ($minutes <= 0 || ! $request->hasSession() || ! Auth::guard('web')->check()) {
             return $next($request);
         }
