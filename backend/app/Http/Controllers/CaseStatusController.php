@@ -19,7 +19,7 @@ class CaseStatusController extends Controller
 {
     public function index(): JsonResponse
     {
-        Gate::authorize('approve-deadline-rules');
+        Gate::authorize('view-rules');
 
         return response()->json(['statuses' => CaseStatuses::all(), 'colours' => CaseStatuses::COLOUR_NAMES]);
     }

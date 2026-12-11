@@ -46,7 +46,7 @@ class DeadlineRuleController extends Controller
 
     public function meta(): JsonResponse
     {
-        Gate::authorize('approve-deadline-rules');
+        Gate::authorize('view-rules');
 
         return response()->json([
             'anchors' => DeadlineRuleEngine::ANCHORS, 'adjustments' => DeadlineRuleEngine::ADJUSTMENTS,
@@ -57,7 +57,7 @@ class DeadlineRuleController extends Controller
 
     public function index(Request $request): JsonResponse
     {
-        Gate::authorize('approve-deadline-rules');
+        Gate::authorize('view-rules');
         $q = DeadlineRuleDefinition::with('approver:id,name')
             ->when($request->query('office'), fn ($q, $v) => $q->where('jurisdiction', strtoupper((string) $v)))
             ->when($request->query('service'), fn ($q, $v) => $q->where('service_code', strtoupper((string) $v)))
@@ -119,7 +119,7 @@ class DeadlineRuleController extends Controller
     /** The rules built into the code for an office (India, US), computed from a sample event date, so they can be seen and copied. */
     public function builtin(Request $request): JsonResponse
     {
-        Gate::authorize('approve-deadline-rules');
+        Gate::authorize('view-rules');
         $office = strtoupper((string) $request->query('office', 'IN'));
         $base = Carbon::create(2026, 1, 1);
         $out = [];
@@ -130,8 +130,13 @@ class DeadlineRuleController extends Controller
                 continue;
             }
             foreach ($defs as $d) {
+                $days = (int) $base->diffInDays($d['due_date'], false);
+                $outer = $d['extended_due_date'] ? (int) $base->diffInDays($d['extended_due_date'], false) : null;
                 $out[] = ['event_type' => $type, 'event' => $label, 'title' => $d['title'], 'legal_basis' => $d['legal_basis'],
-                    'days_after_event' => $base->diffInDays($d['due_date'], false), 'outer_days_after_event' => $d['extended_due_date'] ? $base->diffInDays($d['extended_due_date'], false) : null];
+                    'days_after_event' => $days, 'outer_days_after_event' => $outer,
+                    'note' => sprintf('Created when "%s" is recorded on a %s case. Due about %d days (%s) after that date%s. Missing it can lose rights, so the portal also reminds the team before it.',
+                        $label, $office, $days, $days >= 28 ? round($days / 30.4, 1).' months' : $days.' days',
+                        $outer ? sprintf(', and it can be extended to about %d days on request', $outer) : '')];
             }
         }
 
@@ -140,7 +145,7 @@ class DeadlineRuleController extends Controller
 
     public function holidays(Request $request): JsonResponse
     {
-        Gate::authorize('approve-deadline-rules');
+        Gate::authorize('view-rules');
 
         return response()->json(OfficeHoliday::when($request->query('office'), fn ($q, $o) => $q->where('office', strtoupper((string) $o)))
             ->orderBy('office')->orderBy('holiday_date')->limit(2000)->get());

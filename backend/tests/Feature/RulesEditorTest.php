@@ -52,7 +52,7 @@ class RulesEditorTest extends TestCase
     public function test_rule_lifecycle_needs_a_second_approver_and_other_roles_are_refused(): void
     {
         Sanctum::actingAs($this->user('associate', 'assoc@t.test'));
-        $this->getJson('/api/rules-editor/rules')->assertForbidden();
+        $this->getJson('/api/rules-editor/rules')->assertOk();
         $this->postJson('/api/rules-editor/rules', $this->ruleBody())->assertForbidden();
 
         $author = $this->user('partner', 'author@t.test');
@@ -66,6 +66,17 @@ class RulesEditorTest extends TestCase
         $this->putJson('/api/rules-editor/rules/'.$id, $this->ruleBody())->assertStatus(422);
         $this->deleteJson('/api/rules-editor/rules/'.$id)->assertStatus(422);
         $this->assertDatabaseHas('audit_logs', ['action' => 'create_deadline_rule']);
+    }
+
+    public function test_every_staff_role_can_read_the_rules_but_only_super_admin_and_partner_can_change_them(): void
+    {
+        Sanctum::actingAs($this->user('associate', 'reader@t.test'));
+        $this->getJson('/api/rules-editor/rules')->assertOk();
+        $this->getJson('/api/rules-editor/rules/builtin?office=IN')->assertOk()->assertJsonStructure([['title', 'legal_basis', 'note']]);
+        $this->getJson('/api/rules-editor/calendars')->assertOk();
+        $this->getJson('/api/rules-editor/statuses')->assertOk();
+        $this->postJson('/api/rules-editor/holidays', ['jurisdiction' => 'IN', 'holiday_date' => '2027-01-26', 'name' => 'Republic Day'])->assertForbidden();
+        $this->assertTrue(\Illuminate\Support\Facades\Gate::forUser($this->user('client', 'c@t.test'))->denies('view-rules'));
     }
 
     public function test_an_approved_rule_creates_a_deadline_only_for_its_service_and_shifts_to_a_business_day(): void

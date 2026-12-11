@@ -20,7 +20,7 @@ class ServiceTransitionController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-        Gate::authorize('approve-deadline-rules');
+        Gate::authorize('view-rules');
         $rules = ServiceTransitionRule::query()
             ->when($request->query('office'), fn ($q, $v) => $q->where('jurisdiction', strtoupper((string) $v)))
             ->orderBy('jurisdiction')->orderBy('from_service_code')->orderBy('to_service_code')->limit(1000)->get();

@@ -17,7 +17,7 @@ class EventTypeController extends Controller
 {
     public function index(): JsonResponse
     {
-        Gate::authorize('approve-deadline-rules');
+        Gate::authorize('view-rules');
 
         return response()->json(['custom' => DocketRules::customEventTypes(), 'built_in_count' => count(DocketRules::EVENT_TYPES)]);
     }

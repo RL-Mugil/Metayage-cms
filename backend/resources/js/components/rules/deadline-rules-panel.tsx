@@ -100,7 +100,7 @@ export function DeadlineRulesPanel({ userId, countries, services }: Props) {
                 <tr key={r.id}>
                   <td className="px-3 py-2 font-mono">{r.jurisdiction} · {r.service_code ?? "all services"}</td>
                   <td className="px-3 py-2">{meta.data?.event_types[r.event_type] ?? r.event_type}</td>
-                  <td className="px-3 py-2"><span className="font-medium">{r.suppress_builtin ? "Switch off: " : ""}{r.title}</span><div className="text-muted-foreground">{r.legal_basis}</div></td>
+                  <td className="px-3 py-2"><span className="font-medium">{r.suppress_builtin ? "Switch off: " : ""}{r.title}</span><div className="text-muted-foreground">{r.legal_basis}</div>{r.notes && <div className="mt-1 rounded bg-muted/40 px-2 py-1">Note: {r.notes}</div>}</td>
                   <td className="px-3 py-2">{r.offset_value} {r.offset_unit} after {(meta.data?.anchors[r.anchor_field] ?? r.anchor_field).toLowerCase()}{r.adjust_rule !== "none" && <div className="text-muted-foreground">{meta.data?.adjustments[r.adjust_rule]}</div>}{r.outer_offset_value !== null && <div className="text-muted-foreground">outer limit {r.outer_offset_value} {r.outer_offset_unit ?? r.offset_unit}</div>}</td>
                   <td className="px-3 py-2"><StatusPill status={r.status} /><div className="mt-0.5 text-muted-foreground">v{r.version}</div></td>
                   <td className="px-3 py-2">
@@ -226,7 +226,7 @@ function BuiltinDialog({ office, offices, onOffice, onClose }: { office: string;
           <table className="w-full text-xs">
             <thead className="text-left text-muted-foreground"><tr><th className="py-1 pr-2">Event</th><th className="pr-2">Deadline</th><th className="pr-2">Days after event</th><th>Basis</th></tr></thead>
             <tbody className="divide-y divide-border">
-              {(data ?? []).map((b, i) => <tr key={i}><td className="py-1 pr-2">{b.event}</td><td className="pr-2 font-medium">{b.title}</td><td className="pr-2">{b.days_after_event}{b.outer_days_after_event !== null && ` (to ${b.outer_days_after_event})`}</td><td className="text-muted-foreground">{b.legal_basis}</td></tr>)}
+              {(data ?? []).map((b, i) => <tr key={i}><td className="py-1 pr-2">{b.event}</td><td className="pr-2 font-medium">{b.title}</td><td className="pr-2">{b.days_after_event}{b.outer_days_after_event !== null && ` (to ${b.outer_days_after_event})`}</td><td className="text-muted-foreground">{b.legal_basis}{b.note && <div className="mt-1 rounded bg-muted/40 px-2 py-1 text-foreground">Note: {b.note}</div>}</td></tr>)}
             </tbody>
           </table>
         )}

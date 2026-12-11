@@ -36,7 +36,7 @@ class RenewalCalendarController extends Controller
 
     public function index(): JsonResponse
     {
-        Gate::authorize('approve-deadline-rules');
+        Gate::authorize('view-rules');
 
         return response()->json(RenewalCalendar::orderBy('office')->get()->map(fn ($c) => $c->toArray() + ['status' => $c->approved_at ? ($c->pending_changes ? 'Change pending' : 'Approved') : 'Draft']));
     }

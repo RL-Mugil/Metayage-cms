@@ -61,6 +61,7 @@ export interface BuiltinRule {
   legal_basis: string
   days_after_event: number
   outer_days_after_event: number | null
+  note?: string
 }
 
 export interface RuleSimulation {

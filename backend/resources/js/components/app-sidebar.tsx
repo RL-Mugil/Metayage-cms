@@ -160,6 +160,7 @@ const groups = [
       { to: "/audit-logs", title: "Audit Log", icon: ShieldCheck, roles: ["super_admin", "partner"] },
       { to: "/analytics/turnaround", title: "Office Turnaround", icon: BarChart3, roles: ["super_admin", "partner", "director", "manager"] },
       { to: "/analytics/capacity", title: "Team Capacity", icon: Layers, roles: ["super_admin", "partner", "director", "manager"] },
+      { to: "/rules-workflows", title: "Rules & Workflow", icon: ListChecks, roles: ["super_admin", "partner", "director", "manager", "hr", "finance", "associate", "paralegal", "galvanizer"] },
       { to: "/skills", title: "Skills", icon: Star, roles: ["super_admin", "partner", "director", "manager", "hr", "finance", "associate", "paralegal", "galvanizer"] },
       { to: "/analytics/client-health", title: "Client Health", icon: Star, roles: ["super_admin", "partner", "director", "manager"] },
       { to: "/client-tips", title: "Client Messages", icon: Layers, clientTips: true },

@@ -42,14 +42,14 @@ class LifecycleTemplateController extends Controller
 
     public function meta(): JsonResponse
     {
-        Gate::authorize('approve-deadline-rules');
+        Gate::authorize('view-rules');
 
         return response()->json(['statuses' => \App\Support\CaseStatuses::selectable(), 'event_types' => DocketRules::allEventTypes()]);
     }
 
     public function index(Request $request): JsonResponse
     {
-        Gate::authorize('approve-deadline-rules');
+        Gate::authorize('view-rules');
         $templates = JurisdictionLifecycleTemplate::with('stages')
             ->when($request->query('office'), fn ($q, $v) => $q->where('jurisdiction', strtoupper((string) $v)))
             ->when($request->query('service'), fn ($q, $v) => $q->where('service_code', strtoupper((string) $v)))

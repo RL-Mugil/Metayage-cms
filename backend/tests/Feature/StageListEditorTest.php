@@ -215,7 +215,8 @@ class StageListEditorTest extends TestCase
         $this->assertCount(0, app(\App\Services\ServiceTransitionService::class)->available($a));
         $this->deleteJson('/api/rules-editor/transitions/'.$res->json('id'))->assertOk();
         Sanctum::actingAs($this->user('associate'));
-        $this->getJson('/api/rules-editor/transitions')->assertForbidden();
+        $this->getJson('/api/rules-editor/transitions')->assertOk();
+        $this->deleteJson('/api/rules-editor/transitions/'.$res->json('id'))->assertForbidden();
     }
 
     public function test_lifecycle_box_assignments_are_shared_and_only_admins_change_them(): void
