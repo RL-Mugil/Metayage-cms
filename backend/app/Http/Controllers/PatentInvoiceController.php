@@ -215,6 +215,7 @@ class PatentInvoiceController extends Controller
             $data['status']         = 'Draft';
             $data['currency']       = $v['currency'] ?? 'INR';
             unset($data['rate_override_reason'], $data['exchange_rate']);
+            $data['supply_type'] = 'domestic';
             if ($export) {
                 $data = array_merge($data, $exportFields);
                 $data['total_bcy'] = round((float) $data['invoice_amount'] * (float) $exportFields['exchange_rate'], 2);

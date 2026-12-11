@@ -30,7 +30,7 @@ class UsdExportBillingTest extends TestCase
             'project_type' => 'Patent', 'patent_office_code' => 'US', 'service_code' => 'PRD', 'status' => 'Open']);
     }
 
-    private function rate(float $rate = 90.0, ?Carbon $publishedAt = null, string $date = null): ExchangeRate
+    private function rate(float $rate = 90.0, ?Carbon $publishedAt = null, ?string $date = null): ExchangeRate
     {
         return ExchangeRate::create(['base' => 'USD', 'quote' => 'INR', 'rate' => $rate, 'rate_date' => $date ?? now('Asia/Kolkata')->toDateString(),
             'published_at' => $publishedAt ?? now()->subHour(), 'source' => 'Test feed']);
