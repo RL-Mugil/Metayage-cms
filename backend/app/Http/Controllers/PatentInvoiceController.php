@@ -98,7 +98,7 @@ class PatentInvoiceController extends Controller
         \App\Services\FinanceFigures::applyRegisterFilters($q, $request->only(\App\Services\FinanceFigures::REGISTER_FILTERS));
         // Imported rows still needing a look: no client matched, or the fee split not available yet.
         if ($request->boolean('needs_attention')) {
-            $q->where(fn ($w) => $w->whereNull('client_id')->orWhere('amount_split_pending', true));
+            $q->where(fn ($w) => $w->whereNull('client_id')->orWhereNull('project_id')->orWhere('amount_split_pending', true));
         }
 
         // Client logins (incl. client finance): their own client only. Staff: all finance, their

@@ -105,4 +105,43 @@ class RenewalStartRulesTest extends TestCase
             }
         }
     }
+
+    public function test_the_ep_year_3_fee_is_due_at_the_second_anniversary_and_payable_six_months_early(): void
+    {
+        $filed = now()->subYear()->subMonths(2)->startOfDay();
+        $app = $this->app('EP', $filed->toDateString());
+
+        DocketRules::generateCalendarRenewals($app->fresh(), 'EP');
+
+        $row = RenewalSchedule::where('patent_application_id', $app->id)->orderBy('renewal_year')->first();
+        $this->assertSame(3, $row->renewal_year);
+        $this->assertTrue($row->due_date->isSameDay($filed->copy()->addYears(2)->endOfMonth()->startOfDay()), 'Rule 51 EPC: last day of the month of the 2nd anniversary');
+        $this->assertTrue($row->window_opens_on->isSameDay($row->due_date->copy()->subMonthsNoOverflow(6)), 'year 3 may be paid 6 months early');
+        $next = RenewalSchedule::where('patent_application_id', $app->id)->where('renewal_year', 4)->first();
+        $this->assertTrue($next->window_opens_on->isSameDay($next->due_date->copy()->subMonthsNoOverflow(3)), 'later years 3 months early');
+    }
+
+    public function test_the_calendar_change_preview_lists_rows_that_would_move_and_flags_past_dates(): void
+    {
+        \Laravel\Sanctum\Sanctum::actingAs(\App\Models\User::create(['name' => 'Admin', 'email' => 'a@test.local', 'password' => bcrypt('password'), 'role' => 'super_admin', 'status' => 'Active']));
+        $filed = now()->subYear()->subMonths(2)->startOfDay();
+        $app = $this->app('EP', $filed->toDateString());
+        // An old row dated at the 3rd anniversary, as before the fix.
+        RenewalSchedule::create(['patent_application_id' => $app->id, 'renewal_year' => 3, 'due_date' => $filed->copy()->addYears(3)->endOfMonth()->toDateString(), 'status' => 'Unpaid', 'label' => 'Renewal fee (3rd year)']);
+        $cal = RenewalCalendar::where('office', 'EP')->firstOrFail();
+
+        $r = $this->getJson("/api/rules-editor/calendars/{$cal->id}/preview")->assertOk();
+        $this->assertSame(1, $r->json('count'));
+        $this->assertSame($filed->copy()->addYears(2)->endOfMonth()->toDateString(), $r->json('rows.0.new_due'));
+        $this->assertFalse($r->json('rows.0.new_is_past'));
+    }
+
+    public function test_the_s61_3_restoration_fee_is_filled_in_settings(): void
+    {
+        $fees = json_decode((string) \Illuminate\Support\Facades\DB::table('system_settings')->where('key', 'renewal_late_fees')->value('value'), true);
+        $this->assertEquals(4800, $fees['tier_a']['efiling']['additional_restoration']);
+        $this->assertEquals(24000, $fees['tier_b']['efiling']['additional_restoration']);
+        $this->assertEquals(5300, $fees['tier_a']['physical']['additional_restoration']);
+        $this->assertEquals(26400, $fees['tier_b']['physical']['additional_restoration']);
+    }
 }

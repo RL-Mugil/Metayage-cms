@@ -299,6 +299,7 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::post('/pending-payments/{id}/confirm', [\App\Http\Controllers\RenewalActionController::class, 'confirmReceipt']);
     Route::post('/pending-payments/{id}/status-note', [\App\Http\Controllers\RenewalActionController::class, 'postStatusNote']);
     // Settling an invoice from the portal (written back to Zoho Books).
+    Route::post('/pending-payments/mark-paid-bulk', [\App\Http\Controllers\SettlementController::class, 'markPaidBulk']);
     Route::post('/pending-payments/{id}/mark-paid', [\App\Http\Controllers\SettlementController::class, 'markPaid']);
     Route::post('/pending-payments/{id}/waiver', [\App\Http\Controllers\SettlementController::class, 'requestWaiver']);
     Route::post('/pending-payments/{id}/waiver/decision', [\App\Http\Controllers\SettlementController::class, 'decideWaiver']);
@@ -572,6 +573,12 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::post('/settings/codes/merge-preview',  [\App\Http\Controllers\SettingsController::class, 'previewCodeMerge']);
     Route::put('/settings/codes/merge',           [\App\Http\Controllers\SettingsController::class, 'executeCodeMerge']);
     Route::put('/settings/project-tabs',  [\App\Http\Controllers\SettingsController::class, 'updateProjectTabs']);
+    Route::post('/usd-billing/import/preview', [\App\Http\Controllers\UsdInvoiceImportController::class, 'preview'])->middleware('throttle:zoho-export');
+    Route::post('/usd-billing/import', [\App\Http\Controllers\UsdInvoiceImportController::class, 'import'])->middleware('throttle:zoho-export');
+    Route::get('/usd-billing/import/template', [\App\Http\Controllers\UsdInvoiceImportController::class, 'template']);
+    Route::get('/usd-billing/export', [\App\Http\Controllers\UsdInvoiceImportController::class, 'export'])->middleware('throttle:zoho-export');
+    Route::get('/usd-billing/documents/{id}/pdf', [\App\Http\Controllers\UsdBillingController::class, 'pdf'])->whereNumber('id');
+    Route::post('/usd-billing/documents/{id}/send', [\App\Http\Controllers\UsdBillingController::class, 'send'])->whereNumber('id')->middleware('throttle:zoho-export');
     Route::get('/usd-billing/context', [\App\Http\Controllers\UsdBillingController::class, 'context']);
     Route::put('/usd-billing/payments/{paymentId}/firc', [\App\Http\Controllers\UsdBillingController::class, 'updateFirc'])->whereNumber('paymentId');
     Route::post('/usd-billing/rate', [\App\Http\Controllers\UsdBillingController::class, 'storeRate']);

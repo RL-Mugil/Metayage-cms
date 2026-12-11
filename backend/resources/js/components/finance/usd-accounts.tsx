@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { toast } from "sonner"
-import { Loader2, Plus, Settings2, TriangleAlert } from "lucide-react"
+import { Download, FileUp, Loader2, Plus, Search, Settings2, TriangleAlert } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
+import { Input } from "@/components/ui/input"
+import { UsdInvoiceImport } from "@/components/finance/usd-invoice-import"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { ProjectCombobox } from "@/components/project-combobox"
 import { TextField } from "@/components/ipo/party-fields"
@@ -21,6 +23,39 @@ interface Context { settings: UsdSettings; rate: Rate | null }
 const usd = (n: number | string | null | undefined) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(Number(n ?? 0))
 const inr = (n: number | string | null | undefined) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(Number(n ?? 0))
 const r2 = (n: number) => Math.round(n * 100) / 100
+const money = (n: number | string | null | undefined, cur?: string | null) => { try { return new Intl.NumberFormat("en-US", { style: "currency", currency: cur || "USD" }).format(Number(n ?? 0)) } catch { return `${cur} ${Number(n ?? 0).toFixed(2)}` } }
+
+/** Marks the ticked invoices paid in full, one receipt each, on one date. */
+function BulkPayDialog({ open, ids, onClose, onDone }: { open: boolean; ids: number[]; onClose: () => void; onDone: () => void }) {
+  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10))
+  const [mode, setMode] = useState("Wire (SWIFT)")
+  const [reference, setReference] = useState("")
+  const [saving, setSaving] = useState(false)
+  const save = async () => {
+    setSaving(true)
+    try {
+      const r = await api.markInvoicesPaidBulk({ ids, date, mode, reference: reference || undefined })
+      toast.success(`${r.paid.length} marked paid.`)
+      if (r.skipped.length) toast.warning(`${r.skipped.length} skipped: ${r.skipped.slice(0, 3).map((s) => `${s.number ?? s.id} (${s.reason})`).join("; ")}`)
+      onDone()
+    } catch (e) { toast.error((e as Error).message) } finally { setSaving(false) }
+  }
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-w-md">
+        <DialogHeader><DialogTitle>Mark {ids.length} invoice(s) paid</DialogTitle>
+          <DialogDescription>Each invoice is settled for its full balance at its own rate. Add the FIRC afterwards from Pending Payments if you need it.</DialogDescription></DialogHeader>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <TextField label="Payment date" type="date" value={date} onChange={setDate} />
+          <label className="text-xs">Mode<select className="mt-1 h-9 w-full rounded-md border border-border bg-background px-2 text-sm" value={mode} onChange={(e) => setMode(e.target.value)}>
+            {["Wire (SWIFT)", "Bank transfer", "Card", "Cheque", "Cash", "Other"].map((m) => <option key={m}>{m}</option>)}</select></label>
+          <div className="sm:col-span-2"><TextField label="Reference (optional)" value={reference} onChange={setReference} /></div>
+        </div>
+        <div className="flex justify-end gap-2"><Button variant="outline" onClick={onClose}>Cancel</Button><Button disabled={saving || !date} onClick={save}>{saving && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}Mark paid</Button></div>
+      </DialogContent>
+    </Dialog>
+  )
+}
 
 /** Financial Suite → USD Accounts: export-of-services quotes and invoices for foreign clients (client code with Y as 4th character). */
 export function UsdAccounts({ canEdit, canConfigure }: { canEdit: boolean; canConfigure: boolean }) {
@@ -30,14 +65,29 @@ export function UsdAccounts({ canEdit, canConfigure }: { canEdit: boolean; canCo
   const [raise, setRaise] = useState(false)
   const [config, setConfig] = useState(false)
   const [rateDialog, setRateDialog] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
+  const [page, setPage] = useState(1)
+  const [lastPage, setLastPage] = useState(1)
+  const [total, setTotal] = useState(0)
+  const [search, setSearch] = useState("")
+  const [query, setQuery] = useState("")
+  const [attention, setAttention] = useState(false)
+  const [selected, setSelected] = useState<Set<number>>(new Set())
+  const [payOpen, setPayOpen] = useState(false)
 
   const load = useCallback(() => {
     setLoading(true)
-    const params = new URLSearchParams({ per_page: "100", currency_group: "usd" })
-    api.getPatentInvoicesIn(params).then((r) => setRecords(r.data ?? [])).catch(() => setRecords([])).finally(() => setLoading(false))
+    const params = new URLSearchParams({ per_page: "100", currency_group: "usd", page: String(page) })
+    if (query) params.set("search", query)
+    if (attention) params.set("needs_attention", "1")
+    api.getPatentInvoicesIn(params).then((r) => { setRecords(r.data ?? []); setLastPage(r.last_page ?? 1); setTotal(r.total ?? 0) }).catch(() => setRecords([])).finally(() => setLoading(false))
     api.request<Context>("/usd-billing/context").then(setCtx).catch(() => setCtx(null))
-  }, [])
+  }, [page, query, attention])
   useEffect(load, [load])
+  const payable = (r: PatentInvoiceIn) => r.type === "invoice" && r.status !== "Draft" && r.status !== "Cancelled" && Number(r.balance_due ?? 0) > 0.009
+  const toggle = (id: number) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
+  const pageIds = records.filter(payable).map((r) => r.id)
+  const allTicked = pageIds.length > 0 && pageIds.every((id) => selected.has(id))
 
   const [stats, setStats] = useState<(Record<string, number> & { other_currencies?: Record<string, { billed: number; outstanding: number; count: number }> }) | null>(null)
   useEffect(() => { api.getFinancialStats(new URLSearchParams({ currency_group: "usd" })).then((s) => setStats(s as unknown as Record<string, number>)).catch(() => setStats(null)) }, [records])
@@ -70,10 +120,21 @@ export function UsdAccounts({ canEdit, canConfigure }: { canEdit: boolean; canCo
         </div>
         <div className="flex gap-2">
           {canEdit && <Button size="sm" variant="outline" onClick={() => setRateDialog(true)}>Enter rate</Button>}
+          {canEdit && <Button size="sm" variant="outline" onClick={() => setImportOpen(true)}><FileUp className="mr-1 h-4 w-4" />Import</Button>}
+          {canEdit && <Button size="sm" variant="outline" onClick={() => api.downloadUsdFile("/usd-billing/export?format=xlsx", "usd-invoices.xlsx").catch((e) => toast.error(e.message))}><Download className="mr-1 h-4 w-4" />Export</Button>}
           {canConfigure && <Button size="sm" variant="outline" onClick={() => setConfig(true)}><Settings2 className="mr-1 h-4 w-4" />LUT, SAC and bank</Button>}
           {canEdit && <Button size="sm" onClick={() => setRaise(true)}><Plus className="mr-1 h-4 w-4" />New USD quote / invoice</Button>}
         </div>
       </CardContent></Card>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative"><Search className="absolute left-2 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
+          <Input className="h-8 w-64 pl-7 text-xs" placeholder="Search number, client, case" value={search} onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") { setPage(1); setQuery(search) } }} /></div>
+        <Button size="sm" variant={attention ? "default" : "outline"} onClick={() => { setPage(1); setAttention((a) => !a) }}>Needs attention (no case)</Button>
+        <span className="text-xs text-muted-foreground">{total} documents</span>
+        {canEdit && selected.size > 0 && <Button size="sm" className="ml-auto" onClick={() => setPayOpen(true)}>Mark {selected.size} selected as paid</Button>}
+      </div>
 
       {loading ? <div className="flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin text-gold" /></div> : records.length === 0 ? (
         <p className="rounded-md border border-dashed border-border p-8 text-center text-sm text-muted-foreground">No USD quotes or invoices yet. Foreign clients (client code with Y as the 4th character) are billed here, in USD, with no GST.</p>
@@ -81,23 +142,42 @@ export function UsdAccounts({ canEdit, canConfigure }: { canEdit: boolean; canCo
         <div className="overflow-x-auto rounded-md border border-border">
           <table className="w-full min-w-[820px] text-sm">
             <thead className="bg-muted/40 text-left text-[11px] uppercase text-muted-foreground"><tr>
+              {canEdit && <th className="w-8 p-3"><input type="checkbox" aria-label="Select all payable invoices on this page" checked={allTicked}
+                onChange={() => setSelected((s) => { const n = new Set(s); pageIds.forEach((id) => (allTicked ? n.delete(id) : n.add(id))); return n })} /></th>}
               <th className="p-3">Date</th><th className="p-3">No.</th><th className="p-3">Client</th><th className="p-3">Type</th><th className="p-3">Status</th>
-              <th className="p-3 text-right">Amount (USD)</th><th className="p-3 text-right">Rate</th><th className="p-3 text-right">INR value</th></tr></thead>
+              <th className="p-3 text-right">Amount</th><th className="p-3 text-right">Balance</th><th className="p-3 text-right">Rate</th><th className="p-3 text-right">INR value</th><th className="p-3" /></tr></thead>
             <tbody>{records.map((r) => (
               <tr key={r.id} className="border-t border-border">
+                {canEdit && <td className="p-3"><input type="checkbox" aria-label={`Select ${r.invoice_uin ?? r.id}`} disabled={!payable(r)} checked={selected.has(r.id)} onChange={() => toggle(r.id)} /></td>}
                 <td className="p-3 font-mono text-xs">{r.invoice_date}</td>
                 <td className="p-3 font-mono text-xs">{r.invoice_uin ?? r.docket_number}</td>
                 <td className="p-3 text-xs">{r.client?.client_code} {r.client?.legal_name ?? r.client?.company_name}</td>
                 <td className="p-3 text-xs capitalize">{r.type}</td>
                 <td className="p-3"><Badge variant="outline" className="text-[10px]">{r.status}</Badge></td>
-                <td className="p-3 text-right font-medium">{usd(r.invoice_amount)}</td>
+                <td className="p-3 text-right font-medium">{money(r.invoice_amount, r.currency)}{!r.project_id && <span className="ml-1 text-[10px] text-amber-600" title="No matching case">no case</span>}</td>
+                <td className="p-3 text-right text-xs">{r.type === "invoice" && r.balance_due != null ? money(r.balance_due, r.currency) : "—"}</td>
                 <td className="p-3 text-right font-mono text-xs">{r.exchange_rate ? Number(r.exchange_rate).toFixed(4) : "—"}{r.rate_overridden && <span className="ml-1 text-[10px] text-amber-600">manual</span>}</td>
                 <td className="p-3 text-right text-xs text-muted-foreground">{r.total_bcy ? inr(r.total_bcy) : "—"}</td>
+                <td className="whitespace-nowrap p-3 text-right">
+                  <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => api.downloadUsdFile(`/usd-billing/documents/${r.id}/pdf`, "usd-document.pdf").catch((e) => toast.error(e.message))}>PDF</Button>
+                  {canEdit && r.status !== "Draft" && r.status !== "Cancelled" && (
+                    <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => { if (window.confirm(`Email ${r.invoice_uin ?? r.docket_number} to the client's contacts?`)) api.emailUsdDocument(r.id).then((x) => toast.success(`Sent to ${x.sent_to.join(", ")}`)).catch((e) => toast.error(e.message)) }}>Email</Button>)}
+                </td>
               </tr>))}</tbody>
           </table>
         </div>
       )}
 
+      {lastPage > 1 && (
+        <div className="flex items-center justify-end gap-2 text-xs">
+          <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>Previous</Button>
+          <span>Page {page} of {lastPage}</span>
+          <Button size="sm" variant="outline" disabled={page >= lastPage} onClick={() => setPage((p) => p + 1)}>Next</Button>
+        </div>
+      )}
+
+      <UsdInvoiceImport open={importOpen} onClose={() => setImportOpen(false)} onImported={() => { setSelected(new Set()); load() }} />
+      <BulkPayDialog open={payOpen} ids={[...selected]} onClose={() => setPayOpen(false)} onDone={() => { setPayOpen(false); setSelected(new Set()); load() }} />
       <RaiseDialog open={raise} ctx={ctx} onClose={() => setRaise(false)} onSaved={() => { setRaise(false); load() }} />
       <RateDialog open={rateDialog} onClose={() => setRateDialog(false)} onSaved={() => { setRateDialog(false); load() }} />
       {canConfigure && <ConfigDialog open={config} ctx={ctx} onClose={() => setConfig(false)} onSaved={() => { setConfig(false); load() }} />}

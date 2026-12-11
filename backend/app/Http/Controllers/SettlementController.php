@@ -33,6 +33,41 @@ class SettlementController extends Controller
         return response()->json(['ok' => true, 'payment_id' => $payment->id, 'invoice' => $invoice->fresh()->only(['id', 'balance_due', 'payment_status', 'settlement', 'zoho_writeback'])]);
     }
 
+    /**
+     * Marks several invoices paid in full in one go (USD Accounts: tick the invoices the bank has credited). Each is settled for its
+     * whole balance through the same path as a single payment, so each locks its row, records its receipt and its ledger entry and is
+     * audited. An invoice that is already paid, cancelled or out of reach is listed, not failed.
+     */
+    public function markPaidBulk(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'ids' => 'required|array|min:1|max:200', 'ids.*' => 'integer|distinct',
+            'date' => 'required|date|before_or_equal:today',
+            'mode' => 'required|in:'.implode(',', InvoiceSettlement::MODES),
+            'reference' => 'nullable|string|max:120',
+        ]);
+        abort_unless(InvoiceSettlement::canPay($request->user()), 403, 'Only Accounts, a Director, a System Admin or someone on the Financial access list can mark invoices paid.');
+        $paid = [];
+        $skipped = [];
+        foreach ($data['ids'] as $id) {
+            try {
+                $invoice = $this->invoice($request, (int) $id);
+                $balance = (float) $invoice->balance_due;
+                if ($invoice->type !== 'invoice' || in_array($invoice->status, ['Draft', 'Cancelled'], true) || $balance <= 0.009) {
+                    $skipped[] = ['id' => (int) $id, 'number' => $invoice->invoice_uin, 'reason' => $balance <= 0.009 ? 'Nothing left to pay' : 'Not an issued invoice'];
+
+                    continue;
+                }
+                $this->settlement->markPaid($invoice, $balance, $data['date'], $data['mode'], $data['reference'] ?? null, $request->user(), $request->ip(), $request->userAgent());
+                $paid[] = ['id' => (int) $id, 'number' => $invoice->invoice_uin, 'amount' => $balance];
+            } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface|\Illuminate\Database\Eloquent\ModelNotFoundException $e) {
+                $skipped[] = ['id' => (int) $id, 'number' => null, 'reason' => $e instanceof \Illuminate\Database\Eloquent\ModelNotFoundException ? 'Not found' : $e->getMessage()];
+            }
+        }
+
+        return response()->json(['paid' => $paid, 'skipped' => $skipped]);
+    }
+
     public function requestWaiver(Request $request, int $id): JsonResponse
     {
         $data = $request->validate(['amount' => 'required|numeric|min:0.01', 'reason' => 'required|string|max:1000']);

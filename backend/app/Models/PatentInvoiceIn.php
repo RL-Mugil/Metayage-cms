@@ -32,6 +32,7 @@ class PatentInvoiceIn extends Model
         // Export of services (USD) under LUT: frozen rate, forex charge line, LUT and SAC
         'supply_type', 'rate_date', 'rate_source', 'rate_overridden', 'rate_override_reason', 'forex_charge_pct', 'forex_charge_amount',
         'lut_number', 'lut_date', 'place_of_supply', 'sac_code',
+        'import_hash',
         'settlement', 'waived_amount', 'waiver_requested_amount', 'waiver_requested_by_id', 'waiver_requested_at', 'waiver_reason', 'settled_by_id', 'settled_at', 'zoho_writeback', 'zoho_writeback_error',
     ];
 

@@ -77,6 +77,64 @@ class FxRateService
         return [$rate, (string) $response['date'], 'ECB reference (Frankfurter)'];
     }
 
+    /**
+     * Daily reference rates (ECB, per 1 USD) between two dates, for back-filling imported history. Days without a publication
+     * (weekends, holidays) carry the last published rate forward. Starts a week early so the first day always has one.
+     *
+     * @param  string[]  $currencies  currencies besides INR to include
+     * @return array<string, array<string, float>> date => [currency => units per 1 USD]
+     */
+    public function history(string $from, string $to, array $currencies = []): array
+    {
+        $symbols = implode(',', array_values(array_unique(array_merge(['INR'], array_map('strtoupper', $currencies)))));
+        $published = [];
+        $start = Carbon::parse($from)->subDays(7)->startOfDay();
+        $end = Carbon::parse($to)->startOfDay();
+        while ($start->lte($end)) {
+            $chunkEnd = $start->copy()->addYear()->subDay();
+            if ($chunkEnd->gt($end)) {
+                $chunkEnd = $end->copy();
+            }
+            $response = Http::timeout(30)->retry(2, 500)->get(rtrim(config('fx.frankfurter_url'), '/').'/'.$start->toDateString().'..'.$chunkEnd->toDateString(), ['base' => 'USD', 'symbols' => $symbols])->throw()->json();
+            foreach ($response['rates'] ?? [] as $date => $rates) {
+                $published[$date] = array_map('floatval', $rates);
+            }
+            $start = $chunkEnd->copy()->addDay();
+        }
+        ksort($published);
+        $daily = [];
+        $last = null;
+        for ($d = Carbon::parse($from)->subDays(7)->startOfDay(); $d->lte($end); $d->addDay()) {
+            $key = $d->toDateString();
+            $last = $published[$key] ?? $last;
+            if ($last !== null) {
+                $daily[$key] = $last;
+            }
+        }
+
+        return $daily;
+    }
+
+    /** Stores the published USD to INR days of a history as reference rows (existing dates are left alone). Returns rows added. */
+    public function storeHistory(array $published, string $source = 'ECB reference (Frankfurter), back-filled'): int
+    {
+        $have = ExchangeRate::where('base', 'USD')->where('quote', 'INR')->pluck('rate_date')->map(fn ($d) => $d->toDateString())->flip();
+        $rows = [];
+        $previous = null;
+        foreach ($published as $date => $rates) {
+            // Only days the ECB published (the value changed or is a new day with its own entry); carried-forward days add nothing.
+            if (isset($rates['INR']) && ! isset($have[$date]) && $previous !== $rates['INR']) {
+                $rows[] = ['base' => 'USD', 'quote' => 'INR', 'rate' => $rates['INR'], 'rate_date' => $date, 'published_at' => $date.' 00:00:00', 'source' => $source, 'manual' => false, 'created_at' => now(), 'updated_at' => now()];
+            }
+            $previous = $rates['INR'] ?? $previous;
+        }
+        foreach (array_chunk($rows, 500) as $chunk) {
+            ExchangeRate::insert($chunk);
+        }
+
+        return count($rows);
+    }
+
     public function manual(float $rate, ?string $note, int $userId, ?string $rateDate = null): ExchangeRate
     {
         return ExchangeRate::create(['base' => 'USD', 'quote' => 'INR', 'rate' => $rate, 'rate_date' => $rateDate ?? now(self::TZ)->toDateString(),

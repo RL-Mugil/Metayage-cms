@@ -84,7 +84,7 @@ class FinanceFigures
 
         return $this->usd()
             ? $q->where('patent_invoices_in.currency', 'USD')
-            : $q->where(fn ($w) => $w->where('patent_invoices_in.currency', '!=', 'USD')->orWhereNull('patent_invoices_in.currency'));
+            : $q->where(fn ($w) => $w->where('patent_invoices_in.currency', 'INR')->orWhereNull('patent_invoices_in.currency'));
     }
 
     /** Billed register invoices (not drafts, not cancelled), scoped to what the user may see. */
@@ -249,7 +249,7 @@ class FinanceFigures
         if (($f['currency_group'] ?? '') === 'usd') {
             $q->whereNotNull('patent_invoices_in.currency')->where('patent_invoices_in.currency', '!=', 'INR');   // the whole USD gate: USD plus EUR, GBP, CAD, SGD ...
         } elseif (($f['currency_group'] ?? '') === 'inr') {
-            $q->where(fn ($w) => $w->where('patent_invoices_in.currency', '!=', 'USD')->orWhereNull('patent_invoices_in.currency'));
+            $q->where(fn ($w) => $w->where('patent_invoices_in.currency', 'INR')->orWhereNull('patent_invoices_in.currency'));
         }
         if (! empty($f['client_id'])) {
             $q->where('patent_invoices_in.client_id', (int) $f['client_id']);

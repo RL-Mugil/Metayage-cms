@@ -41,7 +41,7 @@ class ClientBillingController extends Controller
         $unpaid = PatentInvoiceIn::where('client_id', $client->id)->where('type', 'invoice')->whereNotIn('status', ['Draft', 'Cancelled'])
             ->where(fn ($q) => $q->whereNull('payment_status')->orWhere('payment_status', '!=', 'Confirmed'))
             ->where(fn ($q) => $q->whereNull('balance_due')->orWhere('balance_due', '>', 0))
-            ->when($usd, fn ($q) => $q->where('currency', 'USD'), fn ($q) => $q->where(fn ($w) => $w->where('currency', '!=', 'USD')->orWhereNull('currency')))
+            ->when($usd, fn ($q) => $q->where('currency', 'USD'), fn ($q) => $q->where(fn ($w) => $w->where('currency', 'INR')->orWhereNull('currency')))
             ->orderByRaw('due_date ASC NULLS LAST')->limit(200)
             ->get(['id', 'invoice_uin', 'docket_number', 'invention_title', 'invoice_date', 'due_date', 'invoice_amount', 'balance_due', 'currency', 'exchange_rate', 'payment_status'])
             ->map(fn ($i) => ['id' => $i->id, 'number' => $i->invoice_uin, 'docket' => $i->docket_number, 'title' => $i->invention_title,

@@ -39,6 +39,8 @@ class ZohoQuoteDraft
 
     public function build(Quotation|PatentInvoiceIn $quote, string $scope, string $customerId): array
     {
+        // USD (export of services) documents are issued from the portal, never through Zoho Books.
+        $this->require(! ($quote instanceof PatentInvoiceIn && $quote->supply_type === 'export_lut'), 'USD documents are issued from the portal, not through Zoho Books.');
         $this->require(! ($quote instanceof PatentInvoiceIn) || $quote->type === 'quote', 'Only quotations can be sent to Zoho.');
         $this->require(in_array($quote->status, ['Draft', 'Sent', 'Accepted'], true), 'Only active quotations can be sent.');
         $this->require($quote->client !== null, 'Link this quotation to a portal client first.');
@@ -51,8 +53,6 @@ class ZohoQuoteDraft
         $this->require(! empty($contact['currency_id']) && ($contact['currency_code'] ?? '') === $quote->currency, 'The Zoho customer currency must match this quotation.');
 
         $isIn = $quote instanceof PatentInvoiceIn;
-        // USD (export of services) documents are issued from the portal, never through Zoho Books.
-        $this->require(! ($isIn && $quote->supply_type === 'export_lut'), 'USD documents are issued from the portal, not through Zoho Books.');
         $code = $isIn ? $quote->invoice_uin : $quote->quote_code;
         $reference = 'IPFLOW-' . ($isIn ? 'INQ-' : 'Q-') . $quote->id;
         $amounts = $isIn ? [

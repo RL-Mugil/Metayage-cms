@@ -530,7 +530,7 @@ export interface PatentInvoiceIn {
   type: PatentInvoiceType
   status: PatentInvoiceStatus
   /** "zoho": imported from Zoho Books (amounts, dates and status are changed in Zoho). */
-  source?: "portal" | "zoho"
+  source?: "portal" | "zoho" | "usd_import"
   zoho_number?: string | null
   zoho_status?: string | null
   balance_due?: number | string | null

@@ -20,6 +20,41 @@ class UsdBillingController extends Controller
         return response()->json(['settings' => UsdBilling::settings(), 'rate' => $fx->at(now())]);
     }
 
+    /** The quotation or invoice as a PDF (USD documents only; they are issued from the portal, not Zoho Books). */
+    public function pdf(Request $request, int $id, \App\Services\UsdInvoicePdf $pdf)
+    {
+        $doc = $this->document($request, $id);
+        $file = $pdf->render($doc);
+
+        return response($file['bytes'], 200, ['Content-Type' => 'application/pdf', 'Content-Disposition' => 'attachment; filename="'.$file['name'].'"']);
+    }
+
+    /** Emails the document, PDF attached, to the client's contacts. Draft and cancelled documents are not sent. */
+    public function send(Request $request, int $id, \App\Services\UsdInvoicePdf $pdf)
+    {
+        $doc = $this->document($request, $id);
+        abort_if(in_array($doc->status, ['Draft', 'Cancelled'], true), 422, 'Only issued documents can be emailed.');
+        $v = $request->validate(['to' => 'nullable|array|max:10', 'to.*' => 'email']);
+        $client = $doc->client;
+        $to = ! empty($v['to']) ? $v['to'] : \App\Models\ClientContact::where('client_id', $doc->client_id)->whereNotNull('email')->pluck('email')->unique()->values()->all();
+        abort_if($to === [], 422, 'This client has no contact with an email address.');
+        $file = $pdf->render($doc);
+        \Illuminate\Support\Facades\Mail::to($to)->send(new \App\Mail\UsdDocumentMail($doc, (string) ($client?->legal_name ?: $client?->company_name ?: 'Sir or Madam'), $file['bytes'], $file['name']));
+        AuditLog::create(['user_id' => $request->user()->id, 'action' => 'email_usd_document', 'subject_type' => 'PatentInvoiceIn', 'subject_id' => $doc->id,
+            'metadata' => ['to' => $to, 'number' => $doc->invoice_uin], 'ip_address' => $request->ip(), 'user_agent' => $request->userAgent()]);
+
+        return response()->json(['sent_to' => $to]);
+    }
+
+    private function document(Request $request, int $id): \App\Models\PatentInvoiceIn
+    {
+        abort_unless(DataAccess::canActOnFinance($request->user()), 403, 'Only Accounts, a Director, a System Admin or someone on the Financial access list can issue USD documents.');
+        $doc = \App\Models\PatentInvoiceIn::with('client')->findOrFail($id);
+        abort_unless($doc->currency && $doc->currency !== 'INR', 404, 'This is not a USD account document.');
+
+        return $doc;
+    }
+
     /** Finance enters a rate by hand (provider down, or an agreed rate). Becomes the rate for documents raised from now. */
     public function storeRate(Request $request, FxRateService $fx)
     {

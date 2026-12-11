@@ -300,6 +300,25 @@ export interface ZohoExportReport {
   skipped_overhead?: number
 }
 export type ZohoExportLastImport = Partial<Record<ZohoExportReport['kind'], { at: string; by: string; file: string; documents: number }>>
+export interface UsdImportReport {
+  format: 'form' | 'register'
+  rows: number
+  new: number
+  changed: number
+  identical: number
+  case_unmatched: number
+  applied: boolean
+  skipped: { line: string; number: string | null; reason: string }[]
+  skipped_count: number
+  blocked: { line: string; number: string; reason: string }[]
+  blocked_count: number
+  unmatched: { line: string; number: string; client: string }[]
+  by_currency: Record<string, { count: number; total: number }>
+  rate_missing: number
+  rates_added: number
+}
+export interface UsdImportPreview { token: string; file: string; report: UsdImportReport }
+
 export interface ZohoExportResult {
   reports: ZohoExportReport[]
   last_import?: ZohoExportLastImport
@@ -952,6 +971,42 @@ export const api = {
   // ── Settling invoices (Pending Payments) ──
   async markInvoicePaid(id: number, data: { amount: number; date: string; mode: string; reference?: string; receipt_rate?: number; firc_number?: string; firc_date?: string; bank_charges?: number }): Promise<{ ok: boolean }> {
     return this.request(`/pending-payments/${id}/mark-paid`, { method: 'POST', body: JSON.stringify(data) })
+  },
+  async markInvoicesPaidBulk(data: { ids: number[]; date: string; mode: string; reference?: string }): Promise<{ paid: { id: number; number: string | null; amount: number }[]; skipped: { id: number; number: string | null; reason: string }[] }> {
+    return this.request('/pending-payments/mark-paid-bulk', { method: 'POST', body: JSON.stringify(data) })
+  },
+  async previewUsdImport(file: File): Promise<UsdImportPreview> {
+    const formData = new FormData()
+    formData.append('file', file)
+    const response = await fetch('/api/usd-billing/import/preview', {
+      method: 'POST', headers: { 'X-XSRF-TOKEN': getCsrfToken(), Accept: 'application/json' }, credentials: 'same-origin', body: formData,
+    })
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({}))
+      const errors = (err as { errors?: Record<string, string[]> }).errors
+      throw new Error(Object.values(errors ?? {})[0]?.[0] || (err as { message?: string }).message || 'Could not read the file')
+    }
+    return (await response.json()) as UsdImportPreview
+  },
+  async runUsdImport(token: string): Promise<{ file: string; report: UsdImportReport }> {
+    return this.request('/usd-billing/import', { method: 'POST', body: JSON.stringify({ token }) })
+  },
+  async downloadUsdFile(path: string, fallbackName: string): Promise<void> {
+    const response = await fetch(`/api${path}`, { credentials: 'same-origin', headers: { Accept: 'application/octet-stream' } })
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({}))
+      throw new Error((err as { message?: string }).message || 'Download failed')
+    }
+    const name = /filename="?([^";]+)"?/.exec(response.headers.get('Content-Disposition') ?? '')?.[1] ?? fallbackName
+    const url = URL.createObjectURL(await response.blob())
+    const link = document.createElement('a')
+    link.href = url
+    link.download = name
+    link.click()
+    URL.revokeObjectURL(url)
+  },
+  async emailUsdDocument(id: number): Promise<{ sent_to: string[] }> {
+    return this.request(`/usd-billing/documents/${id}/send`, { method: 'POST', body: JSON.stringify({}) })
   },
   async requestWaiver(id: number, amount: number, reason: string): Promise<{ ok: boolean }> {
     return this.request(`/pending-payments/${id}/waiver`, { method: 'POST', body: JSON.stringify({ amount, reason }) })
