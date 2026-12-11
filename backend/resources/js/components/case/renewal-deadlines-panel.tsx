@@ -136,16 +136,16 @@ export function RenewalDeadlinesPanel({ projectId, renewal, canManage, onChanged
         </div>
       )}
 
-      <RowDialogue projectId={projectId} dialogue={dialogue} onClose={() => setDialogue(null)} onChanged={() => { setDialogue(null); onChanged() }} />
+      <RowDialogue projectId={projectId} validYears={renewal.valid_years ?? null} existingYears={renewal.schedule.map((r) => r.year)} dialogue={dialogue} onClose={() => setDialogue(null)} onChanged={() => { setDialogue(null); onChanged() }} />
     </section>
   )
 }
 
-function RowDialogue({ projectId, dialogue, onClose, onChanged }: { projectId: number | string; dialogue: Dialogue; onClose: () => void; onChanged: () => void }) {
+function RowDialogue({ projectId, validYears, existingYears, dialogue, onClose, onChanged }: { projectId: number | string; validYears: number[] | null; existingYears: number[]; dialogue: Dialogue; onClose: () => void; onChanged: () => void }) {
   return (
     <Dialog open={dialogue !== null} onOpenChange={(open) => { if (!open) onClose() }}>
       <DialogContent className="max-w-md">
-        {dialogue && <DialogueBody key={`${dialogue.kind}-${dialogue.row?.id ?? "new"}`} projectId={projectId} dialogue={dialogue} onChanged={onChanged} onClose={onClose} />}
+        {dialogue && <DialogueBody key={`${dialogue.kind}-${dialogue.row?.id ?? "new"}`} projectId={projectId} validYears={validYears} existingYears={existingYears} dialogue={dialogue} onChanged={onChanged} onClose={onClose} />}
       </DialogContent>
     </Dialog>
   )
@@ -153,7 +153,7 @@ function RowDialogue({ projectId, dialogue, onClose, onChanged }: { projectId: n
 
 const today = () => new Date().toISOString().slice(0, 10)
 
-function DialogueBody({ projectId, dialogue, onChanged, onClose }: { projectId: number | string; dialogue: NonNullable<Dialogue>; onChanged: () => void; onClose: () => void }) {
+function DialogueBody({ projectId, validYears, existingYears, dialogue, onChanged, onClose }: { projectId: number | string; validYears: number[] | null; existingYears: number[]; dialogue: NonNullable<Dialogue>; onChanged: () => void; onClose: () => void }) {
   const row = dialogue.row
   const [date, setDate] = useState(dialogue.kind === "paid" ? today() : row?.due_date ?? "")
   const [text, setText] = useState("")
@@ -193,7 +193,14 @@ function DialogueBody({ projectId, dialogue, onChanged, onClose }: { projectId: 
         </DialogDescription>
       </DialogHeader>
       <div className="space-y-3">
-        {dialogue.kind === "add" && <TextField label="Renewal year (e.g. 7)" type="number" value={year} onChange={setYear} />}
+        {dialogue.kind === "add" && (validYears ? (
+          <label className="block text-xs font-medium">Renewal year (only the years this office charges)
+            <select value={year} onChange={(e) => setYear(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-border bg-background px-2 text-sm">
+              <option value="">Choose a year…</option>
+              {validYears.map((y) => <option key={y} value={y}>Year {y}{existingYears.includes(y) ? " (already on the schedule: re-dates it)" : ""}</option>)}
+            </select>
+          </label>
+        ) : <TextField label="Renewal year (no rule on file for this office: type the year)" type="number" value={year} onChange={setYear} />)}
         {(dialogue.kind === "due" || dialogue.kind === "add") && <TextField label="Due date" type="date" value={date} onChange={setDate} />}
         {dialogue.kind === "paid" && (
           <>

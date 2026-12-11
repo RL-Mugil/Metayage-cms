@@ -12,12 +12,12 @@ use Illuminate\Support\Facades\Schema;
  */
 class RenewalCalendar extends Model
 {
-    protected $fillable = ['office', 'first_year', 'last_year', 'early_months', 'grace_months', 'due_rule', 'stop_at_grant', 'source', 'pending_changes', 'pending_by', 'approved_by', 'approved_at'];
+    protected $fillable = ['office', 'first_year', 'last_year', 'early_months', 'grace_months', 'due_rule', 'stop_at_grant', 'anchor', 'starts', 'due_offset', 'source', 'source_url', 'pending_changes', 'pending_by', 'approved_by', 'approved_at'];
 
     protected $casts = ['stop_at_grant' => 'boolean', 'pending_changes' => 'array', 'approved_at' => 'datetime'];
 
     /** Fields an editor may change. */
-    public const EDITABLE = ['first_year', 'last_year', 'early_months', 'grace_months', 'due_rule', 'stop_at_grant', 'source'];
+    public const EDITABLE = ['first_year', 'last_year', 'early_months', 'grace_months', 'due_rule', 'stop_at_grant', 'anchor', 'starts', 'due_offset', 'source', 'source_url'];
 
     /** The calendar of an office in the shape the engine reads (first, last, early_months, ...), or null when none. */
     public static function configFor(string $office): ?array
@@ -44,6 +44,7 @@ class RenewalCalendar extends Model
             'first' => (int) $this->first_year, 'last' => (int) $this->last_year, 'early_months' => (int) $this->early_months,
             'grace_months' => $this->grace_months === null ? null : (int) $this->grace_months, 'due_rule' => $this->due_rule,
             'stop_at_grant' => $this->stop_at_grant, 'source' => $this->source,
+            'anchor' => $this->anchor ?: 'filing', 'starts' => $this->starts ?: 'pending', 'due_offset' => (int) $this->due_offset,
         ], fn ($v) => $v !== null);
     }
 }

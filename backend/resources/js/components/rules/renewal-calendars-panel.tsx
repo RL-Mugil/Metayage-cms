@@ -12,7 +12,7 @@ import type { CalendarSimulationRow, RenewalCalendarInput, RenewalCalendarRow } 
 import { FormField, NativeSelect, StatusPill, today } from "./form-bits"
 
 const KEY = ["rules-editor", "calendars"]
-const blank: RenewalCalendarInput = { first_year: 4, last_year: 20, early_months: 3, grace_months: 6, due_rule: null, stop_at_grant: false, source: "" }
+const blank: RenewalCalendarInput = { first_year: 4, last_year: 20, early_months: 3, grace_months: 6, due_rule: null, stop_at_grant: false, anchor: "filing", starts: "pending", due_offset: 0, source: "", source_url: "" }
 
 /** Settings → Rules & Workflows → Renewal calendars: when annual fees fall due at offices other than India and the US. */
 export function RenewalCalendarsPanel({ userId, countries }: { userId: number | null; countries: CodeItem[] }) {
@@ -38,15 +38,14 @@ export function RenewalCalendarsPanel({ userId, countries }: { userId: number | 
     onSuccess: (r) => r && toast.success(`${r.applications} application(s) updated.`), onError: fail,
   })
 
-  const edit = (c: RenewalCalendarRow) => setEditing({ id: c.id, office: c.office, input: { first_year: c.first_year, last_year: c.last_year, early_months: c.early_months, grace_months: c.grace_months, due_rule: c.due_rule, stop_at_grant: c.stop_at_grant, source: c.source ?? "", ...(c.pending_changes ?? {}) } })
+  const edit = (c: RenewalCalendarRow) => setEditing({ id: c.id, office: c.office, input: { first_year: c.first_year, last_year: c.last_year, early_months: c.early_months, grace_months: c.grace_months, due_rule: c.due_rule, stop_at_grant: c.stop_at_grant, anchor: c.anchor ?? "filing", starts: c.starts ?? "pending", due_offset: c.due_offset ?? 0, source: c.source ?? "", source_url: c.source_url ?? "", ...(c.pending_changes ?? {}) } })
   const used = new Set((list.data ?? []).map((c) => c.office))
 
   return (
     <div className="space-y-4">
       <div className="flex items-start gap-3">
         <p className="text-xs text-muted-foreground">
-          India and the US have their own built-in schedules. For every other office, the fee for year N is due on the Nth anniversary of the filing date
-          (or of the renewal base date set on the application). A change waits for a different admin or partner to approve it, and never alters rows already marked paid.
+          The US has its own built-in maintenance schedule. For every other office, the fee for year N is due the chosen number of years after the filing date (or the grant date, or the renewal base date set on the application). A Draft office generates nothing until a second admin approves it. A change waits for a different admin or partner to approve it, and never alters rows already marked paid.
         </p>
         <Button size="sm" className="shrink-0" onClick={() => setEditing({ id: null, office: "", input: blank })}><Plus className="mr-1 h-4 w-4" />Add office</Button>
       </div>
@@ -59,7 +58,7 @@ export function RenewalCalendarsPanel({ userId, countries }: { userId: number | 
                 <tr key={c.id} title={c.source ?? undefined}>
                   <td className="px-3 py-2 font-mono font-medium">{c.office}</td>
                   <td>{c.first_year}–{c.last_year}</td><td>{c.early_months} mo</td><td>{c.grace_months === null ? "not set" : `${c.grace_months} mo`}</td>
-                  <td>{c.due_rule === "month_end" ? "end of anniversary month" : "on the anniversary"}{c.stop_at_grant ? ", stops at grant" : ""}</td>
+                  <td>{c.due_rule === "month_end" ? "end of anniversary month" : "on the anniversary"}{c.anchor === "grant" ? ", from grant" : ""}{c.starts === "grant" ? ", only once granted" : ", also while pending"}{c.stop_at_grant ? ", stops at grant" : ""}</td>
                   <td><StatusPill status={c.status} /></td>
                   <td className="px-2"><div className="flex justify-end gap-1">
                     <Button variant="ghost" size="icon" className="h-7 w-7" title="Test with a filing date" onClick={() => setSim({ cal: c, date: today(), rows: [] })}><Calculator className="h-3.5 w-3.5" /></Button>
@@ -94,7 +93,7 @@ export function RenewalCalendarsPanel({ userId, countries }: { userId: number | 
                 {editing.id ? <b>{editing.office}</b> : (
                   <NativeSelect className="w-64" value={editing.office} onChange={(e) => setEditing({ ...editing, office: e.target.value })}>
                     <option value="">Choose the office…</option>
-                    {countries.filter((c) => !used.has(c.code) && c.code !== "IN" && c.code !== "US").map((c) => <option key={c.code} value={c.code}>{c.code} – {c.label}</option>)}
+                    {countries.filter((c) => !used.has(c.code) && c.code !== "US").map((c) => <option key={c.code} value={c.code}>{c.code} – {c.label}</option>)}
                   </NativeSelect>
                 )}
                 <span>, a renewal fee is due every year from year</span>
@@ -117,6 +116,19 @@ export function RenewalCalendarsPanel({ userId, countries }: { userId: number | 
                 <span>months early, and still paid late for</span>
                 <Input className="w-16" type="number" min={0} placeholder="?" value={i.grace_months ?? ""} onChange={(e) => setI({ grace_months: e.target.value === "" ? null : Number(e.target.value) })} />
                 <span>months after the due date (leave empty if the office's late period is not confirmed).</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span>Years are counted from the</span>
+                <NativeSelect className="w-40" value={i.anchor ?? "filing"} onChange={(e) => setI({ anchor: e.target.value as "filing" | "grant" })}>
+                  <option value="filing">filing date</option><option value="grant">grant date</option>
+                </NativeSelect>
+                <span>; fees are payable</span>
+                <NativeSelect className="w-52" value={i.starts ?? "pending"} onChange={(e) => setI({ starts: e.target.value as "pending" | "grant" })}>
+                  <option value="pending">while the application is pending</option><option value="grant">only once granted</option>
+                </NativeSelect>
+                <span>; the fee for year N is due N minus</span>
+                <Input className="w-14" type="number" min={0} max={5} value={i.due_offset ?? 0} onChange={(e) => setI({ due_offset: num(e.target.value) })} />
+                <span>year(s) after that date (India: 1, because the year 3 fee is due at the end of year 2).</span>
               </div>
               <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={i.stop_at_grant} onChange={(e) => setI({ stop_at_grant: e.target.checked })} />Fees to this office stop once the patent is granted.</label>
             </div>

@@ -594,31 +594,58 @@ class DocketRules
      */
     public static function generateCalendarRenewals(PatentApplication $app, string $office): void
     {
-        $cal = \App\Models\RenewalCalendar::configFor($office);
-        $base = $app->renewal_base_date ?? $app->filing_date;
-        if (! $cal || ! $base) {
+        $cal = \App\Models\RenewalCalendar::configFor($office);   // null for an office that is not approved: nothing is generated
+        if (! $cal) {
             return;
         }
-        // EP: renewal fees to the EPO end once the patent is granted (they are then paid to the national offices).
-        if (! empty($cal['stop_at_grant']) && ($app->grant_date || $app->legal_status === 'Granted')) {
+        $granted = $app->grant_date || $app->legal_status === 'Granted';
+        // Counted from the grant date (JP, KR) or from the filing date (the renewal base date when set).
+        $base = ($cal['anchor'] ?? 'filing') === 'grant' ? $app->grant_date : ($app->renewal_base_date ?? $app->filing_date);
+        // Offices where fees are payable only once granted (starts = grant) wait for the grant.
+        if (! $base || (($cal['starts'] ?? 'pending') === 'grant' && ! $granted)) {
+            return;
+        }
+        // EP and IN: renewal fees under this calendar end once the patent is granted (EP: paid to the national offices; IN: the granted schedule takes over).
+        if (! empty($cal['stop_at_grant']) && $granted) {
             return;
         }
         $filing = Carbon::parse($base);
         $today = Carbon::today();
+        $offset = (int) ($cal['due_offset'] ?? 0);
         for ($n = (int) $cal['first']; $n <= (int) $cal['last']; $n++) {
-            $due = $filing->copy()->addYearsNoOverflow($n);
+            $due = $filing->copy()->addYearsNoOverflow($n - $offset);
             if (($cal['due_rule'] ?? null) === 'month_end') {
                 $due = $due->endOfMonth()->startOfDay();
             }
             if ($due->lt($today)) {
                 continue;
             }
-            $values = ['due_date' => $due, 'label' => 'Renewal fee ('.$n.self::ordinalSuffix($n).' anniversary)',
+            $values = ['due_date' => $due, 'label' => 'Renewal fee ('.$n.self::ordinalSuffix($n).($offset > 0 ? ' year)' : ' anniversary)'),
                 'window_opens_on' => $due->copy()->subMonthsNoOverflow((int) ($cal['early_months'] ?? 3)),
                 'grace_ends_on' => isset($cal['grace_months']) ? $due->copy()->addMonthsNoOverflow((int) $cal['grace_months']) : null];
             $row = RenewalSchedule::firstOrCreate(['patent_application_id' => $app->id, 'renewal_year' => $n], $values + ['status' => 'Unpaid']);
             $row->applyCalculated($values);
         }
+    }
+
+    /**
+     * The renewal years an office charges: India 3 to 20, the US 4 / 8 / 12 (3.5, 7.5, 11.5 years), an approved calendar its first to last year.
+     * Null where the office has no approved rule (those cases are docketed by hand, so any year may be entered).
+     *
+     * @return array{first: int, last: int, years: int[]}|null
+     */
+    public static function renewalYearRange(string $office): ?array
+    {
+        $office = strtoupper($office);
+        if ($office === 'US') {
+            return ['first' => 4, 'last' => 12, 'years' => [4, 8, 12]];
+        }
+        $cal = \App\Models\RenewalCalendar::configFor($office);
+        if ($cal) {
+            return ['first' => (int) $cal['first'], 'last' => (int) $cal['last'], 'years' => range((int) $cal['first'], (int) $cal['last'])];
+        }
+
+        return $office === 'IN' ? ['first' => 3, 'last' => 20, 'years' => range(3, 20)] : null;
     }
 
     /**

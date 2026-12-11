@@ -262,6 +262,8 @@ export interface RenewalScheduleRow {
 export interface RenewalTracking {
   schedule: RenewalScheduleRow[]
   is_india: boolean
+  /** Years this office charges (null = no rule on file, any year may be added by hand). */
+  valid_years?: number[] | null
   awaiting_client: number
   due_30: number
   due_90: number

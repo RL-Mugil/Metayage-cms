@@ -132,7 +132,11 @@ export interface RenewalCalendarRow {
   grace_months: number | null
   due_rule: string | null
   stop_at_grant: boolean
+  anchor?: "filing" | "grant"
+  starts?: "pending" | "grant"
+  due_offset?: number
   source: string | null
+  source_url?: string | null
   pending_changes: Partial<RenewalCalendarInput> | null
   pending_by: number | null
   status: "Approved" | "Change pending" | "Draft"
@@ -145,7 +149,11 @@ export interface RenewalCalendarInput {
   grace_months: number | null
   due_rule: string | null
   stop_at_grant: boolean
+  anchor?: "filing" | "grant"
+  starts?: "pending" | "grant"
+  due_offset?: number
   source: string
+  source_url?: string | null
 }
 
 export interface CalendarSimulationRow {

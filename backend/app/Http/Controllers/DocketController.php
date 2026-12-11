@@ -396,6 +396,8 @@ class DocketController extends Controller
         $project = Project::with('patentApplication')->findOrFail($projectId);
         $this->authorize('update', $project);
         abort_unless($project->patentApplication, 422, 'This case has no linked patent application yet — set an application number first.');
+        $range = DocketRules::renewalYearRange(DocketRules::jurisdictionOf($project, $project->patentApplication));
+        abort_if($range && ! in_array((int) $validated['renewal_year'], $range['years'], true), 422, 'This office does not charge a renewal fee for year '.$validated['renewal_year'].'. Valid years: '.implode(', ', $range['years']).'.');
 
         // A year that already exists keeps its status, payment and dates unless it is re-dated through
         // setDueDate (which also locks it); only a missing year is created here, as a hand-entered row.

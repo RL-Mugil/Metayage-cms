@@ -304,6 +304,7 @@ class MatterWorkspaceService
         return [
             'schedule' => $schedule,
             'is_india' => $isIndia,
+            'valid_years' => \App\Support\DocketRules::renewalYearRange($jurisdiction)['years'] ?? null,   // null = no rule for this office: any year may be added by hand
             'awaiting_client' => $schedule->where('status', '!=', 'Paid')->filter(fn ($r) => in_array($r['payment_state'], \App\Support\RenewalPaymentState::AWAITING_CLIENT, true))->count(),
             'due_30' => $schedule->where('status', '!=', 'Paid')->filter(fn ($r) => $r['days'] !== null && $r['days'] >= 0 && $r['days'] <= 30)->count(),
             'due_90' => $schedule->where('status', '!=', 'Paid')->filter(fn ($r) => $r['days'] !== null && $r['days'] >= 0 && $r['days'] <= 90)->count(),

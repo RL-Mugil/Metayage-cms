@@ -28,6 +28,8 @@ class RenewalCalendarController extends Controller
             'grace_months' => ['nullable', 'integer', 'min:0', 'max:24'],
             'due_rule' => ['nullable', Rule::in(['month_end'])],
             'stop_at_grant' => ['required', 'boolean'],
+            'anchor' => ['sometimes', Rule::in(['filing', 'grant'])], 'starts' => ['sometimes', Rule::in(['pending', 'grant'])],
+            'due_offset' => ['sometimes', 'integer', 'min:0', 'max:5'], 'source_url' => ['nullable', 'string', 'max:300'],
             'source' => ['nullable', 'string', 'max:2000'],
         ];
     }
@@ -44,7 +46,7 @@ class RenewalCalendarController extends Controller
         Gate::authorize('approve-deadline-rules');
         $v = $request->validate($this->rules() + ['office' => ['required', 'string', 'regex:/^[A-Za-z]{2,3}$/']]);
         $office = strtoupper($v['office']);
-        abort_if(in_array($office, ['IN', 'US'], true), 422, 'India and the US have their own built-in schedules.');
+        abort_if($office === 'US', 422, 'The US has its own built-in maintenance schedule.');
         abort_if(RenewalCalendar::where('office', $office)->exists(), 422, 'This office already has a calendar. Edit it instead.');
         $c = RenewalCalendar::create(array_merge($v, ['office' => $office, 'pending_by' => $request->user()->id]));
         $this->audit($request, 'create_renewal_calendar', $c, ['office' => $office]);
@@ -107,10 +109,10 @@ class RenewalCalendarController extends Controller
         $c = RenewalCalendar::findOrFail($id);
         $cal = array_merge($c->toEngine(), isset($c->pending_changes['first_year']) ? ['first' => (int) $c->pending_changes['first_year'], 'last' => (int) $c->pending_changes['last_year'],
             'early_months' => (int) $c->pending_changes['early_months'], 'grace_months' => $c->pending_changes['grace_months'] ?? null, 'due_rule' => $c->pending_changes['due_rule'] ?? null] : []);
-        $base = Carbon::parse($v['filing_date']);
+        $base = Carbon::parse($v['filing_date']);   // the date the count starts from (the grant date for a grant-anchored office)
         $rows = [];
         for ($n = (int) $cal['first']; $n <= min((int) $cal['last'], (int) $cal['first'] + 5); $n++) {
-            $due = $base->copy()->addYearsNoOverflow($n);
+            $due = $base->copy()->addYearsNoOverflow($n - (int) ($cal['due_offset'] ?? 0));
             if (($cal['due_rule'] ?? null) === 'month_end') {
                 $due = $due->endOfMonth()->startOfDay();
             }
