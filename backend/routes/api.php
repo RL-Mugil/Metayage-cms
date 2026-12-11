@@ -291,6 +291,7 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::post('/pending-payments/{id}/confirm', [\App\Http\Controllers\RenewalActionController::class, 'confirmReceipt']);
     Route::post('/pending-payments/{id}/status-note', [\App\Http\Controllers\RenewalActionController::class, 'postStatusNote']);
     // Settling an invoice from the portal (written back to Zoho Books).
+    Route::post('/pending-payments/payments/{paymentId}/reverse', [\App\Http\Controllers\SettlementController::class, 'reversePayment'])->whereNumber('paymentId');
     Route::post('/pending-payments/mark-paid-bulk', [\App\Http\Controllers\SettlementController::class, 'markPaidBulk']);
     Route::post('/pending-payments/{id}/mark-paid', [\App\Http\Controllers\SettlementController::class, 'markPaid']);
     Route::post('/pending-payments/{id}/waiver', [\App\Http\Controllers\SettlementController::class, 'requestWaiver']);

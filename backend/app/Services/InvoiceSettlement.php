@@ -189,6 +189,36 @@ class InvoiceSettlement
         $this->afterChange($payment->invoice?->fresh());
     }
 
+    /**
+     * Reverse a payment that was recorded by mistake or bounced: it stays on record (voided, with who and why) but no longer
+     * counts. The invoice balance and status are recomputed and the client ledger rebuilt. Same people as Mark paid.
+     */
+    public function reversePayment(RegisterPayment $payment, string $reason, User $user, ?string $ip = null, ?string $agent = null): void
+    {
+        abort_unless(self::canPay($user), 403, 'Only Accounts, a Director, a System Admin or someone on the Financial access list can reverse a payment.');
+        abort_if(mb_strlen(trim($reason)) < 5, 422, 'Give a reason of at least 5 characters.');
+        \App\Support\FinancePeriod::assertOpen($payment->payment_date);
+
+        $invoiceId = DB::transaction(function () use ($payment, $reason, $user, $ip, $agent) {
+            $row = RegisterPayment::whereKey($payment->id)->lockForUpdate()->firstOrFail();
+            abort_unless($row->kind === RegisterPayment::CASH, 422, 'Only a cash payment can be reversed here.');
+            abort_unless($row->voided_at === null, 422, 'This payment has already been reversed.');
+            $document = PatentInvoiceIn::whereKey($row->patent_invoice_in_id)->lockForUpdate()->firstOrFail();
+            abort_if($document->zoho_invoice_id, 422, 'This invoice is linked to Zoho Books: reverse the payment there and it follows here.');
+            abort_unless($document->type === 'invoice', 422, 'Only an invoice payment can be reversed.');
+
+            $row->update(['voided_at' => now(), 'voided_by_id' => $user->id, 'void_reason' => trim($reason)]);
+            $document->refresh()->refreshBalance(true);
+            AuditLog::create(['user_id' => $user->id, 'action' => 'payment_reversed', 'subject_type' => 'RegisterPayment', 'subject_id' => $row->id,
+                'metadata' => ['invoice_id' => $document->id, 'uin' => $document->invoice_uin, 'amount' => (float) $row->amount, 'currency' => $row->currency, 'reason' => trim($reason), 'balance_after' => (float) $document->balance_due],
+                'ip_address' => $ip, 'user_agent' => $agent]);
+
+            return $document->id;
+        });
+
+        $this->afterChange(PatentInvoiceIn::find($invoiceId));
+    }
+
     /** Ask for a waiver; partners and super admins are notified to approve it. */
     public function requestWaiver(PatentInvoiceIn $invoice, float $amount, string $reason, User $user, ?string $ip = null, ?string $agent = null): void
     {

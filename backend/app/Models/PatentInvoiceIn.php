@@ -78,6 +78,35 @@ class PatentInvoiceIn extends Model
         'amount_split_pending' => 'boolean',
     ];
 
+    /** Cash received so far on this document (reversed payments excluded). */
+    public function paidAmount(): float
+    {
+        return round((float) RegisterPayment::cash()->where('patent_invoice_in_id', $this->id)->sum('amount'), 2);
+    }
+
+    /**
+     * Keep balance_due and payment_status in step with the total, the payments and any waiver. Foreign-currency (USD) portal
+     * invoices carry no balance until they are issued, so it is set here when issued, after an edit, and after a payment is
+     * reversed. Zoho records, drafts, cancelled and rejected documents are left alone (unless forced by a reversal).
+     */
+    public function refreshBalance(bool $force = false): void
+    {
+        if ($this->type !== 'invoice' || $this->isFromZoho() || in_array($this->status, ['Draft', 'Cancelled', 'Rejected'], true)) {
+            return;
+        }
+        if (! $force && ($this->currency ?: 'INR') === 'INR') {
+            return;
+        }
+        $paid = $this->paidAmount();
+        $left = max(0.0, round((float) $this->invoice_amount - $paid - (float) $this->waived_amount, 2));
+        $update = ['balance_due' => $left];
+        if ((float) $this->waived_amount <= 0.009) {
+            $update['payment_status'] = $left <= 0.009 && $paid > 0.009 ? 'Confirmed' : ($paid > 0.009 ? 'Partially Paid' : 'Pending');
+            $update['settlement'] = $paid > 0.009 ? 'paid' : null;
+        }
+        $this->forceFill($update)->save();
+    }
+
     public function isFromZoho(): bool
     {
         return $this->source === 'zoho';

@@ -106,6 +106,17 @@ class SettlementController extends Controller
     }
 
     /** Staff only, and galvanizers only within their circle. */
+    /** Reverses one recorded payment (a mistake or a bounced wire). Reason required; logged; the balance comes back. */
+    public function reversePayment(Request $request, int $paymentId): JsonResponse
+    {
+        $data = $request->validate(['reason' => 'required|string|min:5|max:300']);
+        $payment = RegisterPayment::findOrFail($paymentId);
+        $this->invoice($request, (int) $payment->patent_invoice_in_id);   // same reach checks as marking paid
+        $this->settlement->reversePayment($payment, $data['reason'], $request->user(), $request->ip(), $request->userAgent());
+
+        return response()->json(['ok' => true, 'invoice' => PatentInvoiceIn::find($payment->patent_invoice_in_id)?->only(['id', 'balance_due', 'payment_status', 'settlement'])]);
+    }
+
     private function invoice(Request $request, int $id): PatentInvoiceIn
     {
         $user = $request->user();

@@ -293,7 +293,11 @@ class PatentInvoiceController extends Controller
                 if (! $isExport) {
                     unset($data['rate_override_reason'], $data['exchange_rate']);
                 }
+                // A new total may not fall below what has already been received.
+                abort_if((float) $data['invoice_amount'] + 0.009 < $record->paidAmount(), 422,
+                    'The new total ('.number_format((float) $data['invoice_amount'], 2).') is below the '.number_format($record->paidAmount(), 2).' already received. Reverse a payment first.');
                 $record->update($data);
+                $record->refresh()->refreshBalance();
             }
 
             AuditLog::create([
@@ -321,6 +325,7 @@ class PatentInvoiceController extends Controller
         if ($user->isGalvanizer() && ! $this->galvanizerCanAccessRecord($user, $record)) abort(403);
         if ($record->isFromZoho()) abort(422, 'This record comes from Zoho Books: void or delete it in Zoho and it is cancelled here automatically.');
         \App\Support\FinancePeriod::assertOpen($record->invoice_date);
+        abort_if($record->paidAmount() > 0.009, 422, 'A payment has been recorded on this document. Reverse the payment before cancelling it.');
 
         $record->update(['status' => 'Cancelled']);
 
@@ -358,16 +363,30 @@ class PatentInvoiceController extends Controller
         ];
         $newStatus = $statusMap[$v['action']];
         $updated   = 0;
+        $skipped   = [];
 
-        DB::transaction(function () use ($v, $user, $newStatus, &$updated) {
+        DB::transaction(function () use ($v, $user, $newStatus, &$updated, &$skipped) {
             $recordsQuery = PatentInvoiceIn::whereIn('id', $v['ids']);
             if ($user->isGalvanizer()) {
                 $recordsQuery->whereHas('project', fn ($project) => $user->applyProjectScope($project));
             }
             $records = $recordsQuery->lockForUpdate()->get();
+            $skip = fn (PatentInvoiceIn $r, string $why) => $skipped[] = ['id' => $r->id, 'uin' => $r->invoice_uin, 'reason' => $why];
+            $found = $records->pluck('id')->all();
+            foreach (array_diff($v['ids'], $found) as $missing) {
+                $skipped[] = ['id' => $missing, 'uin' => null, 'reason' => 'Not found or not in your scope'];
+            }
             foreach ($records as $record) {
-                if ($record->status === 'Cancelled' || $record->isFromZoho()) continue;   // Zoho owns a Zoho record's status
+                if ($record->status === 'Cancelled') { $skip($record, 'Already cancelled'); continue; }
+                if ($record->isFromZoho()) { $skip($record, 'Zoho owns this record\'s status'); continue; }   // Zoho owns a Zoho record's status
+                try {
+                    \App\Support\FinancePeriod::assertOpen($record->invoice_date);
+                } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+                    $skip($record, 'Month is closed'); continue;
+                }
+                if ($v['action'] === 'cancel' && $record->paidAmount() > 0.009) { $skip($record, 'A payment has been recorded; reverse it first'); continue; }
                 $record->update(['status' => $newStatus]);
+                $record->refresh()->refreshBalance();
                 AuditLog::create([
                     'user_id'      => $user->id,
                     'action'       => 'batch_' . $v['action'],
@@ -381,7 +400,7 @@ class PatentInvoiceController extends Controller
             }
         });
 
-        return response()->json(['updated' => $updated]);
+        return response()->json(['updated' => $updated, 'skipped' => $skipped]);
     }
 
     // ── CONVERT QUOTE → INVOICE ───────────────────────────────────────────────────
