@@ -18,7 +18,6 @@ import { FormsWorkspace } from "@/components/ipo/forms-workspace"
 import { TrademarkMarkPanel } from "@/components/trademark-details-fields"
 import { isTrademarkCode } from "@/types/trademark"
 import { api } from "@/lib/api-client"
-import { CaseInsightsPanel } from "@/components/case/case-insights-panel"
 import { RenewalTrackingPanel } from "@/components/case/renewal-tracking-panel"
 import { RenewalDeadlinesPanel } from "@/components/case/renewal-deadlines-panel"
 import { ShowcaseEditor } from "@/components/case/showcase-editor"
@@ -155,9 +154,7 @@ export function MatterWorkspace({ data, projectId, tab, onTabChange, onReload }:
       <main className="px-4 py-5 sm:px-6 lg:px-8">
         {tab === "overview" && (
           <div className="space-y-6">
-            {isRenewalProject && data.renewal
-              ? <RenewalTrackingPanel renewal={data.renewal} />
-              : <CaseInsightsPanel projectId={Number(projectId)} onOpenDocuments={() => onTabChange("documents")} />}
+            {isRenewalProject && data.renewal && <RenewalTrackingPanel renewal={data.renewal} />}
             <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
               {(isRenewalProject && data.renewal ? [
                 { label: "Renewal progress", value: `${data.renewal.paid} of ${data.renewal.total || renewalsTotal} years paid`, icon: RefreshCw },

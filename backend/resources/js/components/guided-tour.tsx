@@ -32,7 +32,6 @@ const PAGE_GUIDES: Record<string, { title: string; description: string }> = {
   "/notifications": { title: "Notifications", description: "Review payment, deadline, task, message, approval, and system notifications." },
   "/settings": { title: "Settings", description: "Manage your profile, preferences, integrations, and role-permitted configuration." },
   "/hrms/payroll": { title: "Payroll", description: "Prepare payroll, review calculations, approve the run, and publish payslips." },
-  "/server-workspace": { title: "Server Workspace", description: "Use the restricted file workspace to manage approved application files with an audit trail." },
 };
 
 function readablePath(path: string): string {

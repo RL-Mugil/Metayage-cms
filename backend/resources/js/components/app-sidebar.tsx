@@ -162,10 +162,9 @@ const groups = [
       { to: "/analytics/capacity", title: "Team Capacity", icon: Layers, roles: ["super_admin", "partner", "director", "manager"] },
       { to: "/skills", title: "Skills", icon: Star, roles: ["super_admin", "partner", "director", "manager", "hr", "finance", "associate", "paralegal", "galvanizer"] },
       { to: "/analytics/client-health", title: "Client Health", icon: Star, roles: ["super_admin", "partner", "director", "manager"] },
-      { to: "/client-tips", title: "Client Messages", icon: Layers, roles: ["super_admin", "partner", "director", "manager"] },
+      { to: "/client-tips", title: "Client Messages", icon: Layers, clientTips: true },
       { to: "/error-log", title: "Error Log", icon: Bug, roles: ["super_admin"] },
       { to: "/beta-readiness", title: "Beta Readiness", icon: ShieldCheck, roles: ["super_admin"] },
-      { to: "/server-workspace", title: "Server Workspace", icon: FolderLock, roles: ["super_admin"] },
       { to: "/recycle-bin", title: "Recycle Bin", icon: Trash2, roles: ["super_admin", "partner", "manager"] },
       { to: "/integrations", title: "Integrations", icon: Plug, roles: ["super_admin", "partner", "manager", "hr", "associate", "finance", "galvanizer"] },
       { to: "/staff-users", title: "Staff Users", icon: Users, adminOnly: true },
@@ -263,6 +262,8 @@ export function AppSidebar() {
                     if (it.roles && !it.roles.includes(user?.role)) return false;
                     // Finance pages: only for logins with finance access (all finance, circle, or their CM / SCM cases).
                     if (it.finance && user?.access && !user.access.finance) return false;
+                    // Client messages: partners, directors, managers, paralegals and anyone who manages a client.
+                    if (it.clientTips && !user?.access?.client_tips) return false;
                     return true;
                   }).map((it) => (
                     <SidebarMenuItem key={it.to}>

@@ -231,6 +231,7 @@ class AppServiceProvider extends ServiceProvider
         Gate::define('manage-site', fn (User $user): bool => $user->role === 'super_admin');
         // Client health scores, forecasts and client-facing drafts: partners and managers only, never clients.
         Gate::define('view-client-intelligence', fn (User $user): bool => in_array($user->role, ['super_admin', 'partner', 'director', 'manager'], true));
+        Gate::define('view-client-tips', fn (User $user): bool => \App\Support\DataAccess::canViewClientTips($user));
         // Skills: every firm staff member keeps their own; managers and HR verify and import for the team.
         Gate::define('use-skills', fn (User $user): bool => in_array($user->role, User::FIRM_STAFF_ROLES, true));
         Gate::define('manage-skills', fn (User $user): bool => in_array($user->role, ['super_admin', 'partner', 'director', 'manager', 'hr'], true));

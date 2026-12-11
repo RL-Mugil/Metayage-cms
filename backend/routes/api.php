@@ -143,15 +143,6 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::get('/beta-readiness', [\App\Http\Controllers\BetaReadinessController::class, 'index']);
     Route::get('/beta-readiness/storage-preview', [\App\Http\Controllers\BetaReadinessController::class, 'storagePreview']);
     Route::put('/beta-readiness/checklist', [\App\Http\Controllers\BetaReadinessController::class, 'updateChecklist']);
-    Route::get('/server-workspace', [\App\Http\Controllers\ServerWorkspaceController::class, 'index']);
-    Route::get('/server-workspace/activity', [\App\Http\Controllers\ServerWorkspaceController::class, 'activity']);
-    Route::get('/server-workspace/file', [\App\Http\Controllers\ServerWorkspaceController::class, 'file']);
-    Route::post('/server-workspace/upload', [\App\Http\Controllers\ServerWorkspaceController::class, 'upload']);
-    Route::post('/server-workspace/folder', [\App\Http\Controllers\ServerWorkspaceController::class, 'folder']);
-    Route::post('/server-workspace/rename', [\App\Http\Controllers\ServerWorkspaceController::class, 'rename']);
-    Route::post('/server-workspace/move', [\App\Http\Controllers\ServerWorkspaceController::class, 'move']);
-    Route::post('/server-workspace/trash', [\App\Http\Controllers\ServerWorkspaceController::class, 'trash']);
-    Route::post('/server-workspace/restore', [\App\Http\Controllers\ServerWorkspaceController::class, 'restore']);
     Route::get('/saved-views', [\App\Http\Controllers\SavedViewController::class, 'index']);
     Route::post('/saved-views', [\App\Http\Controllers\SavedViewController::class, 'store']);
     Route::delete('/saved-views/{id}', [\App\Http\Controllers\SavedViewController::class, 'destroy']);
@@ -714,7 +705,7 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     });
 
     // Client messages drafted from the docket (staff only; clients never see drafts)
-    Route::middleware('can:view-client-intelligence')->group(function () {
+    Route::middleware('can:view-client-tips')->group(function () {
         Route::get('/client-tips', [\App\Http\Controllers\ClientTipController::class, 'index']);
         Route::put('/client-tips/{id}', [\App\Http\Controllers\ClientTipController::class, 'update'])->whereNumber('id');
         Route::post('/client-tips/{id}/approve', [\App\Http\Controllers\ClientTipController::class, 'approve'])->whereNumber('id');

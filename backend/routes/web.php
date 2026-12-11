@@ -88,10 +88,9 @@ Route::middleware(['auth', 'firm.context'])->group(function () {
     Route::get('/analytics/collections-forecast', fn () => Inertia::render('CollectionsForecast'))->name('analytics-collections-forecast');
     Route::get('/analytics/capacity', fn () => Inertia::render('Capacity'))->middleware('can:view-client-intelligence')->name('analytics-capacity');
     Route::get('/skills', fn () => Inertia::render('Skills'))->middleware('can:use-skills')->name('skills');
-    Route::get('/client-tips', fn () => Inertia::render('ClientTips'))->middleware('can:view-client-intelligence')->name('client-tips');
+    Route::get('/client-tips', fn () => Inertia::render('ClientTips'))->middleware('can:view-client-tips')->name('client-tips');
     Route::get('/error-log', fn () => Inertia::render('ErrorLog'))->middleware('can:manage-site')->name('error-log');
     Route::get('/beta-readiness', fn () => Inertia::render('BetaReadiness'))->middleware('can:manage-site')->name('beta-readiness');
-    Route::get('/server-workspace', fn () => Inertia::render('ServerWorkspace'))->middleware('can:manage-site')->name('server-workspace');
     Route::get('/recycle-bin', fn () => Inertia::render('RecycleBin'))->name('recycle-bin');
 
     // Google Calendar OAuth

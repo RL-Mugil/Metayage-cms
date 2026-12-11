@@ -3025,7 +3025,7 @@ export default function Projects({ section = 'projects' }: { section?: 'projects
           }}
           rowKey={(p) => p.id} rowClassName={(p) => (selectedIds.includes(p.id) ? "bg-gold/5" : undefined)}
           empty={serverTotal === 0 && !activeTab && filterStatus === "All" && !debouncedSearch ? "No cases yet. Create your first case above." : "No cases match your search."}
-          columns={projectColumns} />
+          columns={isRenewals ? projectColumns.filter((c) => c.key !== "status" && c.key !== "engineer") : projectColumns} />
       </div>
       </div>
       </FitPage>

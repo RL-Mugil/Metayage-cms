@@ -99,11 +99,31 @@ class ClientTipsTest extends TestCase
         [$client] = $this->clientWithMatter();
         $tip = ClientTip::create(['client_id' => $client->id, 'rule' => 'renewals', 'window_days' => 30, 'dedupe_key' => 'x', 'title' => 'T', 'body' => 'B', 'status' => 'draft']);
 
-        foreach (['client', 'associate', 'paralegal', 'finance'] as $role) {
+        foreach (['client', 'associate', 'finance'] as $role) {
             $u = $this->user($role);
             $this->actingAs($u)->getJson('/api/client-tips')->assertForbidden();
             $this->actingAs($u)->postJson("/api/client-tips/{$tip->id}/approve")->assertForbidden();
         }
         $this->assertSame('draft', $tip->fresh()->status);
+    }
+
+    public function test_paralegals_and_client_managers_see_only_their_own_clients_tips(): void
+    {
+        [$mine] = $this->clientWithMatter();
+        $other = Client::create(['company_name' => 'Other Co', 'client_code' => '777M', 'entity_type' => 'Corporation', 'industry' => 'Tech', 'status' => 'Active']);
+        $make = fn ($client, $key) => ClientTip::create(['client_id' => $client->id, 'rule' => 'renewals', 'window_days' => 30, 'dedupe_key' => $key, 'title' => 'T'.$key, 'body' => 'B', 'status' => 'draft']);
+        $a = $make($mine, 'a');
+        $b = $make($other, 'b');
+
+        $associate = $this->user('associate');
+        $this->actingAs($associate)->getJson('/api/client-tips')->assertForbidden();
+        $mine->update(['account_manager_id' => $associate->id]);   // now a client manager
+        $r = $this->actingAs($associate)->getJson('/api/client-tips')->assertOk();
+        $this->assertSame([$a->id], collect($r->json('data'))->pluck('id')->all());
+        $this->actingAs($associate)->postJson("/api/client-tips/{$b->id}/dismiss")->assertNotFound();
+
+        $paralegal = $this->user('paralegal');
+        $this->actingAs($paralegal)->getJson('/api/client-tips')->assertOk();
+        $this->actingAs($this->user('partner'))->getJson('/api/client-tips')->assertOk()->assertJsonCount(2, 'data');
     }
 }

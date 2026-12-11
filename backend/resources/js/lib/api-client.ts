@@ -567,7 +567,6 @@ export const api = {
   },
   async getDashboardQuoted(): Promise<any[]> { return this.request('/dashboard/drill/quoted') },
   async getDashboardTrends(): Promise<DashboardTrends> { return this.request('/dashboard/trends') },
-  async getCaseInsights(projectId: number | string): Promise<CaseInsightsData> { return this.request(`/projects/${projectId}/insights`) },
   // ── Client hub (client users see their own client; staff pass clientId) ──
   async getClientHub(clientId?: number | null): Promise<ClientHubData> {
     return this.request(`/client-hub${clientId ? `?client_id=${clientId}` : ''}`)
