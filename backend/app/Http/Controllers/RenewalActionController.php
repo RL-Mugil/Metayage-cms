@@ -566,8 +566,8 @@ class RenewalActionController extends Controller
         }
         if (in_array($group, ['usd', 'inr'], true)) {
             $group === 'usd'
-                ? $query->where('patent_invoices_in.currency', 'USD')
-                : $query->where(fn ($w) => $w->where('patent_invoices_in.currency', '!=', 'USD')->orWhereNull('patent_invoices_in.currency'));
+                ? $query->whereNotNull('patent_invoices_in.currency')->where('patent_invoices_in.currency', '!=', 'INR')
+                : $query->where(fn ($w) => $w->where('patent_invoices_in.currency', 'INR')->orWhereNull('patent_invoices_in.currency'));
         }
         if ($request->boolean('overdue')) {
             $query->whereRaw("{$dueExpr} < ?", [now()->toDateString()]);
@@ -634,8 +634,8 @@ class RenewalActionController extends Controller
         $ageing = $this->pendingAgeing(clone $query, $dueExpr, $balanceSql, $group === 'usd');
         $staff = ! $user->isClientRole();
         $scoped = fn () => PatentInvoiceIn::query()->when($staff, fn ($q) => \App\Support\DataAccess::scopeFinance($q, $user))
-            ->when($group === 'usd', fn ($q) => $q->where('patent_invoices_in.currency', 'USD'))
-            ->when($group === 'inr', fn ($q) => $q->where(fn ($w) => $w->where('patent_invoices_in.currency', '!=', 'USD')->orWhereNull('patent_invoices_in.currency')));
+            ->when($group === 'usd', fn ($q) => $q->whereNotNull('patent_invoices_in.currency')->where('patent_invoices_in.currency', '!=', 'INR'))
+            ->when($group === 'inr', fn ($q) => $q->where(fn ($w) => $w->where('patent_invoices_in.currency', 'INR')->orWhereNull('patent_invoices_in.currency')));
 
         // Most overdue first, then the newest.
         $page = $query->orderByRaw("{$dueExpr} ASC NULLS LAST")->orderByDesc('invoice_date')->orderByDesc('id')
@@ -716,6 +716,10 @@ class RenewalActionController extends Controller
     private function pendingAgeing($query, string $dueExpr, string $balanceSql, bool $native = false): array
     {
         $rate = $native ? '1' : 'COALESCE(NULLIF(exchange_rate, 0), 1)';
+        // Native ageing is shown in dollars only: other currencies are not added into it.
+        if ($native) {
+            $query->where('patent_invoices_in.currency', 'USD');
+        }
         $today = now()->toDateString();
         $rows = $query->setEagerLoads([])->reorder()->selectRaw("CASE WHEN {$dueExpr} IS NULL OR {$dueExpr} >= ? THEN 'not_due'
                 WHEN {$dueExpr} >= ? THEN '1_30' WHEN {$dueExpr} >= ? THEN '31_60' WHEN {$dueExpr} >= ? THEN '61_90' ELSE '90_plus' END AS band,

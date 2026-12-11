@@ -280,7 +280,7 @@ class DashboardController extends Controller
                 'outstanding' => $usdSummary['outstanding'], 'quoted_outstanding' => $usdSummary['quoted_outstanding'],
                 'quoted_open' => $usdPipeline['due'], 'quoted_count' => $usdPipeline['count'],
                 'collected_mtd' => $usdFigures->collectedInMonth($user, now()), 'billed' => $usdSummary['billed'], 'received' => $usdSummary['received'],
-                'overdue_invoices' => $usdSummary['overdue_count'], 'invoice_count' => $usdSummary['invoice_count'],
+                'overdue_invoices' => $usdSummary['overdue_count'], 'invoice_count' => $usdSummary['invoice_count'], 'other_currencies' => $usdFigures->otherCurrencies($user),
             ];
         }
 

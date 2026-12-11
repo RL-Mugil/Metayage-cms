@@ -8,7 +8,7 @@ import type {
 } from '@/types'
 import type { MatterWorkspace, MatterWorkspaceResponse, StageDateSuggestion, StageEvent } from '@/types/matter-workspace'
 import type { ZohoQuotePreview } from '@/types/zoho'
-import type { BuiltinRule, CalendarSimulationRow, DeadlineRule, DeadlineRuleInput, LifecycleTemplate, OfficeHoliday, RenewalCalendarInput, RenewalCalendarRow, CustomEventType, CustomStatus, RestageRow, RuleSimulation, StatusesData, ServiceTransition, TransitionInput, TransitionsData, StageListInfo, StageListRow, RulesMeta, TemplateInput, TemplatesMeta } from '@/types/rules-editor'
+import type { BuiltinRule, CalendarPreview, CalendarSimulationRow, DeadlineRule, DeadlineRuleInput, LifecycleTemplate, OfficeHoliday, RenewalCalendarInput, RenewalCalendarRow, CustomEventType, CustomStatus, RestageRow, RuleSimulation, StatusesData, ServiceTransition, TransitionInput, TransitionsData, StageListInfo, StageListRow, RulesMeta, TemplateInput, TemplatesMeta } from '@/types/rules-editor'
 import type { TrademarkDetails, TrademarkInput } from '@/types/trademark'
 import type { FilingFormName, FilingOptions, FilingPrefill, Form1Input, Form1Prefill, InventorInput, InventorRecord, IpoAddress, IpoServiceAddress, IpoSettings } from '@/types/ipo-forms'
 
@@ -1203,6 +1203,9 @@ export const api = {
   },
   async simulateCalendar(id: number, filingDate: string): Promise<CalendarSimulationRow[]> {
     return this.request(`/rules-editor/calendars/${id}/simulate`, { method: 'POST', body: JSON.stringify({ filing_date: filingDate }) })
+  },
+  async previewCalendar(id: number): Promise<CalendarPreview> {
+    return this.request(`/rules-editor/calendars/${id}/preview`)
   },
   async regenerateCalendar(id: number, dryRun: boolean): Promise<{ applications: number; applied: boolean }> {
     return this.request(`/rules-editor/calendars/${id}/regenerate`, { method: 'POST', body: JSON.stringify({ dry_run: dryRun }) })

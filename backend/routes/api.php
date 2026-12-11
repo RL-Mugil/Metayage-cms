@@ -260,6 +260,7 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::post('/rules-editor/calendars/{id}/approve', [\App\Http\Controllers\RenewalCalendarController::class, 'approve']);
     Route::delete('/rules-editor/calendars/{id}', [\App\Http\Controllers\RenewalCalendarController::class, 'discard']);
     Route::post('/rules-editor/calendars/{id}/simulate', [\App\Http\Controllers\RenewalCalendarController::class, 'simulate']);
+    Route::get('/rules-editor/calendars/{id}/preview', [\App\Http\Controllers\RenewalCalendarController::class, 'preview']);
     Route::post('/rules-editor/calendars/{id}/regenerate', [\App\Http\Controllers\RenewalCalendarController::class, 'regenerate']);
     // Stage list editor on a case (super_admin, partner)
     Route::get('/projects/{project}/stage-list', [\App\Http\Controllers\StageListController::class, 'show']);

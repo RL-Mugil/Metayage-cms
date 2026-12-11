@@ -142,6 +142,42 @@ class RenewalCalendarController extends Controller
         return response()->json(['applications' => $ids->count(), 'applied' => ! $v['dry_run']]);
     }
 
+    /**
+     * What a regenerate would change, row by row, before anyone applies it: every unpaid, not hand-dated row of this office's cases with its
+     * current and its recalculated due date. A row whose new date is already past is flagged: the engine never rewrites past dates, so
+     * those need a decision.
+     */
+    public function preview(int $id): JsonResponse
+    {
+        Gate::authorize('approve-deadline-rules');
+        $c = RenewalCalendar::findOrFail($id);
+        abort_unless($c->approved_at, 422, 'Approve the calendar first.');
+        $cal = $c->toEngine();
+        $today = Carbon::today();
+        $rows = [];
+        $apps = PatentApplication::whereIn('id', DB::table('projects as p')->join('patent_applications as a', 'a.id', '=', 'p.patent_application_id')->where('p.patent_office_code', $c->office)
+            ->whereNull('p.deleted_at')->where('p.project_type', 'like', '%Patent%')->whereNotNull('a.filing_date')->select('a.id'))->with('projects:id,patent_application_id,docket_number')->get();
+        foreach ($apps as $app) {
+            $base = DocketRules::calendarBase($cal, $app);
+            if (! $base) {
+                continue;
+            }
+            foreach (\App\Models\RenewalSchedule::where('patent_application_id', $app->id)->where('status', 'Unpaid')->whereNull('patent_invoice_in_id')->orderBy('renewal_year')->get() as $r) {
+                if ($r->due_date_locked || $r->renewal_year < (int) $cal['first'] || $r->renewal_year > (int) $cal['last']) {
+                    continue;
+                }
+                $new = DocketRules::calendarDue($cal, $base, (int) $r->renewal_year);
+                if ($r->due_date && $r->due_date->isSameDay($new)) {
+                    continue;
+                }
+                $rows[] = ['docket' => $app->projects->first()?->docket_number ?? $app->application_number, 'year' => (int) $r->renewal_year, 'current_due' => $r->due_date?->toDateString(),
+                    'new_due' => $new->toDateString(), 'new_is_past' => $new->lt($today), 'will_apply' => $new->gte($today)];
+            }
+        }
+
+        return response()->json(['office' => $c->office, 'count' => count($rows), 'past' => count(array_filter($rows, fn ($r) => $r['new_is_past'])), 'rows' => array_slice($rows, 0, 500)]);
+    }
+
     private function audit(Request $request, string $action, $subject, array $meta): void
     {
         AuditLog::create(['user_id' => $request->user()->id, 'action' => $action, 'subject_type' => class_basename($subject), 'subject_id' => $subject->id,

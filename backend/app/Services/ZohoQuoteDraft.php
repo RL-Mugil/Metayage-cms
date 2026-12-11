@@ -51,15 +51,15 @@ class ZohoQuoteDraft
         $this->require(! empty($contact['currency_id']) && ($contact['currency_code'] ?? '') === $quote->currency, 'The Zoho customer currency must match this quotation.');
 
         $isIn = $quote instanceof PatentInvoiceIn;
-        // A USD export-of-services quote: zero-rated under LUT, the forex charge is its own line, and the rate is the one frozen on the quote.
-        $export = $isIn && $quote->supply_type === 'export_lut';
+        // USD (export of services) documents are issued from the portal, never through Zoho Books.
+        $this->require(! ($isIn && $quote->supply_type === 'export_lut'), 'USD documents are issued from the portal, not through Zoho Books.');
         $code = $isIn ? $quote->invoice_uin : $quote->quote_code;
         $reference = 'IPFLOW-' . ($isIn ? 'INQ-' : 'Q-') . $quote->id;
         $amounts = $isIn ? [
             'Professional services' => round((float) $quote->service_fees - (float) $quote->discount_amount, 2),
             'Patent office fees' => (float) $quote->patent_office_fees,
             'Other expenses' => (float) $quote->other_expenses,
-        ] + ($export ? ['Forex / bank conversion charges' => (float) $quote->forex_charge_amount] : []) : ['Professional services' => (float) $quote->subtotal];
+        ] : ['Professional services' => (float) $quote->subtotal];
         $lines = [];
         foreach ($amounts as $name => $amount) {
             $this->require(is_finite($amount) && $amount >= 0, 'Correct negative or invalid quotation amounts before sending.');
@@ -79,12 +79,6 @@ class ZohoQuoteDraft
             'is_inclusive_tax' => false, 'line_items' => $lines,
             'notes' => "Portal quote {$code}. Accountant review required: verify taxes and totals before invoicing. Portal expected tax: {$quote->currency} {$tax}; total: {$quote->currency} {$total}. Keep reference {$reference} on the invoice.",
         ];
-        if ($export) {
-            $this->require((float) $quote->exchange_rate > 0, 'A USD quotation needs its exchange rate before it is sent.');
-            $payload['exchange_rate'] = (float) $quote->exchange_rate;
-            $payload['notes'] .= ' Export of services, zero-rated: supply meant for export under Letter of Undertaking without payment of IGST'
-                .($quote->lut_number ? " (LUT {$quote->lut_number})" : '').'. Exchange rate '.$quote->exchange_rate.' ('.($quote->rate_source ?: 'portal').', '.($quote->rate_date?->toDateString() ?? 'n/a').').';
-        }
         if (! $isIn && $quote->valid_until) {
             $this->require(! $quote->valid_until->lt(now('Asia/Kolkata')->startOfDay()), 'Extend the quotation validity before sending.');
             $payload['expiry_date'] = $quote->valid_until->toDateString();

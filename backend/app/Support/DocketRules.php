@@ -599,8 +599,7 @@ class DocketRules
             return;
         }
         $granted = $app->grant_date || $app->legal_status === 'Granted';
-        // Counted from the grant date (JP, KR) or from the filing date (the renewal base date when set).
-        $base = ($cal['anchor'] ?? 'filing') === 'grant' ? $app->grant_date : ($app->renewal_base_date ?? $app->filing_date);
+        $base = self::calendarBase($cal, $app);
         // Offices where fees are payable only once granted (starts = grant) wait for the grant.
         if (! $base || (($cal['starts'] ?? 'pending') === 'grant' && ! $granted)) {
             return;
@@ -609,23 +608,37 @@ class DocketRules
         if (! empty($cal['stop_at_grant']) && $granted) {
             return;
         }
-        $filing = Carbon::parse($base);
         $today = Carbon::today();
         $offset = (int) ($cal['due_offset'] ?? 0);
         for ($n = (int) $cal['first']; $n <= (int) $cal['last']; $n++) {
-            $due = $filing->copy()->addYearsNoOverflow($n - $offset);
-            if (($cal['due_rule'] ?? null) === 'month_end') {
-                $due = $due->endOfMonth()->startOfDay();
-            }
+            $due = self::calendarDue($cal, $base, $n);
             if ($due->lt($today)) {
                 continue;
             }
+            // The first fee may be payable earlier than the rest (EP year 3: 6 months).
+            $early = ($n === (int) $cal['first'] && isset($cal['first_early_months'])) ? (int) $cal['first_early_months'] : (int) ($cal['early_months'] ?? 3);
             $values = ['due_date' => $due, 'label' => 'Renewal fee ('.$n.self::ordinalSuffix($n).($offset > 0 ? ' year)' : ' anniversary)'),
-                'window_opens_on' => $due->copy()->subMonthsNoOverflow((int) ($cal['early_months'] ?? 3)),
+                'window_opens_on' => $due->copy()->subMonthsNoOverflow($early),
                 'grace_ends_on' => isset($cal['grace_months']) ? $due->copy()->addMonthsNoOverflow((int) $cal['grace_months']) : null];
             $row = RenewalSchedule::firstOrCreate(['patent_application_id' => $app->id, 'renewal_year' => $n], $values + ['status' => 'Unpaid']);
             $row->applyCalculated($values);
         }
+    }
+
+    /** The date a calendar counts its years from: the grant date (JP, KR, TW) or the filing date (the renewal base date when set). */
+    public static function calendarBase(array $cal, PatentApplication $app): ?Carbon
+    {
+        $base = ($cal['anchor'] ?? 'filing') === 'grant' ? $app->grant_date : ($app->renewal_base_date ?? $app->filing_date);
+
+        return $base ? Carbon::parse($base) : null;
+    }
+
+    /** The due date of year N under a calendar: base + (N - due_offset) years, to the month end where the office counts that way. */
+    public static function calendarDue(array $cal, Carbon $base, int $year): Carbon
+    {
+        $due = $base->copy()->addYearsNoOverflow($year - (int) ($cal['due_offset'] ?? 0));
+
+        return ($cal['due_rule'] ?? null) === 'month_end' ? $due->endOfMonth()->startOfDay() : $due;
     }
 
     /**

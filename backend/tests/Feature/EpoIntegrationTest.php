@@ -238,7 +238,7 @@ class EpoIntegrationTest extends TestCase
 
     public function test_pending_ep_applications_get_the_ep_renewal_calendar_due_at_month_end_and_granted_ones_do_not(): void
     {
-        $filed = now()->subYears(2)->subMonths(2)->startOfDay()->toDateString();
+        $filed = now()->subYear()->subMonths(2)->startOfDay()->toDateString();
         $app = $this->pendingEpCase($filed);
         $this->register('Examination is in progress', '14');
         $this->fakeOps();
@@ -246,7 +246,8 @@ class EpoIntegrationTest extends TestCase
         $rows = \App\Models\RenewalSchedule::where('patent_application_id', $app->id)->orderBy('renewal_year')->get();
         $this->assertSame(3, $rows->first()->renewal_year);
         $this->assertTrue($rows->first()->due_date->isSameDay($rows->first()->due_date->copy()->endOfMonth()));
-        $this->assertSame(\Illuminate\Support\Carbon::parse($filed)->addYears(3)->month, $rows->first()->due_date->month);
+        $this->assertSame(\Illuminate\Support\Carbon::parse($filed)->addYears(2)->month, $rows->first()->due_date->month, 'year 3 is due at the 2nd anniversary (Rule 51 EPC)');
+        $this->assertSame(\Illuminate\Support\Carbon::parse($filed)->addYears(2)->year, $rows->first()->due_date->year);
         $this->assertNotNull($rows->first()->grace_ends_on);
 
         \App\Models\RenewalSchedule::query()->delete();
@@ -257,9 +258,9 @@ class EpoIntegrationTest extends TestCase
 
     public function test_a_renewal_fee_the_epo_shows_as_paid_is_proposed_and_approval_marks_the_row_paid(): void
     {
-        $filed = now()->subYears(2)->subMonths(2)->startOfDay()->toDateString();
+        $filed = now()->subYear()->subMonths(2)->startOfDay()->toDateString();
         $app = $this->pendingEpCase($filed);
-        $due = \Illuminate\Support\Carbon::parse($filed)->addYears(3)->endOfMonth();
+        $due = \Illuminate\Support\Carbon::parse($filed)->addYears(2)->endOfMonth();
         $this->register('Examination is in progress', '14', [$due->copy()->subMonth()->format('Ymd')]);
         $this->fakeOps();
         $this->artisan('epo:sync')->assertSuccessful();

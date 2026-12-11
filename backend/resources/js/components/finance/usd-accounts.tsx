@@ -39,7 +39,7 @@ export function UsdAccounts({ canEdit, canConfigure }: { canEdit: boolean; canCo
   }, [])
   useEffect(load, [load])
 
-  const [stats, setStats] = useState<Record<string, number> | null>(null)
+  const [stats, setStats] = useState<(Record<string, number> & { other_currencies?: Record<string, { billed: number; outstanding: number; count: number }> }) | null>(null)
   useEffect(() => { api.getFinancialStats(new URLSearchParams({ currency_group: "usd" })).then((s) => setStats(s as unknown as Record<string, number>)).catch(() => setStats(null)) }, [records])
 
   return (
@@ -50,6 +50,13 @@ export function UsdAccounts({ canEdit, canConfigure }: { canEdit: boolean; canCo
           <div key={label} className="bg-background p-3"><p className="text-[11px] text-muted-foreground">{label}</p><p className="mt-1 text-xl font-semibold">{value}</p></div>
         ))}
       </div>
+
+      {stats?.other_currencies && Object.keys(stats.other_currencies).length > 0 && (
+        <p className="text-xs text-muted-foreground">
+          Other currencies (not added to the dollar figures above):{" "}
+          {Object.entries(stats.other_currencies).map(([cur, v]) => `${cur} ${new Intl.NumberFormat("en-US", { style: "currency", currency: cur }).format(v.outstanding)} outstanding of ${new Intl.NumberFormat("en-US", { style: "currency", currency: cur }).format(v.billed)} (${v.count})`).join(" · ")}
+        </p>
+      )}
 
       <Card><CardContent className="flex flex-wrap items-center justify-between gap-3 p-3 text-sm">
         <div>

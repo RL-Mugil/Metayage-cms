@@ -8,7 +8,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { api } from "@/lib/api-client"
 import type { CodeItem } from "@/lib/service-codes"
-import type { CalendarSimulationRow, RenewalCalendarInput, RenewalCalendarRow } from "@/types/rules-editor"
+import type { CalendarPreview, CalendarSimulationRow, RenewalCalendarInput, RenewalCalendarRow } from "@/types/rules-editor"
 import { FormField, NativeSelect, StatusPill, today } from "./form-bits"
 
 const KEY = ["rules-editor", "calendars"]
@@ -29,13 +29,11 @@ export function RenewalCalendarsPanel({ userId, countries }: { userId: number | 
   })
   const approve = useMutation({ mutationFn: (id: number) => api.approveCalendar(id), onSuccess: () => { toast.success("Approved."); refresh() }, onError: fail })
   const discard = useMutation({ mutationFn: (id: number) => api.discardCalendar(id), onSuccess: () => { toast.success("Discarded."); refresh() }, onError: fail })
+  const [changes, setChanges] = useState<{ cal: RenewalCalendarRow; data: CalendarPreview } | null>(null)
+  const preview = useMutation({ mutationFn: async (c: RenewalCalendarRow) => ({ cal: c, data: await api.previewCalendar(c.id) }), onSuccess: setChanges, onError: fail })
   const regen = useMutation({
-    mutationFn: async (c: RenewalCalendarRow) => {
-      const dry = await api.regenerateCalendar(c.id, true)
-      if (!window.confirm(`Move the due dates of renewals not yet paid on ${dry.applications} application(s) at ${c.office} to this calendar? Renewals already paid are not touched.`)) return null
-      return api.regenerateCalendar(c.id, false)
-    },
-    onSuccess: (r) => r && toast.success(`${r.applications} application(s) updated.`), onError: fail,
+    mutationFn: (c: RenewalCalendarRow) => api.regenerateCalendar(c.id, false),
+    onSuccess: (r) => { toast.success(`${r.applications} application(s) updated.`); setChanges(null) }, onError: fail,
   })
 
   const edit = (c: RenewalCalendarRow) => setEditing({ id: c.id, office: c.office, input: { first_year: c.first_year, last_year: c.last_year, early_months: c.early_months, grace_months: c.grace_months, due_rule: c.due_rule, stop_at_grant: c.stop_at_grant, anchor: c.anchor ?? "filing", starts: c.starts ?? "pending", due_offset: c.due_offset ?? 0, source: c.source ?? "", source_url: c.source_url ?? "", ...(c.pending_changes ?? {}) } })
@@ -65,7 +63,7 @@ export function RenewalCalendarsPanel({ userId, countries }: { userId: number | 
                     <Button variant="ghost" size="icon" className="h-7 w-7" title="Edit" onClick={() => edit(c)}><Pencil className="h-3.5 w-3.5" /></Button>
                     {c.status !== "Approved" && c.pending_by !== userId && <Button variant="ghost" size="icon" className="h-7 w-7 text-emerald-600" title="Approve" onClick={() => approve.mutate(c.id)}><Check className="h-3.5 w-3.5" /></Button>}
                     {c.status !== "Approved" && <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" title="Discard" onClick={() => discard.mutate(c.id)}><Trash2 className="h-3.5 w-3.5" /></Button>}
-                    {c.status !== "Draft" && <Button variant="ghost" size="icon" className="h-7 w-7" title="Apply this calendar to existing cases: moves the due dates of renewals not yet paid" onClick={() => regen.mutate(c)}><RefreshCw className="h-3.5 w-3.5" /></Button>}
+                    {c.status !== "Draft" && <Button variant="ghost" size="icon" className="h-7 w-7" title="Apply this calendar to existing cases: moves the due dates of renewals not yet paid" onClick={() => preview.mutate(c)}><RefreshCw className="h-3.5 w-3.5" /></Button>}
                   </div></td>
                 </tr>
               ))}
@@ -144,6 +142,26 @@ export function RenewalCalendarsPanel({ userId, countries }: { userId: number | 
         </Dialog>
         )
       })()}
+
+      {changes && (
+        <Dialog open onOpenChange={(o) => !o && setChanges(null)}>
+          <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
+            <DialogHeader><DialogTitle>Changes to {changes.cal.office} renewal dates</DialogTitle></DialogHeader>
+            <p className="text-xs text-muted-foreground">
+              {changes.data.count === 0 ? "No unpaid row would move." : `${changes.data.count} unpaid row(s) would move to this calendar. Rows already paid, invoiced or dated by hand are not touched.`}
+              {changes.data.past > 0 && ` ${changes.data.past} would fall in the past: the portal never rewrites past dates, so those stay as they are and need your decision.`}
+            </p>
+            {changes.data.rows.length > 0 && (
+              <table className="w-full text-xs"><thead className="text-left text-muted-foreground"><tr><th>Case</th><th>Year</th><th>Now</th><th>New</th><th /></tr></thead>
+                <tbody>{changes.data.rows.map((r, i) => <tr key={i} className={r.new_is_past ? "text-amber-600" : ""}><td className="font-mono">{r.docket ?? "—"}</td><td>{r.year}</td><td className="font-mono">{r.current_due ?? "—"}</td><td className="font-mono">{r.new_due}</td><td>{r.new_is_past ? "past: not applied" : ""}</td></tr>)}</tbody></table>
+            )}
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setChanges(null)}>Cancel</Button>
+              <Button disabled={regen.isPending || changes.data.count === changes.data.past} onClick={() => regen.mutate(changes.cal)}>Apply to {changes.data.count - changes.data.past} row(s)</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
 
       {sim && (
         <Dialog open onOpenChange={(o) => !o && setSim(null)}>

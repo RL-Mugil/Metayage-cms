@@ -156,6 +156,13 @@ export interface RenewalCalendarInput {
   source_url?: string | null
 }
 
+export interface CalendarPreview {
+  office: string
+  count: number
+  past: number
+  rows: { docket: string | null; year: number; current_due: string | null; new_due: string; new_is_past: boolean; will_apply: boolean }[]
+}
+
 export interface CalendarSimulationRow {
   year: number
   due_date: string

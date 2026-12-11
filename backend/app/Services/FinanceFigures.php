@@ -29,6 +29,9 @@ class FinanceFigures
      */
     private string $group = 'inr';
 
+    /** USD Accounts holds every foreign-currency document; the headline figures are USD only, the rest is reported per currency. */
+    private bool $otherCurrencies = false;
+
     public function forGroup(string $group): static
     {
         $copy = clone $this;
@@ -75,6 +78,10 @@ class FinanceFigures
     /** Keep only this group's documents on a register query. */
     private function inGroup(Builder $q): Builder
     {
+        if ($this->usd() && $this->otherCurrencies) {
+            return $q->whereNotNull('patent_invoices_in.currency')->whereNotIn('patent_invoices_in.currency', ['USD', 'INR']);
+        }
+
         return $this->usd()
             ? $q->where('patent_invoices_in.currency', 'USD')
             : $q->where(fn ($w) => $w->where('patent_invoices_in.currency', '!=', 'USD')->orWhereNull('patent_invoices_in.currency'));
@@ -240,7 +247,7 @@ class FinanceFigures
         }
         // INR Accounts and USD Accounts are separate gates: USD (export of services) never appears in the INR register.
         if (($f['currency_group'] ?? '') === 'usd') {
-            $q->where('patent_invoices_in.currency', 'USD');
+            $q->whereNotNull('patent_invoices_in.currency')->where('patent_invoices_in.currency', '!=', 'INR');   // the whole USD gate: USD plus EUR, GBP, CAD, SGD ...
         } elseif (($f['currency_group'] ?? '') === 'inr') {
             $q->where(fn ($w) => $w->where('patent_invoices_in.currency', '!=', 'USD')->orWhereNull('patent_invoices_in.currency'));
         }
@@ -316,11 +323,30 @@ class FinanceFigures
                 'overdue_count' => (int) ($inv->overdue_count ?? 0), 'draft_count' => 0, 'paid_count' => (int) ($inv->paid_count ?? 0), 'filtered' => true];
         }
 
-        return $base + [
+        return $base + ['other_currencies' => $this->usd() ? $this->otherCurrencies($user) : []] + [
             'quotes_unpaid_count' => $quotes->count(),
             'quotes_unpaid_value' => $quoteDue,
             'monthly' => $this->monthlyFiltered($user, $f),
         ];
+    }
+
+    /**
+     * Invoices of the USD gate in a currency other than USD, billed and outstanding per currency (never added to the USD or INR figures).
+     *
+     * @return array<string, array{billed: float, outstanding: float, count: int}>
+     */
+    public function otherCurrencies(User $user): array
+    {
+        $other = clone $this;
+        $other->group = 'usd';
+        $other->otherCurrencies = true;
+        $out = [];
+        foreach ($other->registerInvoices($user)->selectRaw("patent_invoices_in.currency AS cur, COUNT(*) AS n, COALESCE(SUM(invoice_amount), 0) AS billed, COALESCE(SUM(COALESCE(balance_due, CASE WHEN payment_status = 'Confirmed' THEN 0 ELSE invoice_amount END)), 0) AS outstanding")
+            ->groupBy('patent_invoices_in.currency')->get() as $r) {
+            $out[(string) $r->cur] = ['billed' => round((float) $r->billed, 2), 'outstanding' => round((float) $r->outstanding, 2), 'count' => (int) $r->n];
+        }
+
+        return $out;
     }
 
     /** Open quotes (sent / accepted, not yet invoiced) the user may see, with the register filters. */
