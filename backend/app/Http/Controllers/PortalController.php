@@ -403,6 +403,7 @@ class PortalController extends Controller
             'secondaryManager:id,name,email,avatar_url',
             'patentEngineer:id,name,email,avatar_url',
         ])
+        ->excludingRenewals()
         ->whereNotIn('status', ['Archived', 'Completed']);
 
         if ($user->isInventor()) {

@@ -37,9 +37,9 @@ class ClientScorecard
             'month' => $start->format('F Y'),
             'generated' => now()->format('j M Y'),
             'cases' => [
-                'active' => (clone $projects)->whereIn('status', ['Open', 'In Progress'])->count(),
-                'opened' => (clone $projects)->whereBetween('created_at', [$start, $end])->count(),
-                'granted' => (clone $projects)->where('status', 'Granted')->count(),
+                'active' => (clone $projects)->excludingRenewals()->whereIn('status', ['Open', 'In Progress'])->count(),
+                'opened' => (clone $projects)->excludingRenewals()->whereBetween('created_at', [$start, $end])->count(),
+                'granted' => (clone $projects)->excludingRenewals()->where('status', 'Granted')->count(),
             ],
             'deadlines' => [
                 'met' => $done->count(), 'on_time' => $onTime,

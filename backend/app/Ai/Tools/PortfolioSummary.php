@@ -26,7 +26,7 @@ class PortfolioSummary extends Tool
 
     public function handle(User $user, array $args): array
     {
-        $base = $this->cases($user);
+        $base = $this->cases($user)->excludingRenewals();
         if (! empty($args['client_id'])) {
             $base->where('client_id', (int) $args['client_id']);
         }
