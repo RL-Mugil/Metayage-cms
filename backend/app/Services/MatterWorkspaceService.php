@@ -250,7 +250,10 @@ class MatterWorkspaceService
 
         // Fee amounts come from Settings (system_settings.renewal_late_fees) and are never hard-coded here.
         $rawFees = \Illuminate\Support\Facades\DB::table('system_settings')->where('key', 'renewal_late_fees')->value('value');
-        $fees = $rawFees ? (json_decode($rawFees, true) ?: []) : [];
+        $settings = $rawFees ? (json_decode($rawFees, true) ?: []) : [];
+        // Tier A (natural person, startup, small entity, educational institution) pays the lower First Schedule rate.
+        $tier = in_array(\App\Models\Client::whereKey($project->client_id)->value('applicant_category'), ['natural_person', 'startup', 'small_entity', 'educational'], true) ? 'tier_a' : 'tier_b';
+        $fees = $settings[$tier][$settings['mode'] ?? 'efiling'] ?? ['extension_monthly' => $settings['extension_monthly'] ?? null];
         $isIndia = strtoupper($jurisdiction) === 'IN';
 
         $schedule = $rows->map(function ($r) use ($today, $jurisdiction, $fees, $isIndia) {
@@ -284,6 +287,8 @@ class MatterWorkspaceService
                     'ceased' => $graceEnds && $today->gt($graceEnds),
                     'restoration_ends_on' => $graceEnds?->copy()->addMonthsNoOverflow(12)->toDateString(),
                     'monthly_fee' => $fees['extension_monthly'] ?? null,
+                    'restoration_fee' => $fees['restoration'] ?? null,
+                    'additional_restoration_fee' => $fees['additional_restoration'] ?? null,
                 ] : null,
                 'paid_at' => $r->paid_at?->toDateString(),
                 'days' => $unpaid && $r->due_date ? (int) $today->diffInDays($r->due_date, false) : null,

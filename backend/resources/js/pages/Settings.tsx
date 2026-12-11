@@ -1,5 +1,6 @@
 import { OpenAccessCard } from "@/components/settings/open-access-card";
 import { QuoteFirstCard } from "@/components/settings/quote-first-card";
+import { RenewalLateFeesCard } from "@/components/settings/renewal-late-fees-card";
 import { ConnectedAppsCard } from "@/components/settings/connected-apps-card";
 import { Head, usePage, router } from "@inertiajs/react";
 import { Fragment, useState, useEffect, useRef, useCallback } from "react";
@@ -1687,6 +1688,7 @@ export default function Settings() {
                   </CardContent>
                 </Card>
               )}
+              {canManageSystem && <RenewalLateFeesCard />}
 
             </div>
           )}

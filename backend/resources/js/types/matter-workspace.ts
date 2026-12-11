@@ -255,7 +255,7 @@ export interface RenewalScheduleRow {
   computed_due_date: string | null
   decision: { decision: "renew" | "lapse" | "ask"; note: string | null; at: string | null } | null
   payment: { amount: string | null; currency: string | null; govt_fee: string | null; professional_fee: string | null; reference: string | null; notes: string | null; recorded: boolean } | null
-  late: { months_late: number; extension_ends_on: string | null; in_extension: boolean; ceased: boolean; restoration_ends_on: string | null; monthly_fee: number | null } | null
+  late: { months_late: number; extension_ends_on: string | null; in_extension: boolean; ceased: boolean; restoration_ends_on: string | null; monthly_fee: number | null; restoration_fee?: number | null; additional_restoration_fee?: number | null } | null
 }
 
 /** Renewal-fee tracking for a REN/RNF engagement (null on every other matter). */

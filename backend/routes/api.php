@@ -571,6 +571,7 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::post('/settings/codes/merge-preview',  [\App\Http\Controllers\SettingsController::class, 'previewCodeMerge']);
     Route::put('/settings/codes/merge',           [\App\Http\Controllers\SettingsController::class, 'executeCodeMerge']);
     Route::put('/settings/project-tabs',  [\App\Http\Controllers\SettingsController::class, 'updateProjectTabs']);
+    Route::put('/settings/renewal-late-fees', [\App\Http\Controllers\SettingsController::class, 'updateRenewalLateFees']);
     Route::put('/settings/renewal-fee-rates', [\App\Http\Controllers\SettingsController::class, 'updateRenewalFeeRates']);
     Route::put('/settings/payroll', [\App\Http\Controllers\SettingsController::class, 'updatePayrollSettings']);
     Route::put('/settings/finance-access', [\App\Http\Controllers\SettingsController::class, 'updateFinanceAccess']);

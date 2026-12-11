@@ -71,7 +71,7 @@ export function RenewalDeadlinesPanel({ projectId, renewal, canManage, onChanged
             {next.late.ceased
               ? `The extension period ended ${fmt(next.late.extension_ends_on)}; the patent has ceased. Restoration (Form 15) can be requested until ${fmt(next.late.restoration_ends_on)}.`
               : `Rule 80(1A): the fee can still be paid with a Form 4 extension request until ${fmt(next.late.extension_ends_on)} (${next.late.months_late} month${next.late.months_late === 1 ? "" : "s"} late so far${next.late.monthly_fee ? `, ${money(next.late.monthly_fee, "INR")} per month` : ""}).`}
-            {" "}See the Indian Patent Forms tab for Form 4 and Form 15.
+            {next.late.restoration_fee ? ` Form 15 restoration fee: ${money(next.late.restoration_fee, "INR")}${next.late.additional_restoration_fee ? ` plus ${money(next.late.additional_restoration_fee, "INR")} additional` : ""}.` : ""}{" "}See the Indian Patent Forms tab for Form 4 and Form 15.
           </p>
         </div>
       )}

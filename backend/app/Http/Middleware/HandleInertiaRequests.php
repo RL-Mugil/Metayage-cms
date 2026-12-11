@@ -71,6 +71,7 @@ class HandleInertiaRequests extends Middleware
                 'dropdown_service_codes'      => $decode('dropdown_service_codes',  []),
                 'dropdown_country_codes'      => $decode('dropdown_country_codes',  []),
                 'renewal_fee_rates'           => $decode('renewal_fee_rates', ['government_fee' => 0, 'professional_fee' => 0, 'currency' => 'INR']),
+                'renewal_late_fees'           => $decode('renewal_late_fees', null),
                 'project_tabs'                => $decode('project_tabs', []),
                 // Display/edit only — PayrollService/GeneratePayrollJob always read
                 // PF/ESI toggles directly from the DB (currentPfEnabled()/currentEsiEnabled()),

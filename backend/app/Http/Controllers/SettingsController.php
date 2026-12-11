@@ -641,6 +641,49 @@ class SettingsController extends Controller
      * fee-schedule engine — the user updates these numbers here from time to
      * time and the portal just multiplies years-selected × rate.
      */
+    /** Rule 80(1A) extension and section 60 restoration fees (Settings → Finance). Super admin or partner. */
+    public function updateRenewalLateFees(Request $request)
+    {
+        $user = $request->user();
+        if (! in_array($user->role, ['super_admin', 'partner'], true)) {
+            return response()->json(['message' => 'Forbidden'], 403);
+        }
+
+        $rules = ['mode' => 'required|in:efiling,physical'];
+        foreach (['tier_a', 'tier_b'] as $tier) {
+            foreach (['efiling', 'physical'] as $mode) {
+                foreach (['extension_monthly', 'restoration', 'additional_restoration'] as $field) {
+                    $rules["{$tier}.{$mode}.{$field}"] = 'nullable|numeric|min:0|max:10000000';
+                }
+            }
+        }
+        $validated = $request->validate($rules);
+
+        $value = ['mode' => $validated['mode']];
+        foreach (['tier_a', 'tier_b'] as $tier) {
+            foreach (['efiling', 'physical'] as $mode) {
+                foreach (['extension_monthly', 'restoration', 'additional_restoration'] as $field) {
+                    $number = $validated[$tier][$mode][$field] ?? null;
+                    $value[$tier][$mode][$field] = $number === null || $number === '' ? null : (float) $number;
+                }
+            }
+        }
+
+        DB::transaction(function () use ($value, $user, $request) {
+            DB::table('system_settings')->updateOrInsert(['key' => 'renewal_late_fees'], ['value' => json_encode($value), 'updated_at' => now()]);
+            AuditLog::create([
+                'user_id'    => $user->id,
+                'action'     => 'update_renewal_late_fees',
+                'metadata'   => $value,
+                'ip_address' => $request->ip(),
+                'user_agent' => $request->userAgent(),
+            ]);
+        });
+        Cache::forget('system_settings_shared');
+
+        return response()->json($value);
+    }
+
     public function updateRenewalFeeRates(Request $request)
     {
         $user = $request->user();
