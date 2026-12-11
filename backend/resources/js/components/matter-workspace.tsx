@@ -112,7 +112,7 @@ export function MatterWorkspace({ data, projectId, tab, onTabChange, onReload }:
         <div className="px-4 pt-3 pb-2 sm:px-6 lg:px-8">
           <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
             <div className="flex min-w-0 gap-3">
-              <Link href="/projects" title="Back to projects" className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border text-muted-foreground hover:bg-muted hover:text-foreground">
+              <Link href={isRenewalProject ? "/renewals" : "/projects"} title={isRenewalProject ? "Back to renewals" : "Back to projects"} className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border text-muted-foreground hover:bg-muted hover:text-foreground">
                 <ArrowLeft className="h-4 w-4" />
               </Link>
               <div className="min-w-0">

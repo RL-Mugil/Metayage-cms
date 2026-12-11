@@ -39,6 +39,26 @@ class ProjectController extends Controller
         return Inertia::render('Projects');
     }
 
+    public function inertiaRenewals(Request $request)
+    {
+        return Inertia::render('Renewals');
+    }
+
+    /**
+     * Split the Projects list from the Renewals list. `section=projects` drops
+     * REN/RNF rows, `section=renewals` keeps only them. No section = unfiltered, so
+     * pickers elsewhere (invoices, tasks) can still reach renewal engagements.
+     */
+    private function applySection($query, ?string $section): void
+    {
+        $section = strtolower(trim((string) $section));
+        if ($section === 'renewals') {
+            $query->renewals();
+        } elseif ($section === 'projects') {
+            $query->excludingRenewals();
+        }
+    }
+
     public function inertiaShow(Request $request, $id)
     {
         return Inertia::render('ProjectShow', ['projectId' => (int) $id]);
@@ -73,10 +93,13 @@ class ProjectController extends Controller
             $this->applyTabFilter($base, $tab);
         }
 
+        $section = strtolower((string) $request->input('section', ''));
+        $this->applySection($base, $section);
+
         $today = now()->toDateString();
         $rf = $request->input('role_filter', 'all');
 
-        $cacheKey = "project_stats_{$user->id}_{$user->role}_{$rf}_{$tab}_v" . Cache::get('dashboard_v', 0);
+        $cacheKey = "project_stats_{$user->id}_{$user->role}_{$rf}_{$tab}_{$section}_v" . Cache::get('dashboard_v', 0);
         $stats = Cache::remember($cacheKey, 300, function () use ($base, $today) {
             $row = (clone $base)->selectRaw("
                 COUNT(*) as total,
@@ -215,6 +238,8 @@ class ProjectController extends Controller
         if ($request->filled('tab')) {
             $this->applyTabFilter($query, (string) $request->input('tab'));
         }
+
+        $this->applySection($query, $request->input('section'));
 
         $sortBy = in_array($request->sort_by, ['project_name', 'docket_number', 'status', 'hard_deadline', 'filing_date', 'patent_office_code', 'circle'])
             ? $request->sort_by : 'hard_deadline';

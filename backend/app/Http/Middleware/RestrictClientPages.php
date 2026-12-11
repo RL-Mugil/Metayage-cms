@@ -26,12 +26,12 @@ class RestrictClientPages
     /** Page paths a portal user may open (exact match), keyed by role. Same list reused for client + client_admin. */
     private const ALLOWED = [
         'client' => [
-            '/', '/patent-portfolio', '/patent-lifecycle', '/projects', '/tasks',
+            '/', '/patent-portfolio', '/patent-lifecycle', '/projects', '/renewals', '/tasks',
             '/kanban', '/calendar', '/team', '/documents', '/discussions',
             '/approvals', '/financial', '/pending-payments', '/feedback', '/notifications', '/settings', '/logout',
         ],
         'client_admin' => [
-            '/', '/patent-portfolio', '/patent-lifecycle', '/projects', '/tasks',
+            '/', '/patent-portfolio', '/patent-lifecycle', '/projects', '/renewals', '/tasks',
             '/kanban', '/calendar', '/team', '/documents', '/discussions',
             '/approvals', '/financial', '/pending-payments', '/feedback', '/notifications', '/settings', '/logout',
             '/portal-users',
@@ -58,7 +58,7 @@ class RestrictClientPages
      * (dashboard, notifications, settings, feedback, My Team) are open to every client login.
      */
     private const PAGE_PERMISSION = [
-        '/patent-portfolio' => 'cases', '/patent-lifecycle' => 'cases', '/projects' => 'cases', '/projects/' => 'cases',
+        '/patent-portfolio' => 'cases', '/patent-lifecycle' => 'cases', '/projects' => 'cases', '/projects/' => 'cases', '/renewals' => 'cases',
         '/tasks' => 'tasks', '/tasks/' => 'tasks', '/kanban' => 'tasks', '/calendar' => 'tasks',
         '/documents' => 'documents', '/documents/' => 'documents',
         '/discussions' => 'discussions', '/discussions/' => 'discussions',

@@ -6,7 +6,7 @@ import {
   LayoutDashboard, Users, Briefcase, GitBranch, ListChecks,
   BellRing, UserCircle2, FolderLock, MessagesSquare, CheckCircle2,
   Bell, BarChart3, FileBarChart2, Wallet, Sparkles, Building2, Star, Layers,
-  CalendarDays, Plug, Settings, IdCard, Scale, LogOut, TableProperties, ShieldCheck, Award, LayoutGrid, Trash2, CreditCard, Banknote, Receipt, Bug,
+  CalendarDays, Plug, Settings, IdCard, Scale, LogOut, TableProperties, ShieldCheck, Award, LayoutGrid, Trash2, CreditCard, Banknote, Receipt, Bug, RefreshCw,
 } from "lucide-react";
 import {
   Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarGroupLabel,
@@ -26,6 +26,7 @@ const clientGroups = (perms: string[]) => {
     ] },
     { label: "My Cases", items: [
       { to: "/projects", title: "My Cases", icon: Briefcase, perm: "cases" },
+      { to: "/renewals", title: "My Renewals", icon: RefreshCw, perm: "cases" },
       { to: "/tasks", title: "Tasks", icon: ListChecks, perm: "tasks" },
       { to: "/kanban", title: "Kanban Board", icon: LayoutGrid, perm: "tasks" },
       { to: "/calendar", title: "Calendar", icon: CalendarDays, perm: "tasks" },
@@ -112,6 +113,7 @@ const groups = [
     items: [
       { to: "/clients", title: "Clients", icon: Users },
       { to: "/projects", title: "Projects", icon: Briefcase },
+      { to: "/renewals", title: "Renewals", icon: RefreshCw },
       { to: "/project-tracker", title: "Project Tracker", icon: TableProperties },
       { to: "/tasks", title: "Tasks", icon: ListChecks },
       { to: "/kanban", title: "Kanban Board", icon: Layers },

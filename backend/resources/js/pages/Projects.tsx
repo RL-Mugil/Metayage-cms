@@ -583,7 +583,7 @@ const KPI_DEFS: KpiDef[] = [
   { label: "Closed",       key: "closed",      color: "text-muted-foreground", filterParams: { status: "Closed" } },
 ];
 
-function ProjectKpiModal({ kpi, tab, onClose, onOpenDetail }: { kpi: KpiDef; tab?: string; onClose: () => void; onOpenDetail?: (id: number) => void }) {
+function ProjectKpiModal({ kpi, tab, section, onClose, onOpenDetail }: { kpi: KpiDef; tab?: string; section?: 'projects' | 'renewals'; onClose: () => void; onOpenDetail?: (id: number) => void }) {
   const [result, setResult]   = useState<{ data: any[]; total: number }>({ data: [], total: 0 });
   const [search, setSearch]   = useState("");
   const [loading, setLoading] = useState(false);
@@ -604,6 +604,7 @@ function ProjectKpiModal({ kpi, tab, onClose, onOpenDetail }: { kpi: KpiDef; tab
           ...kpi.filterParams,
         });
         if (tab) params.set("tab", tab);
+        if (section) params.set("section", section);
         if (q) params.set("search", q);
         const res: any = await api.getProjectsPaged(params);
         setResult({ data: Array.isArray(res) ? res : (res?.data ?? []), total: res?.total ?? 0 });
@@ -735,7 +736,9 @@ function ProjectKpiModal({ kpi, tab, onClose, onOpenDetail }: { kpi: KpiDef; tab
 
 // ── Main ──────────────────────────────────────────────────────────────────────
 
-export default function Projects() {
+// `section` splits the same workflow into two lists: ordinary cases and renewals (REN/RNF).
+export default function Projects({ section = 'projects' }: { section?: 'projects' | 'renewals' } = {}) {
+  const isRenewals = section === 'renewals';
   const { props: pageProps } = usePage() as any;
   const vocab = useVocabulary();
   const currentUserRole = pageProps.auth?.user?.role ?? "";
@@ -947,10 +950,11 @@ export default function Projects() {
     setLoading(true);
     // Only apply role_filter for Patent Analysts; all other roles get unrestricted data.
     const rf_param = isAnalyst && rf !== 'all' ? rf : undefined;
-    api.getProjectStats(rf_param, activeTab).then(setStats).catch(() => {});
+    api.getProjectStats(rf_param, activeTab, section).then(setStats).catch(() => {});
     const params = new URLSearchParams({ per_page: String(perPage), page: String(page) });
     if (rf_param) params.set('role_filter', rf_param);
     if (activeTab) params.set('tab', activeTab);
+    params.set('section', section);
     if (filterStatus !== 'All') params.set('status', filterStatus);
     if (debouncedSearch) params.set('search', debouncedSearch);
     params.set('sort_by', sortBy);
@@ -1110,7 +1114,7 @@ export default function Projects() {
       : BLANK_TRADEMARK);
   }
 
-  function openCreate() { setForm(BLANK); resetTrademark(); setCaseInventors([]); setEditProj(null); setSaveErr(""); setShowModal(true); }
+  function openCreate() { setForm(isRenewals ? { ...BLANK, service_code: "REN" } : BLANK); resetTrademark(); setCaseInventors([]); setEditProj(null); setSaveErr(""); setShowModal(true); }
 
   async function openEdit(p: any) {
     // IPO-status fields live on the linked PatentApplication, not on the
@@ -1367,9 +1371,9 @@ export default function Projects() {
 
   return (
     <AppLayout>
-      <Head title="Cases" />
-      <FitPage eyebrow="Practice" title="Cases"
-        summary={`${serverTotal} case${serverTotal === 1 ? "" : "s"}${activeTab || filterStatus !== "All" || debouncedSearch ? " matching current view" : " in portfolio"}`}
+      <Head title={isRenewals ? "Renewals" : "Cases"} />
+      <FitPage eyebrow="Practice" title={isRenewals ? "Renewals" : "Cases"}
+        summary={`${serverTotal} ${isRenewals ? "renewal" : "case"}${serverTotal === 1 ? "" : "s"}${activeTab || filterStatus !== "All" || debouncedSearch ? " matching current view" : " in portfolio"}`}
         actions={
           <>
             <AnalystRoleFilter value={roleFilter} onChange={(v) => { setRoleFilter(v); }} />
@@ -1380,12 +1384,13 @@ export default function Projects() {
                 const params = new URLSearchParams();
                 if (rf_param) params.set('role_filter', rf_param);
                 if (activeTab) params.set('tab', activeTab);
+                params.set('section', section);
                 if (filterStatus !== 'All') params.set('status', filterStatus);
                 if (debouncedSearch) params.set('search', debouncedSearch);
                 // Reruns the current tab/status/search filters unpaginated server-side, so
                 // the export always covers every match, not just the visible page.
                 const rows = await api.getProjectsExport(params);
-                downloadCSV(`cases-${new Date().toISOString().slice(0, 10)}.csv`,
+                downloadCSV(`${isRenewals ? "renewals" : "cases"}-${new Date().toISOString().slice(0, 10)}.csv`,
                   rows.map((p: any) => {
                     const day = (v: unknown) => (v ? String(v).slice(0, 10) : "");
                     const who = (v: unknown) => (v && v !== "—" ? String(v) : "");
@@ -1457,7 +1462,7 @@ export default function Projects() {
             )}
             {!isClientUser && (
               <Button className="bg-gold hover:bg-gold/90 text-black" onClick={openCreate}>
-                <Plus className="h-4 w-4 mr-2" />New Case
+                <Plus className="h-4 w-4 mr-2" />{isRenewals ? "New Renewal" : "New Case"}
               </Button>
             )}
           </>
@@ -2934,19 +2939,19 @@ export default function Projects() {
       {/* ── KPI Cards ─────────────────────────────────────────────────────── */}
       <KpiStrip items={KPI_DEFS.map((kpi) => ({ key: kpi.key, label: kpi.label, value: Number(stats[kpi.key] ?? 0), color: KPI_COLORS[kpi.key] ?? "#d4a017", onClick: () => setKpiModal(kpi) }))} />
 
-      {kpiModal && <ProjectKpiModal kpi={kpiModal} tab={activeTab} onClose={() => setKpiModal(null)} onOpenDetail={openDetail} />}
+      {kpiModal && <ProjectKpiModal kpi={kpiModal} tab={activeTab} section={section} onClose={() => setKpiModal(null)} onOpenDetail={openDetail} />}
 
       {/* ── Table ─────────────────────────────────────────────────────────── */}
       <div className="flex min-h-0 flex-1 flex-col gap-3">
         {/* One compact horizontal filter rail: service tabs, search and status. */}
         <div className="no-scrollbar flex shrink-0 items-center gap-2 overflow-x-auto pb-0.5">
           <div className="flex shrink-0 items-center gap-1.5">
-          <button onClick={() => { setActiveTab(""); setPage(1); }}
+          {!isRenewals && <button onClick={() => { setActiveTab(""); setPage(1); }}
             className={`px-3 h-8 text-xs rounded-md border transition-colors
               ${activeTab === "" ? "bg-gold text-black border-gold font-semibold" : "border-border text-muted-foreground hover:text-foreground"}`}>
             All
-          </button>
-          {projectTabs.map((t) => (
+          </button>}
+          {!isRenewals && projectTabs.map((t) => (
             <button key={t.key} onClick={() => { setActiveTab(t.key); setPage(1); }}
               className={`px-3 h-8 text-xs rounded-md border transition-colors
                 ${activeTab === t.key ? "bg-gold text-black border-gold font-semibold" : "border-border text-muted-foreground hover:text-foreground"}`}>

@@ -305,8 +305,12 @@ class ReportsController extends Controller
     {
         $query = Client::with('contacts', 'accountManager')
             ->withCount([
-                'projects as projects_count' => fn ($q) => $this->applyProjectOperationalDateRange($q, $from, $to),
+                'projects as projects_count' => function ($q) use ($from, $to) {
+                    $q->excludingRenewals();
+                    $this->applyProjectOperationalDateRange($q, $from, $to);
+                },
                 'projects as active_projects_count' => function ($q) use ($from, $to) {
+                    $q->excludingRenewals();
                     $this->applyProjectOperationalDateRange($q, $from, $to);
                     $q->whereNotIn('status', \App\Support\CaseStatuses::finished());
                 },

@@ -182,13 +182,18 @@ class DashboardController extends Controller
             ->when($user->isGalvanizer(), fn ($q) => $user->applyProjectScope($q));
 
         $cacheKey = "dashboard_metrics_{$user->id}_{$user->role}_{$rf}_v" . Cache::get('dashboard_v', 0);
-        [$activeMattersCount, $inactiveMattersCount, $clientsCount, $tasksCount, $grantedMattersCount] = Cache::remember($cacheKey, 300, function () use ($activeMattersQuery, $inactiveMattersQuery, $clientsQuery, $tasksQuery, $grantedMattersQuery) {
+        // Renewals are counted on their own (renewals_matters), not in the matter totals.
+        // $activeMattersQuery itself stays unfiltered: it also feeds the action feed and
+        // deadline risk, where renewal engagements still belong.
+        $activeRenewalsQuery = (clone $activeMattersQuery)->renewals();
+        [$activeMattersCount, $inactiveMattersCount, $clientsCount, $tasksCount, $grantedMattersCount, $renewalsCount] = Cache::remember($cacheKey, 300, function () use ($activeMattersQuery, $inactiveMattersQuery, $clientsQuery, $tasksQuery, $grantedMattersQuery, $activeRenewalsQuery) {
             return [
-                $activeMattersQuery->count(),
-                $inactiveMattersQuery->count(),
+                (clone $activeMattersQuery)->excludingRenewals()->count(),
+                (clone $inactiveMattersQuery)->excludingRenewals()->count(),
                 $clientsQuery->count(),
                 $tasksQuery->count(),
-                $grantedMattersQuery->count(),
+                (clone $grantedMattersQuery)->excludingRenewals()->count(),
+                $activeRenewalsQuery->count(),
             ];
         });
 
@@ -200,6 +205,7 @@ class DashboardController extends Controller
             ->pluck('project_id')
             ->unique();
         $distinctMattersCount = (clone $activeMattersQuery)
+            ->excludingRenewals()
             ->whereNotIn('id', $successorProjectIds)
             ->count();
 
@@ -297,10 +303,12 @@ class DashboardController extends Controller
         $lastMonth  = $now->copy()->subMonth();
 
         $mattersThisMonth = (clone $activeMattersQuery)
+            ->excludingRenewals()
             ->whereMonth('created_at', $thisMonth)
             ->whereYear('created_at', $thisYear)
             ->count();
         $mattersLastMonth = (clone $activeMattersQuery)
+            ->excludingRenewals()
             ->whereMonth('created_at', $lastMonth->month)
             ->whereYear('created_at', $lastMonth->year)
             ->count();
@@ -333,6 +341,7 @@ class DashboardController extends Controller
                 'distinct_matters'      => $distinctMattersCount,
                 'inactive_matters'      => $inactiveMattersCount,
                 'granted_matters'       => $grantedMattersCount,
+                'active_renewals'       => $renewalsCount,
                 'clients'               => $clientsCount,
                 'pending_tasks'         => $tasksCount,
                 'wip_balance'           => $wipAmount,

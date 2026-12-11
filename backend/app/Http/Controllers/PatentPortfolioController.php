@@ -101,7 +101,7 @@ class PatentPortfolioController extends Controller
     /** Patent-type cases within the scope. */
     private function baseQuery($clientId, ?array $analystIds)
     {
-        return Project::where(function ($q) {
+        return Project::excludingRenewals()->where(function ($q) {
                 $q->where('project_type', 'like', '%Patent%')
                   ->orWhere('project_type', 'Design')
                   ->orWhere('project_type', 'Trade Secret');

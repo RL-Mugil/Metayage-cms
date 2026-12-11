@@ -647,10 +647,11 @@ export const api = {
   async getClientStats(): Promise<{ total: number; active: number; inactive: number; prospect: number; b2b: number; b2c: number; export: number; unregistered: number }> {
     return this.request('/clients/stats')
   },
-  async getProjectStats(roleFilter?: string, tab?: string): Promise<{ total: number; open: number; in_progress: number; on_hold: number; overdue: number }> {
+  async getProjectStats(roleFilter?: string, tab?: string, section?: 'projects' | 'renewals'): Promise<{ total: number; open: number; in_progress: number; on_hold: number; overdue: number }> {
     const params = new URLSearchParams()
     if (roleFilter && roleFilter !== 'all') params.set('role_filter', roleFilter)
     if (tab) params.set('tab', tab)
+    if (section) params.set('section', section)
     const q = params.toString()
     return this.request(`/projects/stats${q ? `?${q}` : ''}`)
   },

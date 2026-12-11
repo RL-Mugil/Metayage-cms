@@ -51,10 +51,10 @@ class ClientHealth
             ->groupBy('client_id')->selectRaw('client_id, avg(rating) a')->pluck('a', 'client_id');
         $activeDays = DB::table('client_activity_daily')->where('activity_date', '>=', $today->subDays(90)->toDateString())->where('logins', '>', 0)
             ->groupBy('client_id')->selectRaw('client_id, count(*) d')->pluck('d', 'client_id');
-        $activeMatters = DB::table('projects')->whereNull('deleted_at')->whereIn('status', ['Open', 'In Progress', 'Active'])->groupBy('client_id')
+        $activeMatters = DB::table('projects')->whereNull('deleted_at')->whereRaw("(service_code IS NULL OR UPPER(service_code) NOT IN ('REN','RNF'))")->whereIn('status', ['Open', 'In Progress', 'Active'])->groupBy('client_id')
             ->selectRaw('client_id, count(*) c')->pluck('c', 'client_id');
-        $newMatters = DB::table('projects')->whereNull('deleted_at')->where('created_at', '>=', $yearAgo)->groupBy('client_id')->selectRaw('client_id, count(*) c')->pluck('c', 'client_id');
-        $priorMatters = DB::table('projects')->whereNull('deleted_at')->where('created_at', '>=', $twoYearsAgo)->where('created_at', '<', $yearAgo)
+        $newMatters = DB::table('projects')->whereNull('deleted_at')->whereRaw("(service_code IS NULL OR UPPER(service_code) NOT IN ('REN','RNF'))")->where('created_at', '>=', $yearAgo)->groupBy('client_id')->selectRaw('client_id, count(*) c')->pluck('c', 'client_id');
+        $priorMatters = DB::table('projects')->whereNull('deleted_at')->whereRaw("(service_code IS NULL OR UPPER(service_code) NOT IN ('REN','RNF'))")->where('created_at', '>=', $twoYearsAgo)->where('created_at', '<', $yearAgo)
             ->groupBy('client_id')->selectRaw('client_id, count(*) c')->pluck('c', 'client_id');
 
         Client::query()->where('status', 'Active')->select('id', 'portal_enabled')->orderBy('id')->chunk(200, function ($clients) use (&$count, $today, $cfg, $invoices, $lastPaid, $staleApprovals, $approvalsEver, $ratings, $activeDays, $activeMatters, $newMatters, $priorMatters, $previous) {
