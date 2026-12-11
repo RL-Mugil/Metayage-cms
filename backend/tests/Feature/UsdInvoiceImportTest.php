@@ -203,7 +203,7 @@ class UsdInvoiceImportTest extends TestCase
         PatentInvoiceIn::create(['type' => 'invoice', 'status' => 'Sent', 'client_id' => $c->id, 'docket_number' => 'X', 'invoice_uin' => 'INR1', 'currency' => 'INR', 'invoice_amount' => 5, 'source' => 'zoho']);
 
         $csv = $this->get('/api/usd-billing/export?format=csv')->assertOk()->streamedContent();
-        $this->assertStringContainsString('Sent/Pending,Column 26,Invoice No', $csv);
+        $this->assertStringContainsString('Sent/Pending,"Column 26","Invoice No"', $csv);
         $this->assertStringContainsString('616Y001EP70E', $csv);
         $this->assertStringNotContainsString('INR1', $csv, 'rupee invoices are not in the USD export');
 
