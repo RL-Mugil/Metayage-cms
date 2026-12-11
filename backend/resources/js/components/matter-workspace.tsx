@@ -19,6 +19,7 @@ import { TrademarkMarkPanel } from "@/components/trademark-details-fields"
 import { isTrademarkCode } from "@/types/trademark"
 import { api } from "@/lib/api-client"
 import { CaseInsightsPanel } from "@/components/case/case-insights-panel"
+import { RenewalTrackingPanel } from "@/components/case/renewal-tracking-panel"
 import { ShowcaseEditor } from "@/components/case/showcase-editor"
 import { useVocabulary } from "@/lib/vocabulary"
 import type {
@@ -153,17 +154,23 @@ export function MatterWorkspace({ data, projectId, tab, onTabChange, onReload }:
       <main className="px-4 py-5 sm:px-6 lg:px-8">
         {tab === "overview" && (
           <div className="space-y-6">
-            <CaseInsightsPanel projectId={Number(projectId)} onOpenDocuments={() => onTabChange("documents")} />
+            {isRenewalProject && data.renewal
+              ? <RenewalTrackingPanel renewal={data.renewal} />
+              : <CaseInsightsPanel projectId={Number(projectId)} onOpenDocuments={() => onTabChange("documents")} />}
             <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-              {[
-                isRenewalProject
-                  ? { label: "Renewal progress", value: `${renewalsPaid} of ${renewalsTotal} years paid`, icon: RefreshCw }
-                  : { label: "Current stage", value: data.stages.find((stage) => stage.status === "In Progress")?.stage_name || "Not started", icon: GitBranch },
+              {(isRenewalProject && data.renewal ? [
+                { label: "Renewal progress", value: `${data.renewal.paid} of ${data.renewal.total || renewalsTotal} years paid`, icon: RefreshCw },
+                { label: "Next renewal due", value: data.renewal.next ? `${formatDate(data.renewal.next.due_date)}` : "None scheduled", icon: CalendarClock, alert: !!data.renewal.next && (data.renewal.next.days ?? 0) < 0 },
+                { label: "Overdue renewals", value: String(data.renewal.overdue), icon: Clock3, alert: data.renewal.overdue > 0 },
+                { label: "Est. next fee", value: data.renewal.next?.estimate ? formatMoney(data.renewal.next.estimate.amount, data.renewal.next.estimate.currency) : "Not on rate card", icon: ShieldCheck },
+                { label: "Patent term ends", value: formatDate(data.renewal.patent_expires_on), icon: CheckCircle2 },
+              ] : [
+                { label: "Current stage", value: data.stages.find((stage) => stage.status === "In Progress")?.stage_name || "Not started", icon: GitBranch },
                 { label: "Nearest deadline", value: formatDate(summary.nearest_due_date), icon: CalendarClock },
                 { label: "Overdue", value: String(summary.overdue), icon: Clock3, alert: summary.overdue > 0 },
                 { label: "Unreviewed", value: String(summary.unreviewed), icon: ShieldCheck, alert: summary.unreviewed > 0 },
                 { label: "Lifecycle progress", value: `${progress}%`, icon: CheckCircle2 },
-              ].map(({ label, value, icon: Icon, alert }) => (
+              ]).map(({ label, value, icon: Icon, alert }) => (
                 <div key={label} className={`glass rounded-2xl p-4 transition-transform hover:-translate-y-0.5 ${alert ? "ring-1 ring-destructive/40" : ""}`}>
                   <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground"><span>{label}</span><Icon className="h-4 w-4" /></div>
                   <p className={`mt-3 text-lg font-semibold ${alert ? "text-destructive" : "text-foreground"}`}>{value}</p>

@@ -59,6 +59,57 @@ class ProjectController extends Controller
         }
     }
 
+    /** SQL for a renewal project's next unpaid renewal due date (its own deadline, not the matter's). */
+    private const NEXT_RENEWAL_DUE_SQL = "(SELECT MIN(rs.due_date) FROM renewal_schedules rs WHERE rs.patent_application_id = projects.patent_application_id AND rs.status = 'Unpaid')";
+
+    /** Renewal lists: overdue / due within N days, measured on the next unpaid renewal. */
+    private function applyRenewalDueFilter($query, ?int $overdueBefore, ?int $withinDays): void
+    {
+        $today = now()->toDateString();
+        $query->whereNotIn('projects.status', ['Closed', 'Abandoned', 'Refused', 'Completed']);
+        if ($overdueBefore !== null) {
+            $query->whereRaw(self::NEXT_RENEWAL_DUE_SQL.' < ?', [$today]);
+        }
+        if ($withinDays !== null) {
+            $query->whereRaw(self::NEXT_RENEWAL_DUE_SQL.' BETWEEN ? AND ?', [$today, now()->addDays($withinDays)->toDateString()]);
+        }
+    }
+
+    /**
+     * On renewal rows the "deadline" is the next unpaid renewal, never the matter's own hard
+     * deadline: override hard_deadline on the response (not saved) and add the renewal detail.
+     *
+     * @param  iterable<Project>  $projects
+     */
+    private function attachRenewalDue(iterable $projects): void
+    {
+        $projects = collect($projects)->filter(fn (Project $p) => $p->isRenewal());
+        if ($projects->isEmpty()) {
+            return;
+        }
+        $ids = $projects->pluck('patent_application_id')->filter()->unique()->values()->all();
+        $next = $ids ? DB::table('renewal_schedules')->whereIn('patent_application_id', $ids)->where('status', 'Unpaid')
+            ->orderBy('due_date')->orderBy('id')->get(['patent_application_id', 'renewal_year', 'label', 'due_date'])
+            ->unique('patent_application_id')->keyBy('patent_application_id') : collect();
+        $counts = $ids ? DB::table('renewal_schedules')->whereIn('patent_application_id', $ids)->groupBy('patent_application_id')
+            ->selectRaw("patent_application_id, COUNT(*) AS total, SUM(CASE WHEN status = 'Paid' THEN 1 ELSE 0 END) AS paid")
+            ->get()->keyBy('patent_application_id') : collect();
+        $today = now()->startOfDay();
+
+        foreach ($projects as $project) {
+            $row = $next->get($project->patent_application_id);
+            $due = $row ? \Carbon\Carbon::parse($row->due_date) : null;
+            $c = $counts->get($project->patent_application_id);
+            $project->setAttribute('hard_deadline', $due?->toDateString());
+            $project->setAttribute('next_renewal_due', $due?->toDateString());
+            $project->setAttribute('next_renewal_year', $row?->renewal_year);
+            $project->setAttribute('next_renewal_label', $row ? ($row->label ?: "Renewal year {$row->renewal_year}") : null);
+            $project->setAttribute('next_renewal_days', $due ? (int) $today->diffInDays($due, false) : null);
+            $project->setAttribute('renewals_paid', (int) ($c->paid ?? 0));
+            $project->setAttribute('renewals_total', (int) ($c->total ?? 0));
+        }
+    }
+
     public function inertiaShow(Request $request, $id)
     {
         return Inertia::render('ProjectShow', ['projectId' => (int) $id]);
@@ -100,7 +151,31 @@ class ProjectController extends Controller
         $rf = $request->input('role_filter', 'all');
 
         $cacheKey = "project_stats_{$user->id}_{$user->role}_{$rf}_{$tab}_{$section}_v" . Cache::get('dashboard_v', 0);
-        $stats = Cache::remember($cacheKey, 300, function () use ($base, $today) {
+        $isRenewalSection = $section === 'renewals';
+        $stats = Cache::remember($cacheKey, 300, function () use ($base, $today, $isRenewalSection) {
+            if ($isRenewalSection) {
+                // Renewal tracking: deadlines are the next unpaid renewal fee, not the matter deadline.
+                $due = self::NEXT_RENEWAL_DUE_SQL;
+                $live = "status NOT IN ('Closed','Abandoned','Refused','Completed')";
+                $in30 = now()->addDays(30)->toDateString();
+                $in90 = now()->addDays(90)->toDateString();
+                $row = (clone $base)->selectRaw("
+                    COUNT(*) as total,
+                    SUM(CASE WHEN status = 'Open' THEN 1 ELSE 0 END) as open,
+                    SUM(CASE WHEN status = 'Completed' THEN 1 ELSE 0 END) as completed,
+                    SUM(CASE WHEN status = 'Closed' THEN 1 ELSE 0 END) as closed,
+                    SUM(CASE WHEN {$live} AND {$due} < ? THEN 1 ELSE 0 END) as overdue,
+                    SUM(CASE WHEN {$live} AND {$due} BETWEEN ? AND ? THEN 1 ELSE 0 END) as due_30,
+                    SUM(CASE WHEN {$live} AND {$due} BETWEEN ? AND ? THEN 1 ELSE 0 END) as due_90
+                ", [$today, $today, $in30, $today, $in90])->first();
+
+                return [
+                    'total' => (int) ($row?->total ?? 0), 'open' => (int) ($row?->open ?? 0),
+                    'completed' => (int) ($row?->completed ?? 0), 'closed' => (int) ($row?->closed ?? 0),
+                    'overdue' => (int) ($row?->overdue ?? 0), 'due_30' => (int) ($row?->due_30 ?? 0),
+                    'due_90' => (int) ($row?->due_90 ?? 0),
+                ];
+            }
             $row = (clone $base)->selectRaw("
                 COUNT(*) as total,
                 SUM(CASE WHEN status = 'Open' THEN 1 ELSE 0 END) as open,
@@ -191,7 +266,14 @@ class ProjectController extends Controller
             $query->whereNotIn('status', $excluded);
         }
 
-        if ($request->boolean('overdue')) {
+        $isRenewalSection = strtolower((string) $request->input('section')) === 'renewals';
+        if ($isRenewalSection && ($request->boolean('overdue') || $request->filled('due_within'))) {
+            $this->applyRenewalDueFilter(
+                $query,
+                $request->boolean('overdue') ? 1 : null,
+                $request->filled('due_within') ? (int) $request->input('due_within') : null,
+            );
+        } elseif ($request->boolean('overdue')) {
             $today = now()->toDateString();
             $query->whereNotNull('hard_deadline')
                 ->where('hard_deadline', '<', $today)
@@ -244,12 +326,17 @@ class ProjectController extends Controller
         $sortBy = in_array($request->sort_by, ['project_name', 'docket_number', 'status', 'hard_deadline', 'filing_date', 'patent_office_code', 'circle'])
             ? $request->sort_by : 'hard_deadline';
         $sortDir = $request->sort_dir === 'desc' ? 'desc' : 'asc';
-        $query->orderBy($sortBy, $sortDir);
+        if ($isRenewalSection && $sortBy === 'hard_deadline') {
+            $query->orderByRaw(self::NEXT_RENEWAL_DUE_SQL." {$sortDir} NULLS LAST");
+        } else {
+            $query->orderBy($sortBy, $sortDir);
+        }
 
         // CSV export: same filters as the normal listing, but unpaginated (capped) so the
         // exported file always reflects every match, not just the currently-viewed page.
         if ($request->boolean('export')) {
             $rows = (clone $query)->limit(20000)->get();
+            $this->attachRenewalDue($rows);
             if ($user->isClientRole() || $user->isInventor()) {
                 $rows->each(fn (Project $project) => $this->redactClientAssignmentData($project));
             }
@@ -257,6 +344,7 @@ class ProjectController extends Controller
         }
 
         $page = PaginationHelper::paginate($query, $request);
+        $this->attachRenewalDue($page['data']);
 
         // Each case's own stage list, in order — the list's "Set workflow stage" picker offers
         // these (a US case's USPTO stages, not India's list for the same service code).

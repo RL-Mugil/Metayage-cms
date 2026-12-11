@@ -570,7 +570,19 @@ interface KpiDef {
 const KPI_COLORS: Record<string, string> = {
   total: "#d4a017", open: "#3b82f6", in_progress: "#6366f1", on_hold: "#eab308",
   overdue: "#ef4444", granted: "#22c55e", completed: "#10b981", closed: "#94a3b8",
+  due_30: "#f97316", due_90: "#f59e0b",
 };
+
+// Renewal tracking: the deadline is the next unpaid renewal fee, so the cards count renewals by it.
+const RENEWAL_KPI_DEFS: KpiDef[] = [
+  { label: "Total Renewals", key: "total",     color: "text-gold",             filterParams: {} },
+  { label: "Overdue",        key: "overdue",   color: "text-destructive",      filterParams: { overdue: "1" } },
+  { label: "Due in 30 days", key: "due_30",    color: "text-orange-500",       filterParams: { due_within: "30" } },
+  { label: "Due in 90 days", key: "due_90",    color: "text-amber-500",        filterParams: { due_within: "90" } },
+  { label: "Open",           key: "open",      color: "text-blue-500",         filterParams: { status: "Open" } },
+  { label: "Completed",      key: "completed", color: "text-emerald-600",      filterParams: { status: "Completed" } },
+  { label: "Closed",         key: "closed",    color: "text-muted-foreground", filterParams: { status: "Closed" } },
+];
 
 const KPI_DEFS: KpiDef[] = [
   { label: "Total Cases",  key: "total",       color: "text-gold",           filterParams: {} },
@@ -1019,7 +1031,13 @@ export default function Projects({ section = 'projects' }: { section?: 'projects
       <button title="Click to change status" onClick={(e) => { e.stopPropagation(); setStatusMenu({ projectId: p.id, rect: (e.currentTarget as HTMLElement).getBoundingClientRect() }); }}>
         <Badge variant={statusColor(displayStatus(p))} className="text-[10px] whitespace-nowrap cursor-pointer hover:opacity-80 transition-opacity">{displayStatus(p)}</Badge>
       </button>) },
-    { key: "stage", header: "Workflow Stage", render: (p) => {
+    { key: "stage", header: isRenewals ? "Renewal Progress" : "Workflow Stage", render: (p) => {
+      if (isRenewals) {
+        // Renewal tracking: years paid, not the workflow stage (granted cases sit "locked" there).
+        return p.renewals_total
+          ? <span className="text-xs whitespace-nowrap"><Badge variant="secondary" className="text-[10px]">{p.renewals_paid} of {p.renewals_total} paid</Badge></span>
+          : <span className="text-xs text-muted-foreground">No schedule</span>;
+      }
       const stage = activeStage(p);
       const isLocked = vocab.isOutcome(p.status);
       if (isClientUser || isLocked) {
@@ -1030,7 +1048,14 @@ export default function Projects({ section = 'projects' }: { section?: 'projects
           <Badge variant="secondary" className="text-[10px] whitespace-nowrap cursor-pointer hover:bg-gold/20 hover:text-gold transition-colors">{stage}</Badge>
         </button>);
     } },
-    { key: "hard_deadline", header: "Deadline", sortKey: "hard_deadline", className: "text-xs font-mono whitespace-nowrap", render: (p) => (
+    { key: "hard_deadline", header: isRenewals ? "Next Renewal Due" : "Deadline", sortKey: "hard_deadline", className: "text-xs font-mono whitespace-nowrap", render: (p) => isRenewals ? (
+      p.next_renewal_due ? (
+        <div>
+          <span className={p.next_renewal_days < 0 ? "text-destructive font-semibold" : p.next_renewal_days <= 30 ? "text-orange-500 font-semibold" : "text-muted-foreground"}>{fmtDate(p.next_renewal_due)}</span>
+          <div className="font-sans text-[10px] text-muted-foreground">{p.next_renewal_label}{p.next_renewal_days < 0 ? ` · ${Math.abs(p.next_renewal_days)}d overdue` : ` · in ${p.next_renewal_days}d`}</div>
+        </div>
+      ) : <span className="text-muted-foreground">—</span>
+    ) : (
       <span className={p.hard_deadline && new Date(p.hard_deadline) < new Date() ? "text-destructive font-semibold" : "text-muted-foreground"}>{fmtDate(p.hard_deadline)}</span>) },
     ...(isClientUser ? [{
       key: "inventors", header: "Inventor", hideBelow: "lg", className: "text-xs text-muted-foreground whitespace-nowrap",
@@ -1337,7 +1362,7 @@ export default function Projects({ section = 'projects' }: { section?: 'projects
     finally { setChainLinking(false); }
   }
 
-  const statuses     = ["All", "Open", "In Progress", "On Hold", "Closed", "Completed"];
+  const statuses     = isRenewals ? ["All", "Open", "Closed", "Completed"] : ["All", "Open", "In Progress", "On Hold", "Closed", "Completed"];
   const userName     = (id: any) => users.find((u) => u.id === id)?.name ?? "—";
   const managerName       = (p: any) => p.manager?.name        ?? userName(p.assigned_manager_id);
   const partnerName       = (p: any) => p.partner?.name        ?? userName(p.assigned_partner_id);
@@ -1405,6 +1430,7 @@ export default function Projects({ section = 'projects' }: { section?: 'projects
                       "Filing Date (YYYY-MM-DD)": day(p.filing_date),
                       "Target Filing Date (YYYY-MM-DD)": day(p.target_filing_date),
                       "Hard Deadline (YYYY-MM-DD)": day(p.hard_deadline),
+                      ...(isRenewals ? { "Next Renewal": p.next_renewal_label ?? "", "Renewals Paid": p.renewals_total ? `${p.renewals_paid}/${p.renewals_total}` : "" } : {}),
                       "IDF Received Date (YYYY-MM-DD)": day(p.idf_received_date),
                       "Advance Payment Date (YYYY-MM-DD)": day(p.advance_payment_date),
                       "Partial Payment Date (YYYY-MM-DD)": day(p.partial_payment_date),
@@ -2937,7 +2963,7 @@ export default function Projects({ section = 'projects' }: { section?: 'projects
       )}
 
       {/* ── KPI Cards ─────────────────────────────────────────────────────── */}
-      <KpiStrip items={KPI_DEFS.map((kpi) => ({ key: kpi.key, label: kpi.label, value: Number(stats[kpi.key] ?? 0), color: KPI_COLORS[kpi.key] ?? "#d4a017", onClick: () => setKpiModal(kpi) }))} />
+      <KpiStrip items={(isRenewals ? RENEWAL_KPI_DEFS : KPI_DEFS).map((kpi) => ({ key: kpi.key, label: kpi.label, value: Number(stats[kpi.key] ?? 0), color: KPI_COLORS[kpi.key] ?? "#d4a017", onClick: () => setKpiModal(kpi) }))} />
 
       {kpiModal && <ProjectKpiModal kpi={kpiModal} tab={activeTab} section={section} onClose={() => setKpiModal(null)} onOpenDetail={openDetail} />}
 

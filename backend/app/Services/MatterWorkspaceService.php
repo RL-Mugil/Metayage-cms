@@ -108,6 +108,8 @@ class MatterWorkspaceService
             ])->values(),
             'deadlines' => $deadlines,
             'deadline_summary' => $this->deadlineSummary($deadlines),
+            // Renewal engagements are tracked on the renewal fee schedule, not on matter deadlines.
+            'renewal' => $project->isRenewal() ? $this->renewalTracking($project) : null,
             'events' => $events,
             'tasks' => $tasks,
             'documents' => $documents,
@@ -235,6 +237,47 @@ class MatterWorkspaceService
             ->orderByDesc('created_at')
             ->limit(200)
             ->get();
+    }
+
+    /** @return array<string, mixed> */
+    private function renewalTracking(Project $project): array
+    {
+        $application = $project->patentApplication;
+        $today = now()->startOfDay();
+        $rows = ($application?->renewals ?? collect())->sortBy(fn ($r) => [$r->due_date?->toDateString() ?? '9999', $r->id])->values();
+        $jurisdiction = (string) ($project->patent_office_code ?: $application?->jurisdiction ?: 'IN');
+
+        $schedule = $rows->map(function ($r) use ($today, $jurisdiction) {
+            $unpaid = $r->status !== 'Paid';
+
+            return [
+                'id' => $r->id,
+                'year' => $r->renewal_year,
+                'label' => $r->display_label,
+                'due_date' => $r->due_date?->toDateString(),
+                'window_opens_on' => $r->window_opens_on?->toDateString(),
+                'grace_ends_on' => $r->grace_ends_on?->toDateString(),
+                'status' => $r->status,
+                'paid_at' => $r->paid_at?->toDateString(),
+                'days' => $unpaid && $r->due_date ? (int) $today->diffInDays($r->due_date, false) : null,
+                'estimate' => $unpaid ? RenewalOutlook::estimate($jurisdiction, (int) $r->renewal_year, $r->isUsMaintenance()) : null,
+                'invoice' => $r->invoice ? $r->invoice->only(['id', 'invoice_uin', 'payment_status']) : null,
+            ];
+        });
+
+        $unpaid = $schedule->where('status', '!=', 'Paid')->values();
+        $next = $unpaid->first();
+        $filing = $application?->filing_date ?? $project->filing_date;
+
+        return [
+            'schedule' => $schedule,
+            'paid' => $schedule->where('status', 'Paid')->count(),
+            'total' => $schedule->count(),
+            'overdue' => $unpaid->filter(fn ($r) => $r['days'] !== null && $r['days'] < 0)->count(),
+            'next' => $next,
+            'last_paid_at' => $schedule->where('status', 'Paid')->max('paid_at'),
+            'patent_expires_on' => $filing ? Carbon::parse($filing)->addYears(20)->toDateString() : null,
+        ];
     }
 
     private function deadlineSummary(Collection $deadlines): array
