@@ -572,6 +572,7 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::put('/settings/codes/merge',           [\App\Http\Controllers\SettingsController::class, 'executeCodeMerge']);
     Route::put('/settings/project-tabs',  [\App\Http\Controllers\SettingsController::class, 'updateProjectTabs']);
     Route::get('/usd-billing/context', [\App\Http\Controllers\UsdBillingController::class, 'context']);
+    Route::put('/usd-billing/payments/{paymentId}/firc', [\App\Http\Controllers\UsdBillingController::class, 'updateFirc'])->whereNumber('paymentId');
     Route::post('/usd-billing/rate', [\App\Http\Controllers\UsdBillingController::class, 'storeRate']);
     Route::put('/usd-billing/settings', [\App\Http\Controllers\UsdBillingController::class, 'updateSettings']);
     Route::put('/settings/renewal-late-fees', [\App\Http\Controllers\SettingsController::class, 'updateRenewalLateFees']);

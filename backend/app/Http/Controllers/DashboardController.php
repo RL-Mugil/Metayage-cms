@@ -45,7 +45,8 @@ class DashboardController extends Controller
         }
 
         // The portal register (portal-raised + imported from Zoho Books) is the single source.
-        $figures = app(\App\Services\FinanceFigures::class);
+        // A foreign (USD) client sees USD figures only; everyone else sees INR.
+        $figures = app(\App\Services\FinanceFigures::class)->forGroup(($client->billing_currency ?? 'INR') === 'USD' ? 'usd' : 'inr');
         $zohoOutstanding = $figures->summary($user, $client->id)['outstanding'];
         $zohoCollectedMtd = $figures->collectedInMonth($user, now(), $client->id);
         $zohoOpeningBalance = (float) ZohoOpeningBalance::where('client_id', $client->id)->sum('balance');
@@ -71,6 +72,7 @@ class DashboardController extends Controller
 
         return response()->json([
             'metrics' => [
+                'currency' => $client->billing_currency ?? 'INR',
                 'zoho_outstanding' => $zohoOutstanding,
                 'zoho_opening_balance' => $zohoOpeningBalance,
                 'zoho_total_receivables' => $zohoOutstanding + $zohoOpeningBalance,
@@ -233,6 +235,7 @@ class DashboardController extends Controller
         $zohoOpeningBalance = 0;
         $zohoCollectedMtd = 0;
 
+        $usdBlock = null;
         if ($canSeeFinancials) {
             // Zoho Books figures — sourced from the local zoho_invoices mirror (kept fresh by
             // the zoho:sync command), not a live call. Supplements, doesn't replace, the
@@ -267,6 +270,18 @@ class DashboardController extends Controller
             $quotedOpen = $pipeline['due'];
             $quotedCount = $pipeline['count'];
             $quotedOutstanding = $summary['quoted_outstanding'];
+
+            // USD accounts (export of services) are a gate of their own: native USD, never added into the INR figures above.
+            $usdFigures = $figures->forGroup('usd');
+            $usdSummary = $usdFigures->summary($user);
+            $usdPipeline = $usdFigures->quotedPipeline($user);
+            $usdBlock = [
+                'currency' => 'USD',
+                'outstanding' => $usdSummary['outstanding'], 'quoted_outstanding' => $usdSummary['quoted_outstanding'],
+                'quoted_open' => $usdPipeline['due'], 'quoted_count' => $usdPipeline['count'],
+                'collected_mtd' => $usdFigures->collectedInMonth($user, now()), 'billed' => $usdSummary['billed'], 'received' => $usdSummary['received'],
+                'overdue_invoices' => $usdSummary['overdue_count'], 'invoice_count' => $usdSummary['invoice_count'],
+            ];
         }
 
         // Interactive action feed — client/client_admin only. Renewals-first, urgency,
@@ -376,6 +391,7 @@ class DashboardController extends Controller
                 'zoho_total_receivables' => $zohoOutstanding + $zohoOpeningBalance,
                 'zoho_collected_mtd'    => $zohoCollectedMtd,
                 'action_items'          => $actionItems,
+                'usd'                   => $usdBlock,
             ],
             'charts' => [
                 'stage_distribution' => $stagesDist,

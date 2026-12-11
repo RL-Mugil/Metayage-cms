@@ -39,14 +39,14 @@ export function UsdAccounts({ canEdit, canConfigure }: { canEdit: boolean; canCo
   }, [])
   useEffect(load, [load])
 
-  const outstanding = records.filter((r) => r.type === "invoice" && r.status !== "Cancelled").reduce((sum, r) => sum + Number(r.balance_due ?? r.invoice_amount ?? 0), 0)
-  const quoted = records.filter((r) => r.type === "quote" && !["Cancelled", "Rejected"].includes(r.status)).reduce((sum, r) => sum + Number(r.invoice_amount), 0)
-  const outstandingInr = records.filter((r) => r.type === "invoice" && r.status !== "Cancelled").reduce((sum, r) => sum + Number(r.balance_due ?? r.invoice_amount ?? 0) * Number(r.exchange_rate ?? 0), 0)
+  const [stats, setStats] = useState<Record<string, number> | null>(null)
+  useEffect(() => { api.getFinancialStats(new URLSearchParams({ currency_group: "usd" })).then((s) => setStats(s as unknown as Record<string, number>)).catch(() => setStats(null)) }, [records])
 
   return (
     <div className="space-y-4">
-      <div className="grid gap-px overflow-hidden rounded-md border border-border bg-border sm:grid-cols-4">
-        {[["Invoices outstanding", usd(outstanding)], ["Equivalent in INR (at invoice rates)", inr(outstandingInr)], ["Quotes open", usd(quoted)], ["Documents", String(records.length)]].map(([label, value]) => (
+      <div className="grid gap-px overflow-hidden rounded-md border border-border bg-border sm:grid-cols-5">
+        {[["Outstanding (invoices + open quotes)", usd(stats?.total_outstanding)], ["Billed", usd(stats?.total_billed)], ["Received", usd(stats?.total_received)],
+          ["Open quotes", usd(stats?.quotes_unpaid_value)], ["Overdue invoices", String(stats?.overdue_count ?? 0)]].map(([label, value]) => (
           <div key={label} className="bg-background p-3"><p className="text-[11px] text-muted-foreground">{label}</p><p className="mt-1 text-xl font-semibold">{value}</p></div>
         ))}
       </div>

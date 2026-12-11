@@ -15,7 +15,7 @@ class RegisterPayment extends Model
     protected $fillable = [
         'patent_invoice_in_id', 'client_id', 'zoho_payment_id', 'payment_number', 'payment_date',
         'amount', 'currency', 'exchange_rate', 'amount_bcy', 'payment_mode', 'reference', 'estimated',
-        'source', 'recorded_by_id', 'kind',
+        'source', 'recorded_by_id', 'kind', 'firc_number', 'firc_date', 'remittance_reference', 'bank_charges',
         'voided_at', 'voided_by_id', 'void_reason',
     ];
 

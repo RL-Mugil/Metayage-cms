@@ -39,29 +39,33 @@ class InvoiceSettlement
         return in_array($user->role, ['super_admin', 'partner', 'finance'], true) || \App\Support\DataAccess::onFinanceList($user);
     }
 
-    public const MODES = ['Bank transfer', 'UPI', 'Cheque', 'Cash', 'Card', 'Other'];
+    public const MODES = ['Bank transfer', 'Wire (SWIFT)', 'UPI', 'Cheque', 'Cash', 'Card', 'Other'];
 
     public function __construct(private readonly ClientLedgerSync $ledger) {}
 
     /** Record a payment (full or part) against the invoice's balance. */
-    public function markPaid(PatentInvoiceIn $invoice, float $amount, string $date, string $mode, ?string $reference, User $user, ?string $ip = null, ?string $agent = null): RegisterPayment
+    public function markPaid(PatentInvoiceIn $invoice, float $amount, string $date, string $mode, ?string $reference, User $user, ?string $ip = null, ?string $agent = null, array $extra = []): RegisterPayment
     {
         abort_unless(self::canPay($user), 403, 'Only Accounts, a Director, a System Admin or someone on the Financial access list can mark invoices paid.');
         \App\Support\FinancePeriod::assertOpen($date);
 
-        $payment = DB::transaction(function () use ($invoice, $amount, $date, $mode, $reference, $user, $ip, $agent) {
+        $payment = DB::transaction(function () use ($invoice, $amount, $date, $mode, $reference, $user, $ip, $agent, $extra) {
             $row = PatentInvoiceIn::whereKey($invoice->id)->lockForUpdate()->firstOrFail();
             $this->assertOpenInvoice($row);
             $balance = (float) $row->balance_due;
             abort_if($amount <= 0, 422, 'Enter an amount above zero.');
             abort_if($amount - $balance > 0.009, 422, 'The amount is more than the balance due ('.number_format($balance, 2).').');
 
-            $rate = (float) ($row->exchange_rate ?? 1) ?: 1.0;
+            // A USD receipt is valued at the rate the bank credited (when given): the gap to the invoice's own rate is the
+            // exchange gain or loss, posted to the client ledger. Otherwise the invoice's frozen rate is used.
+            $rate = (float) ($extra['receipt_rate'] ?? 0) ?: ((float) ($row->exchange_rate ?? 1) ?: 1.0);
             $payment = RegisterPayment::create([
                 'patent_invoice_in_id' => $row->id, 'client_id' => $row->client_id, 'source' => 'portal', 'recorded_by_id' => $user->id,
                 'zoho_payment_id' => 'portal:'.Str::uuid(), 'payment_date' => Carbon::parse($date)->toDateString(),
                 'amount' => round($amount, 2), 'currency' => $row->currency ?: 'INR', 'exchange_rate' => $rate,
                 'amount_bcy' => round($amount * $rate, 2), 'payment_mode' => $mode, 'reference' => $reference, 'estimated' => false,
+                'firc_number' => $extra['firc_number'] ?? null, 'firc_date' => $extra['firc_date'] ?? null,
+                'remittance_reference' => $extra['remittance_reference'] ?? null, 'bank_charges' => $extra['bank_charges'] ?? null,
             ]);
             $left = round($balance - $amount, 2);
             $row->update([

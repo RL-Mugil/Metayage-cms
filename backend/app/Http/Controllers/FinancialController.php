@@ -102,9 +102,11 @@ class FinancialController extends Controller
         // The portal register (portal-raised + imported from Zoho Books) is the single source. The
         // cards follow the register's filters (search, type, status, dates), as the list does.
         $f = $request->validate(['search' => 'nullable|string|max:100', 'type' => 'nullable|in:invoice,quote,all', 'status' => 'nullable|string|max:40',
-            'source' => 'nullable|string|max:20', 'client_id' => 'nullable|integer', 'project_id' => 'nullable|integer', 'from' => 'nullable|date', 'to' => 'nullable|date']);
-        $cacheKey = "financial_stats_{$user->id}_".\App\Support\DataAccess::financeScopeKey($user).'_v'.Cache::get('dashboard_v', 0).'_'.md5(json_encode($f));
-        $stats = Cache::remember($cacheKey, 300, fn () => app(\App\Services\FinanceFigures::class)->filteredSummary($user, $f));
+            'source' => 'nullable|string|max:20', 'client_id' => 'nullable|integer', 'project_id' => 'nullable|integer', 'from' => 'nullable|date', 'to' => 'nullable|date',
+            'currency_group' => 'nullable|in:inr,usd']);
+        $group = ($f['currency_group'] ?? 'inr') === 'usd' ? 'usd' : 'inr';
+        $cacheKey = "financial_stats_{$user->id}_".\App\Support\DataAccess::financeScopeKey($user).'_v'.Cache::get('dashboard_v', 0).'_'.md5(json_encode($f))."_{$group}";
+        $stats = Cache::remember($cacheKey, 300, fn () => app(\App\Services\FinanceFigures::class)->forGroup($group)->filteredSummary($user, $f));
 
         return response()->json($stats);
     }
@@ -120,6 +122,7 @@ class FinancialController extends Controller
         $kind = (string) $request->query('kind', 'billed');
         abort_unless(in_array($kind, ['billed', 'received', 'outstanding', 'overdue', 'waived'], true), 422, 'Unknown list.');
         $today = now()->startOfDay();
+        $figures = $figures->forGroup($request->query('currency_group') === 'usd' ? 'usd' : 'inr');
         $rows = $figures->rows($request->user())->filter(fn ($r) => match ($kind) {
             'received' => $r['billed'] - $r['outstanding'] - ($r['waived'] ?? 0) > 0.009,
             'outstanding' => $r['outstanding'] > 0.009,

@@ -949,7 +949,7 @@ export const api = {
   // Approves an auto-generated renewal quote (90-day-prior estimate) — marks it Accepted,
   // does NOT create an invoice; staff raise the real invoice separately.
   // ── Settling invoices (Pending Payments) ──
-  async markInvoicePaid(id: number, data: { amount: number; date: string; mode: string; reference?: string }): Promise<{ ok: boolean }> {
+  async markInvoicePaid(id: number, data: { amount: number; date: string; mode: string; reference?: string; receipt_rate?: number; firc_number?: string; firc_date?: string; bank_charges?: number }): Promise<{ ok: boolean }> {
     return this.request(`/pending-payments/${id}/mark-paid`, { method: 'POST', body: JSON.stringify(data) })
   },
   async requestWaiver(id: number, amount: number, reason: string): Promise<{ ok: boolean }> {

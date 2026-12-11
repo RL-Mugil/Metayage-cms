@@ -535,6 +535,17 @@ class RenewalActionController extends Controller
                 ->orWhere('docket_number', 'ilike', $like)->orWhere('invention_title', 'ilike', $like)
                 ->orWhereHas('client', fn ($c) => $c->where('client_code', 'ilike', $like)->orWhere('company_name', 'ilike', $like)->orWhere('legal_name', 'ilike', $like)));
         }
+        // INR and USD accounts are gated apart: totals, counts, ageing and the list all follow the chosen group. A client login only
+        // ever sees its own currency (a foreign client is billed in USD).
+        $group = $request->get('currency_group');
+        if ($user->isClientRole()) {
+            $group = ($client->billing_currency ?? 'INR') === 'USD' ? 'usd' : 'inr';
+        }
+        if (in_array($group, ['usd', 'inr'], true)) {
+            $group === 'usd'
+                ? $query->where('patent_invoices_in.currency', 'USD')
+                : $query->where(fn ($w) => $w->where('patent_invoices_in.currency', '!=', 'USD')->orWhereNull('patent_invoices_in.currency'));
+        }
         if ($request->boolean('overdue')) {
             $query->whereRaw("{$dueExpr} < ?", [now()->toDateString()]);
         }
@@ -597,9 +608,11 @@ class RenewalActionController extends Controller
         $docCounts = ['invoices' => (clone $query)->where('patent_invoices_in.type', '!=', 'quote')->count(),
             'quotes' => (clone $query)->where('patent_invoices_in.type', 'quote')->count()];
         // Ageing for the 3D chart: buckets × (invoices, quotes), INR.
-        $ageing = $this->pendingAgeing(clone $query, $dueExpr, $balanceSql);
+        $ageing = $this->pendingAgeing(clone $query, $dueExpr, $balanceSql, $group === 'usd');
         $staff = ! $user->isClientRole();
-        $scoped = fn () => PatentInvoiceIn::query()->when($staff, fn ($q) => \App\Support\DataAccess::scopeFinance($q, $user));
+        $scoped = fn () => PatentInvoiceIn::query()->when($staff, fn ($q) => \App\Support\DataAccess::scopeFinance($q, $user))
+            ->when($group === 'usd', fn ($q) => $q->where('patent_invoices_in.currency', 'USD'))
+            ->when($group === 'inr', fn ($q) => $q->where(fn ($w) => $w->where('patent_invoices_in.currency', '!=', 'USD')->orWhereNull('patent_invoices_in.currency')));
 
         // Most overdue first, then the newest.
         $page = $query->orderByRaw("{$dueExpr} ASC NULLS LAST")->orderByDesc('invoice_date')->orderByDesc('id')
@@ -649,6 +662,7 @@ class RenewalActionController extends Controller
             'pending_totals' => $totals,
             'pending_count' => $page->total(),
             'doc' => $doc,
+            'currency_group' => in_array($group, ['usd', 'inr'], true) ? $group : null,
             'totals_by_doc' => ['invoices' => $invoiceTotals, 'quotes' => $quoteTotals],
             'doc_counts' => $docCounts,
             'ageing' => $ageing,
@@ -658,7 +672,7 @@ class RenewalActionController extends Controller
             'waivers_pending' => $staff ? $scoped()->where('settlement', 'waiver_requested')->count() : 0,
             'writeback_pending' => $staff ? $scoped()->whereIn('zoho_writeback', ['pending', 'failed'])->count() : 0,
             'waived_this_year' => $staff ? round((float) $scoped()->where('waived_amount', '>', 0)->whereYear('settled_at', now()->year)
-                ->sum(\Illuminate\Support\Facades\DB::raw('waived_amount * COALESCE(NULLIF(exchange_rate, 0), 1)')), 2) : 0,
+                ->sum(\Illuminate\Support\Facades\DB::raw($group === 'usd' ? 'waived_amount' : 'waived_amount * COALESCE(NULLIF(exchange_rate, 0), 1)')), 2) : 0,
             'clients' => $staff ? Client::whereIn('id', $scoped()->whereNotNull('client_id')->where('type', 'invoice')->whereNotIn('status', ['Draft', 'Cancelled'])
                 ->where('payment_status', '!=', 'Confirmed')->where(fn ($q) => $q->whereNull('balance_due')->orWhere('balance_due', '>', 0))->select('client_id'))
                 ->orderBy('legal_name')->get(['id', 'legal_name', 'company_name', 'client_code'])
@@ -676,13 +690,14 @@ class RenewalActionController extends Controller
      *
      * @return array<int, array{band: string, invoices: float, quotes: float}>
      */
-    private function pendingAgeing($query, string $dueExpr, string $balanceSql): array
+    private function pendingAgeing($query, string $dueExpr, string $balanceSql, bool $native = false): array
     {
+        $rate = $native ? '1' : 'COALESCE(NULLIF(exchange_rate, 0), 1)';
         $today = now()->toDateString();
         $rows = $query->setEagerLoads([])->reorder()->selectRaw("CASE WHEN {$dueExpr} IS NULL OR {$dueExpr} >= ? THEN 'not_due'
                 WHEN {$dueExpr} >= ? THEN '1_30' WHEN {$dueExpr} >= ? THEN '31_60' WHEN {$dueExpr} >= ? THEN '61_90' ELSE '90_plus' END AS band,
                 CASE WHEN patent_invoices_in.type = 'quote' THEN 'quotes' ELSE 'invoices' END AS doc,
-                COALESCE(SUM({$balanceSql} * COALESCE(NULLIF(exchange_rate, 0), 1)), 0) AS amount",
+                COALESCE(SUM({$balanceSql} * {$rate}), 0) AS amount",
             [$today, now()->subDays(30)->toDateString(), now()->subDays(60)->toDateString(), now()->subDays(90)->toDateString()])
             ->groupBy('band', 'doc')->get();
         $out = [];

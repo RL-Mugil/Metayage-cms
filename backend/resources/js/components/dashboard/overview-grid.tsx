@@ -82,6 +82,19 @@ export function OverviewGrid({ metrics, trends, projects, tasks, statusMix, show
           subtitle={`₹${(Math.max(0, Number(metrics.zoho_outstanding ?? 0) - Number(metrics.quoted_outstanding ?? 0)) / 100000).toFixed(1)} L invoices + ₹${(Number(metrics.quoted_outstanding ?? 0) / 100000).toFixed(1)} L proformas · ${metrics.overdue_invoices ?? 0} overdue`} onClick={() => router.visit("/pending-payments")} />
       </div>
 
+      {/* USD accounts (export of services) are gated apart from INR: their own figures in USD, never added to the rupee tiles. */}
+      {showMoney && metrics.usd && (Number(metrics.usd.invoice_count ?? 0) > 0 || Number(metrics.usd.quoted_count ?? 0) > 0 || Number(metrics.usd.outstanding ?? 0) > 0) && (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <KpiTile label="USD: quoted, not invoiced" value={Number(metrics.usd.quoted_open ?? 0)} format="usd" icon={Clock} accent="violet"
+            subtitle={`${metrics.usd.quoted_count ?? 0} open USD quotes`} onClick={() => router.visit("/financial")} />
+          <KpiTile label="USD: collected this month" value={Number(metrics.usd.collected_mtd ?? 0)} format="usd" icon={Wallet} accent="emerald" onClick={() => router.visit("/financial")} />
+          <KpiTile label="USD: outstanding" value={Number(metrics.usd.outstanding ?? 0)} format="usd" icon={Landmark} accent="rose"
+            subtitle={`${metrics.usd.overdue_invoices ?? 0} overdue · USD accounts`} onClick={() => router.visit("/pending-payments")} />
+          <KpiTile label="USD: billed" value={Number(metrics.usd.billed ?? 0)} format="usd" icon={Briefcase} accent="blue"
+            subtitle={`${metrics.usd.invoice_count ?? 0} USD invoices`} onClick={() => router.visit("/financial")} />
+        </div>
+      )}
+
       {/* Main band */}
       <div className="grid min-h-0 gap-3 lg:grid-cols-12">
         {/* Left: deadline risk + case mix */}

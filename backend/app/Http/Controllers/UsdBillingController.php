@@ -38,6 +38,23 @@ class UsdBillingController extends Controller
         return response()->json(['rate' => $fx->at(now()), 'id' => $row->id], 201);
     }
 
+    /** The FIRC / bank realisation certificate usually arrives after the money: attach it to the receipt later. */
+    public function updateFirc(Request $request, int $paymentId)
+    {
+        $user = $request->user();
+        abort_unless(DataAccess::canActOnFinance($user), 403);
+        $v = $request->validate(['firc_number' => 'required|string|max:80', 'firc_date' => 'required|date', 'remittance_reference' => 'nullable|string|max:120', 'bank_charges' => 'nullable|numeric|min:0']);
+        $payment = \App\Models\RegisterPayment::where('currency', 'USD')->findOrFail($paymentId);
+
+        DB::transaction(function () use ($payment, $v, $user, $request) {
+            $payment->update($v);
+            AuditLog::create(['user_id' => $user->id, 'action' => 'usd_firc_recorded', 'subject_type' => 'RegisterPayment', 'subject_id' => $payment->id,
+                'metadata' => $v, 'ip_address' => $request->ip(), 'user_agent' => $request->userAgent()]);
+        });
+
+        return response()->json($payment->fresh());
+    }
+
     public function updateSettings(Request $request)
     {
         $user = $request->user();

@@ -21,10 +21,14 @@ class SettlementController extends Controller
             'date' => 'required|date|before_or_equal:today',
             'mode' => 'required|in:'.implode(',', InvoiceSettlement::MODES),
             'reference' => 'nullable|string|max:120',
+            // USD (export) receipts: the rate the bank credited at, and the foreign-exchange realisation proof.
+            'receipt_rate' => 'nullable|numeric|min:1|max:1000',
+            'firc_number' => 'nullable|string|max:80', 'firc_date' => 'nullable|date',
+            'remittance_reference' => 'nullable|string|max:120', 'bank_charges' => 'nullable|numeric|min:0',
         ]);
         $invoice = $this->invoice($request, $id);
         $payment = $this->settlement->markPaid($invoice, (float) $data['amount'], $data['date'], $data['mode'], $data['reference'] ?? null,
-            $request->user(), $request->ip(), $request->userAgent());
+            $request->user(), $request->ip(), $request->userAgent(), array_intersect_key($data, array_flip(['receipt_rate', 'firc_number', 'firc_date', 'remittance_reference', 'bank_charges'])));
 
         return response()->json(['ok' => true, 'payment_id' => $payment->id, 'invoice' => $invoice->fresh()->only(['id', 'balance_due', 'payment_status', 'settlement', 'zoho_writeback'])]);
     }

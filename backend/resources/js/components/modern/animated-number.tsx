@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { animate, useReducedMotion } from "framer-motion"
 
-export type NumberFormat = "number" | "inr" | "lakh" | "percent"
+export type NumberFormat = "number" | "inr" | "lakh" | "percent" | "usd"
 
 export function formatValue(value: number, format: NumberFormat = "number", decimals = 0): string {
   switch (format) {
@@ -10,6 +10,7 @@ export function formatValue(value: number, format: NumberFormat = "number", deci
       if (Math.abs(value) >= 1e7) return `₹${(value / 1e7).toFixed(2)} Cr`
       if (Math.abs(value) >= 1e5) return `₹${(value / 1e5).toFixed(1)} L`
       return `₹${Math.round(value).toLocaleString("en-IN")}`
+    case "usd": return `$${Math.round(value).toLocaleString("en-US")}`
     case "percent": return `${value.toFixed(decimals)}%`
     default: return Math.round(value).toLocaleString("en-IN")
   }
