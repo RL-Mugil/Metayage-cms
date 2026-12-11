@@ -41,6 +41,9 @@ Schedule::command('notifications:release-deferred')->everyFiveMinutes()->without
 // Keep the compliance read model aligned with projects, statutory docket rules,
 // patent lifecycle deadlines, trademark matters, and renewal schedules.
 Schedule::command('renewals:sync-calendars')->dailyAt('04:40')->timezone('Asia/Kolkata')->withoutOverlapping(30)->onOneServer();
+// USD to INR rate for export quotes and invoices: after the Indian reference rate is out, and again after the ECB one.
+Schedule::command('fx:fetch')->weekdays()->dailyAt('13:45')->timezone('Asia/Kolkata')->withoutOverlapping(10)->onOneServer();
+Schedule::command('fx:fetch')->weekdays()->dailyAt('21:00')->timezone('Asia/Kolkata')->withoutOverlapping(10)->onOneServer();
 Schedule::command('epo:sync')->dailyAt('08:00')->timezone('Asia/Kolkata')->withoutOverlapping(60)->onOneServer();
 Schedule::command('epo:sync')->dailyAt('16:00')->timezone('Asia/Kolkata')->withoutOverlapping(60)->onOneServer();
 Schedule::command('compliance:sync')->hourly()->withoutOverlapping()->onOneServer();

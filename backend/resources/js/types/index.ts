@@ -582,6 +582,19 @@ export interface PatentInvoiceIn {
   referral_fees?: number | null
   net_revenue?: number | null
   currency: string
+  /** Export of services (USD) under LUT */
+  supply_type?: 'domestic' | 'export_lut'
+  exchange_rate?: number | string | null
+  rate_date?: string | null
+  rate_source?: string | null
+  rate_overridden?: boolean
+  forex_charge_pct?: number | string | null
+  forex_charge_amount?: number | string | null
+  lut_number?: string | null
+  lut_date?: string | null
+  place_of_supply?: string | null
+  sac_code?: string | null
+  total_bcy?: number | string | null
   created_at: string
   updated_at: string
   project?: Pick<Project, 'id' | 'project_code' | 'docket_number'>

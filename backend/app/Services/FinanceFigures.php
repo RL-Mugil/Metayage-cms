@@ -163,7 +163,7 @@ class FinanceFigures
     }
 
     /** Register filters the Financial Suite list and its KPI cards share. */
-    public const REGISTER_FILTERS = ['search', 'type', 'status', 'source', 'client_id', 'project_id', 'from', 'to'];
+    public const REGISTER_FILTERS = ['search', 'type', 'status', 'source', 'client_id', 'project_id', 'from', 'to', 'currency_group'];
 
     /**
      * Apply the register list's filters (search covers invoice no., docket, client name and code,
@@ -176,6 +176,12 @@ class FinanceFigures
             if (($f[$key] ?? '') !== '' && ($f[$key] ?? null) !== null && $f[$key] !== 'all') {
                 $q->where('patent_invoices_in.'.$key, $f[$key]);
             }
+        }
+        // INR Accounts and USD Accounts are separate gates: USD (export of services) never appears in the INR register.
+        if (($f['currency_group'] ?? '') === 'usd') {
+            $q->where('patent_invoices_in.currency', 'USD');
+        } elseif (($f['currency_group'] ?? '') === 'inr') {
+            $q->where(fn ($w) => $w->where('patent_invoices_in.currency', '!=', 'USD')->orWhereNull('patent_invoices_in.currency'));
         }
         if (! empty($f['client_id'])) {
             $q->where('patent_invoices_in.client_id', (int) $f['client_id']);

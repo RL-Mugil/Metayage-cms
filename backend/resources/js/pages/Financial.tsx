@@ -10,6 +10,7 @@ import { createPortal } from "react-dom";
 import { Loader2, Plus, X, Trash2, Download, DollarSign, Clock, CheckCircle, AlertCircle, Search, ChevronLeft, ChevronRight, CheckSquare, Square, FileText, Pencil, IndianRupee, Upload, RefreshCw } from "lucide-react";
 import { ZohoExportImport } from "@/components/finance/zoho-export-import";
 import { FinanceControls } from "@/components/finance/finance-controls";
+import { UsdAccounts } from "@/components/finance/usd-accounts";
 import AppLayout from "@/layouts/AppLayout";
 import { PageHeader } from "@/components/page-header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -604,6 +605,7 @@ export default function Financial() {
     if (type !== "all")   params.set("type",   type);
     if (status !== "all") params.set("status", status);
     if (indiaSearch.trim()) params.set("search", indiaSearch.trim());
+    params.set("currency_group", "inr");   // USD (export) documents live under USD Accounts
     api.getPatentInvoicesIn(params).then(res => {
       const records = res.data ?? [];
       setIndiaRecords(records);
@@ -1730,15 +1732,7 @@ export default function Financial() {
         )}
 
         {/* ── USD Accounts: the form and structure are built later ─────────────── */}
-        {activeTab === "usd" && !isClientUser && (
-          <Card className="border-dashed">
-            <CardContent className="flex flex-col items-center gap-2 py-16 text-center">
-              <span className="grid h-12 w-12 place-items-center rounded-2xl bg-gold/10 text-gold shadow-3d"><DollarSign className="h-6 w-6" /></span>
-              <p className="font-display text-lg font-semibold">USD Accounts</p>
-              <p className="max-w-md text-sm text-muted-foreground">The invoices, quotes and payments for USD (foreign-currency) accounts will live here. The form and structure are being designed; nothing to enter yet.</p>
-            </CardContent>
-          </Card>
-        )}
+        {activeTab === "usd" && !isClientUser && <UsdAccounts canEdit={isAccounts || role === "super_admin" || role === "partner"} canConfigure={role === "super_admin" || role === "partner"} />}
       </div>
 
       {zohoImportOpen && (

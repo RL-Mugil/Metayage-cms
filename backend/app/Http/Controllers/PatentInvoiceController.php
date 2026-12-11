@@ -38,7 +38,7 @@ class PatentInvoiceController extends Controller
 
     // ── Compute derived totals ────────────────────────────────────────────────────
 
-    private function computeTotals(array $data): array
+    private function computeTotals(array $data, bool $export = false, float $forexPct = 0.0): array
     {
         $pof          = (float) ($data['patent_office_fees'] ?? 0);
         $svc          = (float) ($data['service_fees']       ?? 0);
@@ -52,8 +52,10 @@ class PatentInvoiceController extends Controller
         $discountAmt  = round($svc * ($discountPct / 100), 2);
         $netSvc       = $svc - $discountAmt;
 
-        $gst          = $this->computeGst($state, $netSvc);
-        $invoiceAmt   = $pof + $netSvc + $gst['igst'] + $gst['cgst'] + $gst['sgst'] + $other;
+        // Export of services under LUT: no GST. The forex / bank conversion charge is its own billed line.
+        $gst          = $export ? ['igst' => 0.0, 'cgst' => 0.0, 'sgst' => 0.0] : $this->computeGst($state, $netSvc);
+        $forex        = $export ? round(($pof + $netSvc + $other) * ($forexPct / 100), 2) : 0.0;
+        $invoiceAmt   = $pof + $netSvc + $gst['igst'] + $gst['cgst'] + $gst['sgst'] + $other + $forex;
         $netRevenue   = $invoiceAmt
                         - (float) ($data['attorney_fees']   ?? 0)
                         - (float) ($data['consultant_fees'] ?? 0)
@@ -61,12 +63,45 @@ class PatentInvoiceController extends Controller
 
         return array_merge($data, [
             'discount_amount' => $discountAmt,
+            'forex_charge_amount' => $forex,
             'igst_amount'    => $gst['igst'],
             'cgst_amount'    => $gst['cgst'],
             'sgst_amount'    => $gst['sgst'],
             'invoice_amount' => round($invoiceAmt, 2),
             'net_revenue'    => round($netRevenue, 2),
         ]);
+    }
+
+    /**
+     * Export-of-services (USD) fields for a foreign client: currency, LUT, SAC, place of supply and the frozen rate.
+     * The rate is the latest published at issue time (IST); finance may override it with a reason. Once a document has
+     * a rate it keeps it, so a later rate move never changes an issued amount.
+     *
+     * @param array<string, mixed> $input request values
+     * @return array<string, mixed>
+     */
+    private function exportFields(array $input, ?PatentInvoiceIn $existing = null): array
+    {
+        $s = \App\Support\UsdBilling::settings();
+        $fields = [
+            'currency' => 'USD', 'supply_type' => 'export_lut', 'state_of_supply' => 'Outside India',
+            'place_of_supply' => $s['place_of_supply'] ?: 'Outside India', 'sac_code' => $s['sac_code'],
+            'lut_number' => $existing?->lut_number ?: $s['lut_number'], 'lut_date' => $existing?->lut_date ?: $s['lut_date'],
+            'forex_charge_pct' => $existing?->forex_charge_pct ?? $s['forex_charge_pct'],
+        ];
+
+        if (! empty($input['exchange_rate'])) {
+            abort_if(strlen(trim((string) ($input['rate_override_reason'] ?? ''))) < 3, 422, 'Give a reason for entering the exchange rate by hand.');
+            return $fields + ['exchange_rate' => (float) $input['exchange_rate'], 'rate_date' => now('Asia/Kolkata')->toDateString(), 'rate_source' => 'Entered by finance',
+                'rate_overridden' => true, 'rate_override_reason' => trim($input['rate_override_reason'])];
+        }
+        if ($existing && (float) $existing->exchange_rate > 0) {
+            return $fields + $existing->only(['exchange_rate', 'rate_date', 'rate_source', 'rate_overridden', 'rate_override_reason']);
+        }
+        $rate = app(\App\Services\Fx\FxRateService::class)->at(now());
+        abort_if(! $rate, 422, 'There is no USD exchange rate on file yet. Enter one with a reason, or wait for the daily rate.');
+
+        return $fields + ['exchange_rate' => $rate['rate'], 'rate_date' => $rate['rate_date'], 'rate_source' => $rate['source'], 'rate_overridden' => false, 'rate_override_reason' => null];
     }
 
     // ── LIST ──────────────────────────────────────────────────────────────────────
@@ -154,6 +189,8 @@ class PatentInvoiceController extends Controller
             'consultant_fees'                  => 'nullable|numeric|min:0',
             'referral_fees'                    => 'nullable|numeric|min:0',
             'currency'                         => 'nullable|string|max:5',
+            'exchange_rate'                    => 'nullable|numeric|min:1|max:1000',
+            'rate_override_reason'             => 'nullable|string|max:200',
         ]);
 
         // Derive client_id from project
@@ -167,13 +204,21 @@ class PatentInvoiceController extends Controller
             \App\Services\QuoteFirst::check($clientId, null, $request->input('override_reason'), $user, 'new invoice');
         }
 
-        $record = DB::transaction(function () use ($v, $user, $clientId) {
-            $data = $this->computeTotals($v);
+        $export = (bool) Client::find($clientId)?->isForeign();
+        $exportFields = $export ? $this->exportFields($v) : [];
+
+        $record = DB::transaction(function () use ($v, $user, $clientId, $export, $exportFields) {
+            $data = $this->computeTotals($v, $export, (float) ($exportFields['forex_charge_pct'] ?? 0));
             $data['invoice_uin']    = $this->computeUin($v['docket_number'], $v['type']);
             $data['client_id']      = $clientId;
             $data['created_by_id']  = $user->id;
             $data['status']         = 'Draft';
             $data['currency']       = $v['currency'] ?? 'INR';
+            unset($data['rate_override_reason'], $data['exchange_rate']);
+            if ($export) {
+                $data = array_merge($data, $exportFields);
+                $data['total_bcy'] = round((float) $data['invoice_amount'] * (float) $exportFields['exchange_rate'], 2);
+            }
 
             $rec = PatentInvoiceIn::create($data);
 
@@ -233,6 +278,8 @@ class PatentInvoiceController extends Controller
             'attorney_fees'                    => 'nullable|numeric|min:0',
             'consultant_fees'                  => 'nullable|numeric|min:0',
             'referral_fees'                    => 'nullable|numeric|min:0',
+            'exchange_rate'                    => 'nullable|numeric|min:1|max:1000',
+            'rate_override_reason'             => 'nullable|string|max:200',
         ]);
         // Month close: neither the current nor the new invoice date may be in a locked month.
         \App\Support\FinancePeriod::assertOpen($record->invoice_date, $v['invoice_date'] ?? null);
@@ -255,7 +302,15 @@ class PatentInvoiceController extends Controller
             } else {
                 // Merge with current values for recomputation
                 $merged = array_merge($record->toArray(), $v);
-                $data   = $this->computeTotals($merged);
+                $isExport = $record->supply_type === 'export_lut';
+                $data   = $this->computeTotals($merged, $isExport, (float) ($record->forex_charge_pct ?? 0));
+                if ($isExport) {
+                    $data = array_merge($data, $this->exportFields($v, $record));
+                    $data['total_bcy'] = round((float) $data['invoice_amount'] * (float) $data['exchange_rate'], 2);
+                }
+                if (! $isExport) {
+                    unset($data['rate_override_reason'], $data['exchange_rate']);
+                }
                 $record->update($data);
             }
 

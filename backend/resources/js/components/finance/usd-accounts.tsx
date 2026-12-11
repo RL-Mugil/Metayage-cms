@@ -1,0 +1,251 @@
+import { useCallback, useEffect, useMemo, useState } from "react"
+import { toast } from "sonner"
+import { Loader2, Plus, Settings2, TriangleAlert } from "lucide-react"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent } from "@/components/ui/card"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { ProjectCombobox } from "@/components/project-combobox"
+import { TextField } from "@/components/ipo/party-fields"
+import { api } from "@/lib/api-client"
+import type { PatentInvoiceIn } from "@/lib/api-client"
+
+interface Rate { rate: number; rate_date: string; source: string; stale: boolean; manual: boolean }
+interface UsdSettings {
+  forex_charge_pct: number; lut_number: string | null; lut_date: string | null; sac_code: string | null; place_of_supply: string | null
+  realisation_alert_days: number | null
+  bank: { account_name?: string; bank_name?: string; account_number?: string; swift?: string; iban?: string; branch?: string; address?: string; note?: string } | null
+}
+interface Context { settings: UsdSettings; rate: Rate | null }
+
+const usd = (n: number | string | null | undefined) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(Number(n ?? 0))
+const inr = (n: number | string | null | undefined) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(Number(n ?? 0))
+const r2 = (n: number) => Math.round(n * 100) / 100
+
+/** Financial Suite → USD Accounts: export-of-services quotes and invoices for foreign clients (client code with Y as 4th character). */
+export function UsdAccounts({ canEdit, canConfigure }: { canEdit: boolean; canConfigure: boolean }) {
+  const [records, setRecords] = useState<PatentInvoiceIn[]>([])
+  const [loading, setLoading] = useState(true)
+  const [ctx, setCtx] = useState<Context | null>(null)
+  const [raise, setRaise] = useState(false)
+  const [config, setConfig] = useState(false)
+  const [rateDialog, setRateDialog] = useState(false)
+
+  const load = useCallback(() => {
+    setLoading(true)
+    const params = new URLSearchParams({ per_page: "100", currency_group: "usd" })
+    api.getPatentInvoicesIn(params).then((r) => setRecords(r.data ?? [])).catch(() => setRecords([])).finally(() => setLoading(false))
+    api.request<Context>("/usd-billing/context").then(setCtx).catch(() => setCtx(null))
+  }, [])
+  useEffect(load, [load])
+
+  const outstanding = records.filter((r) => r.type === "invoice" && r.status !== "Cancelled").reduce((sum, r) => sum + Number(r.balance_due ?? r.invoice_amount ?? 0), 0)
+  const quoted = records.filter((r) => r.type === "quote" && !["Cancelled", "Rejected"].includes(r.status)).reduce((sum, r) => sum + Number(r.invoice_amount), 0)
+  const outstandingInr = records.filter((r) => r.type === "invoice" && r.status !== "Cancelled").reduce((sum, r) => sum + Number(r.balance_due ?? r.invoice_amount ?? 0) * Number(r.exchange_rate ?? 0), 0)
+
+  return (
+    <div className="space-y-4">
+      <div className="grid gap-px overflow-hidden rounded-md border border-border bg-border sm:grid-cols-4">
+        {[["Invoices outstanding", usd(outstanding)], ["Equivalent in INR (at invoice rates)", inr(outstandingInr)], ["Quotes open", usd(quoted)], ["Documents", String(records.length)]].map(([label, value]) => (
+          <div key={label} className="bg-background p-3"><p className="text-[11px] text-muted-foreground">{label}</p><p className="mt-1 text-xl font-semibold">{value}</p></div>
+        ))}
+      </div>
+
+      <Card><CardContent className="flex flex-wrap items-center justify-between gap-3 p-3 text-sm">
+        <div>
+          {ctx?.rate ? (
+            <>
+              <span className="font-medium">1 USD = {inr(ctx.rate.rate).replace("₹", "₹ ")}</span>
+              <span className="ml-2 text-xs text-muted-foreground">rate of {ctx.rate.rate_date} · {ctx.rate.source}</span>
+              {ctx.rate.stale && <Badge variant="destructive" className="ml-2 text-[10px]"><TriangleAlert className="mr-1 h-3 w-3" />rate is out of date</Badge>}
+            </>
+          ) : <span className="flex items-center gap-1 text-destructive"><TriangleAlert className="h-4 w-4" />No USD rate yet. Enter one before raising a document.</span>}
+        </div>
+        <div className="flex gap-2">
+          {canEdit && <Button size="sm" variant="outline" onClick={() => setRateDialog(true)}>Enter rate</Button>}
+          {canConfigure && <Button size="sm" variant="outline" onClick={() => setConfig(true)}><Settings2 className="mr-1 h-4 w-4" />LUT, SAC and bank</Button>}
+          {canEdit && <Button size="sm" onClick={() => setRaise(true)}><Plus className="mr-1 h-4 w-4" />New USD quote / invoice</Button>}
+        </div>
+      </CardContent></Card>
+
+      {loading ? <div className="flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin text-gold" /></div> : records.length === 0 ? (
+        <p className="rounded-md border border-dashed border-border p-8 text-center text-sm text-muted-foreground">No USD quotes or invoices yet. Foreign clients (client code with Y as the 4th character) are billed here, in USD, with no GST.</p>
+      ) : (
+        <div className="overflow-x-auto rounded-md border border-border">
+          <table className="w-full min-w-[820px] text-sm">
+            <thead className="bg-muted/40 text-left text-[11px] uppercase text-muted-foreground"><tr>
+              <th className="p-3">Date</th><th className="p-3">No.</th><th className="p-3">Client</th><th className="p-3">Type</th><th className="p-3">Status</th>
+              <th className="p-3 text-right">Amount (USD)</th><th className="p-3 text-right">Rate</th><th className="p-3 text-right">INR value</th></tr></thead>
+            <tbody>{records.map((r) => (
+              <tr key={r.id} className="border-t border-border">
+                <td className="p-3 font-mono text-xs">{r.invoice_date}</td>
+                <td className="p-3 font-mono text-xs">{r.invoice_uin ?? r.docket_number}</td>
+                <td className="p-3 text-xs">{r.client?.client_code} {r.client?.legal_name ?? r.client?.company_name}</td>
+                <td className="p-3 text-xs capitalize">{r.type}</td>
+                <td className="p-3"><Badge variant="outline" className="text-[10px]">{r.status}</Badge></td>
+                <td className="p-3 text-right font-medium">{usd(r.invoice_amount)}</td>
+                <td className="p-3 text-right font-mono text-xs">{r.exchange_rate ? Number(r.exchange_rate).toFixed(4) : "—"}{r.rate_overridden && <span className="ml-1 text-[10px] text-amber-600">manual</span>}</td>
+                <td className="p-3 text-right text-xs text-muted-foreground">{r.total_bcy ? inr(r.total_bcy) : "—"}</td>
+              </tr>))}</tbody>
+          </table>
+        </div>
+      )}
+
+      <RaiseDialog open={raise} ctx={ctx} onClose={() => setRaise(false)} onSaved={() => { setRaise(false); load() }} />
+      <RateDialog open={rateDialog} onClose={() => setRateDialog(false)} onSaved={() => { setRateDialog(false); load() }} />
+      {canConfigure && <ConfigDialog open={config} ctx={ctx} onClose={() => setConfig(false)} onSaved={() => { setConfig(false); load() }} />}
+    </div>
+  )
+}
+
+function RaiseDialog({ open, ctx, onClose, onSaved }: { open: boolean; ctx: Context | null; onClose: () => void; onSaved: () => void }) {
+  const [projects, setProjects] = useState<any[]>([])
+  const [projectId, setProjectId] = useState("")
+  const [type, setType] = useState<"quote" | "invoice">("quote")
+  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10))
+  const [pof, setPof] = useState("")
+  const [svc, setSvc] = useState("")
+  const [other, setOther] = useState("0")
+  const [discount, setDiscount] = useState("0")
+  const [manualRate, setManualRate] = useState("")
+  const [reason, setReason] = useState("")
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    if (!open) return
+    api.getProjects().then((list) => setProjects(list.filter((p: any) => String(p.docket_number ?? p.project_code ?? "").charAt(3).toUpperCase() === "Y"))).catch(() => setProjects([]))
+  }, [open])
+  const project = useMemo(() => projects.find((p) => String(p.id) === projectId), [projects, projectId])
+
+  const pofN = parseFloat(pof) || 0, svcN = parseFloat(svc) || 0, otherN = parseFloat(other) || 0, discN = r2(svcN * ((parseFloat(discount) || 0) / 100))
+  const pct = Number(ctx?.settings.forex_charge_pct ?? 0)
+  const netSvc = svcN - discN
+  const forex = r2((pofN + netSvc + otherN) * (pct / 100))
+  const total = r2(pofN + netSvc + otherN + forex)
+  const rate = manualRate ? parseFloat(manualRate) : ctx?.rate?.rate ?? 0
+  const ready = !!project && date && pof !== "" && svc !== "" && rate > 0 && (!manualRate || reason.trim().length >= 3)
+
+  const save = async () => {
+    if (!project) return
+    setSaving(true)
+    try {
+      await api.createPatentInvoiceIn({
+        type, project_id: project.id, docket_number: project.docket_number, invoice_date: date,
+        patent_office_fees: pofN, service_fees: svcN, other_expenses: otherN, discount_percentage: parseFloat(discount) || 0,
+        client_name: project.client?.legal_name ?? project.client?.company_name ?? "", invention_title: project.project_name ?? "",
+        ...(manualRate ? { exchange_rate: parseFloat(manualRate), rate_override_reason: reason } : {}),
+      } as any)
+      toast.success(type === "quote" ? "USD quote raised" : "USD invoice raised")
+      onSaved()
+    } catch (e) { toast.error((e as Error).message) } finally { setSaving(false) }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={(v) => { if (!v) onClose() }}>
+      <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>New USD quote or invoice</DialogTitle>
+          <DialogDescription>Export of services to a foreign client: billed in USD, no GST (supply under Letter of Undertaking).</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3">
+          <div>
+            <label className="mb-1 block text-xs font-medium">Case (foreign clients only)</label>
+            <ProjectCombobox value={projectId} projects={projects} onSelect={setProjectId} />
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div><label className="mb-1 block text-xs font-medium">Document</label>
+              <select className="h-9 w-full rounded-md border border-border bg-background px-2 text-sm" value={type} onChange={(e) => setType(e.target.value as "quote" | "invoice")}>
+                <option value="quote">Quote (proforma)</option><option value="invoice">Invoice</option></select></div>
+            <TextField label="Date" type="date" value={date} onChange={setDate} />
+            <TextField label="Government / patent office fees (USD)" type="number" value={pof} onChange={setPof} />
+            <TextField label="Professional fees (USD)" type="number" value={svc} onChange={setSvc} />
+            <TextField label="Other expenses (USD)" type="number" value={other} onChange={setOther} />
+            <TextField label="Discount on professional fees (%)" type="number" value={discount} onChange={setDiscount} />
+          </div>
+
+          <div className="rounded-md border border-border p-3 text-sm">
+            <Row label="Government fees" value={usd(pofN)} /><Row label="Professional fees" value={usd(svcN)} />
+            {discN > 0 && <Row label="Discount" value={`- ${usd(discN)}`} />}<Row label="Other expenses" value={usd(otherN)} />
+            <Row label={`Forex / bank conversion charges (${pct}%)`} value={usd(forex)} />
+            <Row label="GST" value="Nil (zero-rated export under LUT)" />
+            <div className="mt-1 flex justify-between border-t border-border pt-1 font-semibold"><span>Total</span><span>{usd(total)}</span></div>
+            <p className="mt-1 text-xs text-muted-foreground">{rate > 0 ? `INR value ${inr(total * rate)} at ${rate.toFixed(4)}${ctx?.rate && !manualRate ? ` (${ctx.rate.rate_date}, ${ctx.rate.source})` : " (entered by hand)"}. The rate is frozen when the document is raised.` : "No exchange rate yet."}</p>
+            <p className="mt-1 text-[11px] italic text-muted-foreground">Supply meant for export under Letter of Undertaking without payment of IGST{ctx?.settings.lut_number ? ` · LUT ${ctx.settings.lut_number}` : " · LUT number not set in Settings"} · Place of supply: {ctx?.settings.place_of_supply ?? "Outside India"}</p>
+          </div>
+
+          <details className="text-xs"><summary className="cursor-pointer text-muted-foreground">Use a different exchange rate</summary>
+            <div className="mt-2 grid gap-2 sm:grid-cols-2">
+              <TextField label="Rate (INR per USD)" type="number" value={manualRate} onChange={setManualRate} />
+              <TextField label="Reason (required)" value={reason} onChange={setReason} />
+            </div></details>
+        </div>
+        <div className="flex justify-end gap-2 pt-2">
+          <Button variant="outline" disabled={saving} onClick={onClose}>Cancel</Button>
+          <Button disabled={!ready || saving} onClick={save}>{saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Raise {type}</Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function Row({ label, value }: { label: string; value: string }) {
+  return <div className="flex justify-between py-0.5"><span className="text-muted-foreground">{label}</span><span>{value}</span></div>
+}
+
+function RateDialog({ open, onClose, onSaved }: { open: boolean; onClose: () => void; onSaved: () => void }) {
+  const [rate, setRate] = useState("")
+  const [note, setNote] = useState("")
+  const [saving, setSaving] = useState(false)
+  const save = async () => {
+    setSaving(true)
+    try { await api.request("/usd-billing/rate", { method: "POST", body: JSON.stringify({ rate: parseFloat(rate), note }) }); toast.success("Rate saved"); setRate(""); setNote(""); onSaved() }
+    catch (e) { toast.error((e as Error).message) } finally { setSaving(false) }
+  }
+  return (
+    <Dialog open={open} onOpenChange={(v) => { if (!v) onClose() }}>
+      <DialogContent className="max-w-sm">
+        <DialogHeader><DialogTitle>Enter today's USD rate</DialogTitle><DialogDescription>Used for documents raised from now, until the next daily rate arrives. Logged with your note.</DialogDescription></DialogHeader>
+        <div className="space-y-3"><TextField label="INR per 1 USD" type="number" value={rate} onChange={setRate} /><TextField label="Note (required)" value={note} onChange={setNote} /></div>
+        <div className="flex justify-end gap-2 pt-2"><Button variant="outline" onClick={onClose}>Cancel</Button>
+          <Button disabled={saving || !(parseFloat(rate) > 0) || note.trim().length < 3} onClick={save}>{saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Save</Button></div>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function ConfigDialog({ open, ctx, onClose, onSaved }: { open: boolean; ctx: Context | null; onClose: () => void; onSaved: () => void }) {
+  const [s, setS] = useState<UsdSettings | null>(null)
+  const [saving, setSaving] = useState(false)
+  useEffect(() => { if (open && ctx) setS({ ...ctx.settings, bank: ctx.settings.bank ?? {} }) }, [open, ctx])
+  if (!s) return null
+  const bank = s.bank ?? {}
+  const setBank = (key: string, value: string) => setS({ ...s, bank: { ...bank, [key]: value } })
+  const save = async () => {
+    setSaving(true)
+    try { await api.request("/usd-billing/settings", { method: "PUT", body: JSON.stringify(s) }); toast.success("USD billing settings saved"); onSaved() }
+    catch (e) { toast.error((e as Error).message) } finally { setSaving(false) }
+  }
+  return (
+    <Dialog open={open} onOpenChange={(v) => { if (!v) onClose() }}>
+      <DialogContent className="max-h-[90vh] max-w-xl overflow-y-auto">
+        <DialogHeader><DialogTitle>USD billing settings</DialogTitle><DialogDescription>Printed on every USD quote and invoice. Confirm the SAC code and LUT wording with your chartered accountant.</DialogDescription></DialogHeader>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <TextField label="Forex / bank conversion charge (%)" type="number" value={s.forex_charge_pct} onChange={(v) => setS({ ...s, forex_charge_pct: parseFloat(v) || 0 })} />
+          <TextField label="SAC code" value={s.sac_code ?? ""} onChange={(v) => setS({ ...s, sac_code: v || null })} />
+          <TextField label="LUT number" value={s.lut_number ?? ""} onChange={(v) => setS({ ...s, lut_number: v || null })} />
+          <TextField label="LUT date" type="date" value={s.lut_date ?? ""} onChange={(v) => setS({ ...s, lut_date: v || null })} />
+          <TextField label="Place of supply" value={s.place_of_supply ?? ""} onChange={(v) => setS({ ...s, place_of_supply: v || null })} />
+          <TextField label="Alert if not realised after (days)" type="number" value={s.realisation_alert_days ?? ""} onChange={(v) => setS({ ...s, realisation_alert_days: v ? parseInt(v) : null })} />
+        </div>
+        <p className="mt-2 text-xs font-semibold uppercase text-muted-foreground">USD bank account (wire)</p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {([["account_name", "Account name"], ["bank_name", "Bank"], ["account_number", "Account number"], ["swift", "SWIFT / BIC"], ["iban", "IBAN (if any)"], ["branch", "Branch"]] as const).map(([k, label]) =>
+            <TextField key={k} label={label} value={(bank as Record<string, string | undefined>)[k] ?? ""} onChange={(v) => setBank(k, v)} />)}
+          <div className="sm:col-span-2"><TextField label="Bank address" value={bank.address ?? ""} onChange={(v) => setBank("address", v)} /></div>
+        </div>
+        <div className="flex justify-end gap-2 pt-2"><Button variant="outline" onClick={onClose}>Cancel</Button>
+          <Button disabled={saving} onClick={save}>{saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Save</Button></div>
+      </DialogContent>
+    </Dialog>
+  )
+}

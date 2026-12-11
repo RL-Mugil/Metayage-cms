@@ -29,6 +29,9 @@ class PatentInvoiceIn extends Model
         // Imported from Zoho Books (ZohoRegisterImporter): the register is the single source of truth.
         'source', 'zoho_invoice_id', 'zoho_number', 'zoho_status', 'converted_invoice_id', 'due_date',
         'exchange_rate', 'total_bcy', 'balance_due', 'amount_split_pending',
+        // Export of services (USD) under LUT: frozen rate, forex charge line, LUT and SAC
+        'supply_type', 'rate_date', 'rate_source', 'rate_overridden', 'rate_override_reason', 'forex_charge_pct', 'forex_charge_amount',
+        'lut_number', 'lut_date', 'place_of_supply', 'sac_code',
         'settlement', 'waived_amount', 'waiver_requested_amount', 'waiver_requested_by_id', 'waiver_requested_at', 'waiver_reason', 'settled_by_id', 'settled_at', 'zoho_writeback', 'zoho_writeback_error',
     ];
 
@@ -41,6 +44,10 @@ class PatentInvoiceIn extends Model
     ];
 
     protected $casts = [
+        'rate_date'           => 'date:Y-m-d',
+        'lut_date'            => 'date:Y-m-d',
+        'rate_overridden'     => 'boolean',
+        'forex_charge_amount' => 'decimal:2',
         'settled_at'          => 'datetime',
         'waiver_requested_at' => 'datetime',
         'waiver_requested_amount' => 'decimal:2',
