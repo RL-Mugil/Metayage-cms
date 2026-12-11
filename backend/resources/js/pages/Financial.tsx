@@ -1733,7 +1733,7 @@ export default function Financial() {
         )}
 
         {/* ── USD Accounts: the form and structure are built later ─────────────── */}
-        {activeTab === "usd" && !isClientUser && <UsdAccounts canEdit={isAccounts || role === "super_admin" || role === "partner"} canConfigure={role === "super_admin" || role === "partner"} />}
+        {activeTab === "usd" && !isClientUser && <UsdAccounts canEdit={!!pageProps.auth?.user?.access?.finance_actions} canPay={isAccounts} canConfigure={role === "super_admin" || role === "partner"} />}
       </div>
 
       {zohoImportOpen && (

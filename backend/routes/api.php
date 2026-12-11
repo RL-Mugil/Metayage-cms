@@ -573,6 +573,7 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::post('/usd-billing/projects/{project}/draft', [\App\Http\Controllers\UsdBillingController::class, 'draft'])->whereNumber('project');
     Route::get('/usd-billing/documents/{id}/pdf', [\App\Http\Controllers\UsdBillingController::class, 'pdf'])->whereNumber('id');
     Route::post('/usd-billing/documents/{id}/send', [\App\Http\Controllers\UsdBillingController::class, 'send'])->whereNumber('id')->middleware('throttle:zoho-export');
+    Route::get('/usd-billing/documents/{id}/payments', [\App\Http\Controllers\UsdBillingController::class, 'payments'])->whereNumber('id');
     Route::get('/usd-billing/context', [\App\Http\Controllers\UsdBillingController::class, 'context']);
     Route::put('/usd-billing/payments/{paymentId}/firc', [\App\Http\Controllers\UsdBillingController::class, 'updateFirc'])->whereNumber('paymentId');
     Route::post('/usd-billing/rate', [\App\Http\Controllers\UsdBillingController::class, 'storeRate']);

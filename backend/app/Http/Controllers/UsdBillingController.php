@@ -104,6 +104,16 @@ class UsdBillingController extends Controller
     }
 
     /** The FIRC / bank realisation certificate usually arrives after the money: attach it to the receipt later. */
+    /** The payments recorded on a document, newest first, including reversed ones (shown struck through). */
+    public function payments(Request $request, int $id)
+    {
+        $doc = $this->document($request, $id);
+
+        return response()->json(\App\Models\RegisterPayment::where('patent_invoice_in_id', $doc->id)->where('kind', \App\Models\RegisterPayment::CASH)
+            ->orderByDesc('payment_date')->orderByDesc('id')->get(['id', 'payment_date', 'amount', 'currency', 'exchange_rate', 'amount_bcy', 'payment_mode', 'reference',
+                'firc_number', 'firc_date', 'remittance_reference', 'bank_charges', 'voided_at', 'void_reason']));
+    }
+
     public function updateFirc(Request $request, int $paymentId)
     {
         $user = $request->user();

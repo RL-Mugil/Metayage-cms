@@ -496,6 +496,12 @@ export interface ManualPayslipPreview {
   existing: { payslip_id: number; run_id: number; run_type: string; run_status: string } | null
 }
 
+export interface UsdPayment {
+  id: number; payment_date: string; amount: number | string; currency: string; exchange_rate: number | string; amount_bcy: number | string
+  payment_mode: string | null; reference: string | null; firc_number: string | null; firc_date: string | null; remittance_reference: string | null
+  bank_charges: number | string | null; voided_at: string | null; void_reason: string | null
+}
+
 export const api = {
   async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
     const method = (options.method || 'GET').toUpperCase()
@@ -1007,6 +1013,15 @@ export const api = {
   async searchImpersonationUsers(q: string): Promise<{ id: number; name: string; email: string; role: string }[]> {
     return this.request(`/impersonation/users?q=${encodeURIComponent(q)}`)
   },
+  async getUsdPayments(id: number): Promise<UsdPayment[]> {
+    return this.request(`/usd-billing/documents/${id}/payments`)
+  },
+  async reversePayment(paymentId: number, reason: string): Promise<{ ok: boolean }> {
+    return this.request(`/pending-payments/payments/${paymentId}/reverse`, { method: 'POST', body: JSON.stringify({ reason }) })
+  },
+  async updateUsdFirc(paymentId: number, data: { firc_number: string; firc_date: string; remittance_reference?: string; bank_charges?: number }): Promise<UsdPayment> {
+    return this.request(`/usd-billing/payments/${paymentId}/firc`, { method: 'PUT', body: JSON.stringify(data) })
+  },
   async createUsdDraft(projectId: number, type: 'invoice' | 'quote'): Promise<{ id: number; invoice_uin: string; from_quote: string | null }> {
     return this.request(`/usd-billing/projects/${projectId}/draft`, { method: 'POST', body: JSON.stringify({ type }) })
   },
@@ -1502,7 +1517,7 @@ export const api = {
   async deletePatentInvoiceIn(id: number): Promise<{ message: string }> {
     return this.request(`/patent-invoices/in/${id}`, { method: 'DELETE' })
   },
-  async batchUpdatePatentInvoicesIn(ids: number[], action: string): Promise<{ updated: number }> {
+  async batchUpdatePatentInvoicesIn(ids: number[], action: string): Promise<{ updated: number; skipped?: { id: number; uin: string | null; reason: string }[] }> {
     return this.request('/patent-invoices/in/batch', { method: 'POST', body: JSON.stringify({ ids, action }) })
   },
   async convertPatentQuoteToInvoice(id: number): Promise<PatentInvoiceIn> {

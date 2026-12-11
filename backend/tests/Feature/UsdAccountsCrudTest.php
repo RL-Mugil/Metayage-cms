@@ -294,6 +294,20 @@ class UsdAccountsCrudTest extends TestCase
         $this->assertSame('Partially Paid', $fresh->payment_status);
     }
 
+    public function test_payments_of_a_document_are_listed_with_reversed_ones_marked(): void
+    {
+        $this->rate();
+        Sanctum::actingAs($this->user('finance'));
+        $doc = $this->issue($this->make());
+        $a = $this->pay($doc, 100)->json('payment_id');
+        $this->pay($doc->fresh(), 50)->assertSuccessful();
+        $this->postJson("/api/pending-payments/payments/{$a}/reverse", ['reason' => 'Wrong invoice'])->assertOk();
+
+        $r = $this->getJson("/api/usd-billing/documents/{$doc->id}/payments")->assertOk();
+        $this->assertCount(2, $r->json());
+        $this->assertSame([true, false], collect($r->json())->map(fn ($p) => $p['voided_at'] !== null)->sortDesc()->values()->all());
+    }
+
     public function test_only_people_who_may_mark_paid_can_reverse_and_a_closed_month_blocks_it(): void
     {
         $this->rate();

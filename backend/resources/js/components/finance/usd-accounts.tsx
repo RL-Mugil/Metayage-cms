@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { UsdInvoiceImport } from "@/components/finance/usd-invoice-import"
+import { UsdEditDialog, UsdPayDialog, UsdPaymentsDialog } from "@/components/finance/usd-document-dialogs"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { ProjectCombobox } from "@/components/project-combobox"
 import { TextField } from "@/components/ipo/party-fields"
@@ -112,7 +113,20 @@ function BulkPayDialog({ open, ids, onClose, onDone }: { open: boolean; ids: num
 }
 
 /** Financial Suite → USD Accounts: export-of-services quotes and invoices for foreign clients (client code with Y as 4th character). */
-export function UsdAccounts({ canEdit, canConfigure }: { canEdit: boolean; canConfigure: boolean }) {
+const TYPES = [["all", "All"], ["invoice", "Invoices"], ["quote", "Quotes"]] as const
+const STATUSES = ["all", "Draft", "Sent", "Accepted", "Rejected", "Cancelled"] as const
+const paidLabel = (r: PatentInvoiceIn) => {
+  if (r.type !== "invoice" || r.status === "Draft" || r.status === "Cancelled") return "—"
+  if (r.payment_status === "Confirmed" || (r.balance_due != null && Number(r.balance_due) <= 0.009)) return "Paid"
+  if (r.payment_status === "Partially Paid") return "Part paid"
+  return "Unpaid"
+}
+
+/**
+ * canEdit: may change documents (edit, send, accept, cancel, convert, import); canPay: may record and reverse payments;
+ * canConfigure: LUT, SAC and bank settings. All three mirror what the server allows.
+ */
+export function UsdAccounts({ canEdit, canPay, canConfigure }: { canEdit: boolean; canPay: boolean; canConfigure: boolean }) {
   const [records, setRecords] = useState<PatentInvoiceIn[]>([])
   const [loading, setLoading] = useState(true)
   const [ctx, setCtx] = useState<Context | null>(null)
@@ -128,20 +142,48 @@ export function UsdAccounts({ canEdit, canConfigure }: { canEdit: boolean; canCo
   const [attention, setAttention] = useState(false)
   const [selected, setSelected] = useState<Set<number>>(new Set())
   const [payOpen, setPayOpen] = useState(false)
+  const [typeF, setTypeF] = useState<(typeof TYPES)[number][0]>("all")
+  const [statusF, setStatusF] = useState<(typeof STATUSES)[number]>("all")
+  const [details, setDetails] = useState(false)
+  const [editing, setEditing] = useState<PatentInvoiceIn | null>(null)
+  const [paying, setPaying] = useState<PatentInvoiceIn | null>(null)
+  const [paymentsFor, setPaymentsFor] = useState<PatentInvoiceIn | null>(null)
 
   const load = useCallback(() => {
     setLoading(true)
     const params = new URLSearchParams({ per_page: "100", currency_group: "usd", page: String(page) })
     if (query) params.set("search", query)
     if (attention) params.set("needs_attention", "1")
+    if (typeF !== "all") params.set("type", typeF)
+    if (statusF !== "all") params.set("status", statusF)
     api.getPatentInvoicesIn(params).then((r) => { setRecords(r.data ?? []); setLastPage(r.last_page ?? 1); setTotal(r.total ?? 0) }).catch(() => setRecords([])).finally(() => setLoading(false))
     api.request<Context>("/usd-billing/context").then(setCtx).catch(() => setCtx(null))
-  }, [page, query, attention])
+  }, [page, query, attention, typeF, statusF])
   useEffect(load, [load])
   const payable = (r: PatentInvoiceIn) => r.type === "invoice" && r.status !== "Draft" && r.status !== "Cancelled" && Number(r.balance_due ?? 0) > 0.009
   const toggle = (id: number) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
-  const pageIds = records.filter(payable).map((r) => r.id)
+  const selectable = (r: PatentInvoiceIn) => r.status !== "Cancelled"
+  const pageIds = records.filter(selectable).map((r) => r.id)
   const allTicked = pageIds.length > 0 && pageIds.every((id) => selected.has(id))
+  const payIds = records.filter((r) => selected.has(r.id) && payable(r)).map((r) => r.id)
+  const bulk = (action: "mark_sent" | "mark_accepted" | "mark_rejected" | "cancel", label: string) => {
+    if (action === "cancel" && !window.confirm(`Cancel ${selected.size} selected document(s)? Documents with a payment are skipped.`)) return
+    api.batchUpdatePatentInvoicesIn([...selected], action).then((r) => {
+      toast.success(`${label}: ${r.updated} updated`)
+      if (r.skipped?.length) toast.warning(`${r.skipped.length} skipped: ${r.skipped.slice(0, 3).map((s) => `${s.uin ?? s.id} (${s.reason})`).join("; ")}`)
+      setSelected(new Set()); load()
+    }).catch((e: Error) => toast.error(e.message))
+  }
+  const setStatus = (r: PatentInvoiceIn, status: string) =>
+    api.updatePatentInvoiceIn(r.id, { status } as Partial<PatentInvoiceIn>).then(() => { toast.success(`${r.invoice_uin ?? r.docket_number}: ${status}`); load() }).catch((e: Error) => toast.error(e.message))
+  const cancel = (r: PatentInvoiceIn) => {
+    if (!window.confirm(`Cancel ${r.invoice_uin ?? r.docket_number}? This cannot be undone here.`)) return
+    api.deletePatentInvoiceIn(r.id).then(() => { toast.success("Cancelled."); load() }).catch((e: Error) => toast.error(e.message))
+  }
+  const convert = (r: PatentInvoiceIn) => {
+    if (!window.confirm(`Create an invoice from quotation ${r.invoice_uin ?? r.docket_number}? It is created as a Draft at today's rate.`)) return
+    api.convertPatentQuoteToInvoice(r.id).then(() => { toast.success("Invoice created as a Draft."); load() }).catch((e: Error) => toast.error(e.message))
+  }
 
   const [stats, setStats] = useState<(Record<string, number> & { other_currencies?: Record<string, { billed: number; outstanding: number; count: number }> }) | null>(null)
   useEffect(() => { api.getFinancialStats(new URLSearchParams({ currency_group: "usd" })).then((s) => setStats(s as unknown as Record<string, number>)).catch(() => setStats(null)) }, [records])
@@ -187,8 +229,20 @@ export function UsdAccounts({ canEdit, canConfigure }: { canEdit: boolean; canCo
           <Input className="h-8 w-64 pl-7 text-xs" placeholder="Search number, client, case" value={search} onChange={(e) => setSearch(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter") { setPage(1); setQuery(search) } }} /></div>
         <Button size="sm" variant={attention ? "default" : "outline"} onClick={() => { setPage(1); setAttention((a) => !a) }}>Needs attention (no case)</Button>
+        <div className="flex gap-1">{TYPES.map(([v, l]) => <Button key={v} size="sm" variant={typeF === v ? "default" : "outline"} className="h-8 px-2 text-xs" onClick={() => { setPage(1); setTypeF(v) }}>{l}</Button>)}</div>
+        <div className="flex gap-1">{STATUSES.map((s) => <Button key={s} size="sm" variant={statusF === s ? "default" : "outline"} className="h-8 px-2 text-xs" onClick={() => { setPage(1); setStatusF(s) }}>{s === "all" ? "Any status" : s}</Button>)}</div>
+        <label className="flex items-center gap-1 text-xs text-muted-foreground"><input type="checkbox" checked={details} onChange={(e) => setDetails(e.target.checked)} />More columns</label>
         <span className="text-xs text-muted-foreground">{total} documents</span>
-        {canEdit && selected.size > 0 && <Button size="sm" className="ml-auto" onClick={() => setPayOpen(true)}>Mark {selected.size} selected as paid</Button>}
+        {selected.size > 0 && (
+          <div className="ml-auto flex flex-wrap items-center gap-1 rounded-md border border-border bg-muted/30 px-2 py-1 text-xs">
+            <span className="mr-1 font-medium">{selected.size} selected</span>
+            {canEdit && <><Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => bulk("mark_sent", "Marked sent")}>Mark sent</Button>
+              <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => bulk("mark_accepted", "Accepted")}>Accept</Button>
+              <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => bulk("mark_rejected", "Rejected")}>Reject</Button>
+              <Button size="sm" variant="outline" className="h-7 px-2 text-xs text-destructive" onClick={() => bulk("cancel", "Cancelled")}>Cancel</Button></>}
+            {canPay && payIds.length > 0 && <Button size="sm" className="h-7 px-2 text-xs" onClick={() => setPayOpen(true)}>Mark {payIds.length} as paid</Button>}
+          </div>
+        )}
       </div>
 
       {loading ? <div className="flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin text-gold" /></div> : records.length === 0 ? (
@@ -197,23 +251,34 @@ export function UsdAccounts({ canEdit, canConfigure }: { canEdit: boolean; canCo
         <div className="overflow-x-auto rounded-md border border-border">
           <table className="w-full min-w-[820px] text-sm">
             <thead className="bg-muted/40 text-left text-[11px] uppercase text-muted-foreground"><tr>
-              {canEdit && <th className="w-8 p-3"><input type="checkbox" aria-label="Select all payable invoices on this page" checked={allTicked}
+              {(canEdit || canPay) && <th className="w-8 p-3"><input type="checkbox" aria-label="Select all documents on this page" checked={allTicked}
                 onChange={() => setSelected((s) => { const n = new Set(s); pageIds.forEach((id) => (allTicked ? n.delete(id) : n.add(id))); return n })} /></th>}
-              <th className="p-3">Date</th><th className="p-3">No.</th><th className="p-3">Client</th><th className="p-3">Type</th><th className="p-3">Status</th>
+              <th className="p-3">Date</th><th className="p-3">No.</th><th className="p-3">Client</th><th className="p-3">Type</th><th className="p-3">Status</th><th className="p-3">Paid</th>
+              {details && <><th className="p-3">Title</th><th className="p-3">Application no.</th><th className="p-3">Remarks</th><th className="p-3 text-right">Net revenue</th></>}
               <th className="p-3 text-right">Amount</th><th className="p-3 text-right">Balance</th><th className="p-3 text-right">Rate</th><th className="p-3 text-right">INR value</th><th className="p-3" /></tr></thead>
             <tbody>{records.map((r) => (
               <tr key={r.id} className="border-t border-border">
-                {canEdit && <td className="p-3"><input type="checkbox" aria-label={`Select ${r.invoice_uin ?? r.id}`} disabled={!payable(r)} checked={selected.has(r.id)} onChange={() => toggle(r.id)} /></td>}
+                {(canEdit || canPay) && <td className="p-3"><input type="checkbox" aria-label={`Select ${r.invoice_uin ?? r.id}`} disabled={!selectable(r)} checked={selected.has(r.id)} onChange={() => toggle(r.id)} /></td>}
                 <td className="p-3 font-mono text-xs">{r.invoice_date}</td>
                 <td className="p-3 font-mono text-xs">{r.invoice_uin ?? r.docket_number}</td>
                 <td className="p-3 text-xs">{r.client?.client_code} {r.client?.legal_name ?? r.client?.company_name}</td>
                 <td className="p-3 text-xs capitalize">{r.type}</td>
                 <td className="p-3"><Badge variant="outline" className="text-[10px]">{r.status}</Badge></td>
+                <td className="p-3 text-xs">{paidLabel(r)}</td>
+                {details && <><td className="max-w-[180px] truncate p-3 text-xs" title={r.invention_title ?? ""}>{r.invention_title ?? "—"}</td><td className="p-3 text-xs">{r.patent_office_application_number ?? "—"}</td>
+                  <td className="max-w-[160px] truncate p-3 text-xs" title={r.remarks ?? ""}>{r.remarks ?? "—"}</td><td className="p-3 text-right text-xs">{r.net_revenue != null ? money(r.net_revenue, r.currency) : "—"}</td></>}
                 <td className="p-3 text-right font-medium">{money(r.invoice_amount, r.currency)}{!r.project_id && <span className="ml-1 text-[10px] text-amber-600" title="No matching case">no case</span>}</td>
                 <td className="p-3 text-right text-xs">{r.type === "invoice" && r.balance_due != null ? money(r.balance_due, r.currency) : "—"}</td>
                 <td className="p-3 text-right font-mono text-xs">{r.exchange_rate ? Number(r.exchange_rate).toFixed(4) : "—"}{r.rate_overridden && <span className="ml-1 text-[10px] text-amber-600">manual</span>}</td>
                 <td className="p-3 text-right text-xs text-muted-foreground">{r.total_bcy ? inr(r.total_bcy) : "—"}</td>
                 <td className="whitespace-nowrap p-3 text-right">
+                  {canEdit && r.status !== "Cancelled" && <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setEditing(r)}>Edit</Button>}
+                  {canEdit && r.status === "Draft" && <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setStatus(r, "Sent")}>Send</Button>}
+                  {canEdit && r.status === "Sent" && <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setStatus(r, "Accepted")}>Accept</Button>}
+                  {canEdit && r.type === "quote" && r.status !== "Cancelled" && !(r as unknown as { converted_invoice_id?: number | null }).converted_invoice_id && <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => convert(r)}>Make invoice</Button>}
+                  {canPay && payable(r) && <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setPaying(r)}>Mark paid</Button>}
+                  {r.type === "invoice" && r.status !== "Draft" && <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setPaymentsFor(r)}>Payments</Button>}
+                  {canEdit && r.status !== "Cancelled" && <Button size="sm" variant="ghost" className="h-7 px-2 text-xs text-destructive" onClick={() => cancel(r)}>Cancel</Button>}
                   <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => api.downloadUsdFile(`/usd-billing/documents/${r.id}/pdf`, "usd-document.pdf").catch((e) => toast.error(e.message))}>PDF</Button>
                   {canEdit && r.status !== "Draft" && r.status !== "Cancelled" && (
                     <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => { if (window.confirm(`Email ${r.invoice_uin ?? r.docket_number} to the client's contacts?`)) api.emailUsdDocument(r.id).then((x) => toast.success(`Sent to ${x.sent_to.join(", ")}`)).catch((e) => toast.error(e.message)) }}>Email</Button>)}
@@ -233,7 +298,10 @@ export function UsdAccounts({ canEdit, canConfigure }: { canEdit: boolean; canCo
 
       <DraftDialog ctx={ctx} onSaved={load} />
       <UsdInvoiceImport open={importOpen} onClose={() => setImportOpen(false)} onImported={() => { setSelected(new Set()); load() }} />
-      <BulkPayDialog open={payOpen} ids={[...selected]} onClose={() => setPayOpen(false)} onDone={() => { setPayOpen(false); setSelected(new Set()); load() }} />
+      {editing && <UsdEditDialog doc={editing} forexPct={ctx?.settings.forex_charge_pct ?? 0} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load() }} />}
+      {paying && <UsdPayDialog doc={paying} onClose={() => setPaying(null)} onDone={() => { setPaying(null); load() }} />}
+      {paymentsFor && <UsdPaymentsDialog doc={paymentsFor} canPay={canPay} onClose={() => setPaymentsFor(null)} onChanged={load} />}
+      <BulkPayDialog open={payOpen} ids={payIds} onClose={() => setPayOpen(false)} onDone={() => { setPayOpen(false); setSelected(new Set()); load() }} />
       <RaiseDialog open={raise} ctx={ctx} onClose={() => setRaise(false)} onSaved={() => { setRaise(false); load() }} />
       <RateDialog open={rateDialog} onClose={() => setRateDialog(false)} onSaved={() => { setRateDialog(false); load() }} />
       {canConfigure && <ConfigDialog open={config} ctx={ctx} onClose={() => setConfig(false)} onSaved={() => { setConfig(false); load() }} />}

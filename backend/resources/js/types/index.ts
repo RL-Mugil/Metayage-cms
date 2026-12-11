@@ -534,6 +534,8 @@ export interface PatentInvoiceIn {
   zoho_number?: string | null
   zoho_status?: string | null
   balance_due?: number | string | null
+  payment_status?: string | null
+  waived_amount?: number | string | null
   due_date?: string | null
   amount_split_pending?: boolean
   project_id: number | null
