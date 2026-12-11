@@ -371,7 +371,9 @@ class PatentInvoiceController extends Controller
                 $recordsQuery->whereHas('project', fn ($project) => $user->applyProjectScope($project));
             }
             $records = $recordsQuery->lockForUpdate()->get();
-            $skip = fn (PatentInvoiceIn $r, string $why) => $skipped[] = ['id' => $r->id, 'uin' => $r->invoice_uin, 'reason' => $why];
+            $skip = function (PatentInvoiceIn $r, string $why) use (&$skipped): void {
+                $skipped[] = ['id' => $r->id, 'uin' => $r->invoice_uin, 'reason' => $why];
+            };
             $found = $records->pluck('id')->all();
             foreach (array_diff($v['ids'], $found) as $missing) {
                 $skipped[] = ['id' => $missing, 'uin' => null, 'reason' => 'Not found or not in your scope'];
