@@ -281,7 +281,8 @@ export default function Financial() {
   // Tab
   const isAccounts = !!pageProps.auth?.user?.access?.accounts;
   const [activeTab, setActiveTab] = useState<string>(() =>
-    isAccounts && new URLSearchParams(window.location.search).get("tab") === "controls" ? "controls" : "india");
+    isAccounts && new URLSearchParams(window.location.search).get("tab") === "controls" ? "controls"
+      : new URLSearchParams(window.location.search).get("tab") === "usd" && !isClientUser ? "usd" : "india");
 
   // Invoices state
   const [invoices, setInvoices] = useState<any[]>([]);

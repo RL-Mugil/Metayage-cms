@@ -18,7 +18,7 @@ class FxRateService
 {
     public const TZ = 'Asia/Kolkata';
 
-    /** @return array{rate: float, rate_date: string, source: string, stale: bool, manual: bool}|null */
+    /** @return array{rate: float, raw_rate: float, rate_date: string, source: string, stale: bool, manual: bool}|null */
     public function at(?CarbonInterface $at = null): ?array
     {
         $at = ($at ?? now())->copy();
@@ -29,8 +29,12 @@ class FxRateService
             return null;
         }
 
+        // New documents use the published rate rounded UP to the next whole rupee (92.33 becomes 93). A rate finance typed in by
+        // hand is used exactly as typed. The stored row keeps the published value (raw_rate).
+        $raw = (float) $row->rate;
+
         return [
-            'rate' => (float) $row->rate, 'rate_date' => $row->rate_date->toDateString(), 'source' => $row->source,
+            'rate' => $row->manual ? $raw : (float) ceil(round($raw, 4)), 'raw_rate' => $raw, 'rate_date' => $row->rate_date->toDateString(), 'source' => $row->source,
             'stale' => $this->isStale($row->rate_date, $at), 'manual' => (bool) $row->manual,
         ];
     }

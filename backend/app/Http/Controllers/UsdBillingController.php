@@ -20,6 +20,36 @@ class UsdBillingController extends Controller
         return response()->json(['settings' => UsdBilling::settings(), 'rate' => $fx->at(now())]);
     }
 
+    /**
+     * One tap from Projects: a Draft USD quote or invoice for the case with client, UIN, SAC, LUT, place of supply, the rate and the
+     * forex line filled. Fees come from the newest live USD quote on the same docket, else zero for the user to type.
+     */
+    public function draft(Request $request, int $project)
+    {
+        $user = $request->user();
+        abort_unless(DataAccess::canActOnFinance($user), 403, 'Only Accounts, a Director, a System Admin or someone on the Financial access list can raise USD documents.');
+        $v = $request->validate(['type' => 'required|in:invoice,quote']);
+        $case = \App\Models\Project::with('client')->findOrFail($project);
+        abort_unless($case->client?->isForeign(), 422, 'This is not a USD account: the client code needs Y as its 4th character.');
+        abort_unless($case->docket_number, 422, 'This case has no docket number yet.');
+        $quote = \App\Models\PatentInvoiceIn::where('docket_number', $case->docket_number)->where('type', 'quote')->whereNotIn('status', ['Cancelled', 'Rejected'])
+            ->where('currency', '!=', 'INR')->latest('id')->first();
+        $payload = [
+            'type' => $v['type'], 'project_id' => $case->id, 'docket_number' => $case->docket_number, 'invoice_date' => now('Asia/Kolkata')->toDateString(),
+            'client_code_prefix' => substr((string) $case->client->client_code, 0, 4), 'invention_number' => $case->invention_number, 'patent_office_code' => $case->patent_office_code,
+            'invention_title' => $case->project_name, 'service_code' => $case->service_code, 'client_name' => $case->client->legal_name ?: $case->client->company_name,
+            'patent_office_fees' => (float) ($quote?->patent_office_fees ?? 0), 'service_fees' => (float) ($quote?->service_fees ?? 0), 'other_expenses' => (float) ($quote?->other_expenses ?? 0),
+            'discount_percentage' => (float) ($quote?->discount_percentage ?? 0), 'currency' => 'USD',
+        ];
+        $sub = Request::create('/api/patent-invoices/in', 'POST', $payload);
+        $sub->setUserResolver(fn () => $user);
+        $created = app(\App\Http\Controllers\PatentInvoiceController::class)->store($sub)->getData(true);
+        AuditLog::create(['user_id' => $user->id, 'action' => 'one_tap_usd_draft', 'subject_type' => 'PatentInvoiceIn', 'subject_id' => $created['id'],
+            'metadata' => ['project_id' => $case->id, 'from_quote' => $quote?->invoice_uin], 'ip_address' => $request->ip(), 'user_agent' => $request->userAgent()]);
+
+        return response()->json(['id' => $created['id'], 'invoice_uin' => $created['invoice_uin'], 'from_quote' => $quote?->invoice_uin], 201);
+    }
+
     /** The quotation or invoice as a PDF (USD documents only; they are issued from the portal, not Zoho Books). */
     public function pdf(Request $request, int $id, \App\Services\UsdInvoicePdf $pdf)
     {

@@ -12,7 +12,7 @@ import { TextField } from "@/components/ipo/party-fields"
 import { api } from "@/lib/api-client"
 import type { PatentInvoiceIn } from "@/lib/api-client"
 
-interface Rate { rate: number; rate_date: string; source: string; stale: boolean; manual: boolean }
+interface Rate { rate: number; raw_rate?: number; rate_date: string; source: string; stale: boolean; manual: boolean }
 interface UsdSettings {
   forex_charge_pct: number; lut_number: string | null; lut_date: string | null; sac_code: string | null; place_of_supply: string | null
   realisation_alert_days: number | null
@@ -24,6 +24,60 @@ const usd = (n: number | string | null | undefined) => new Intl.NumberFormat("en
 const inr = (n: number | string | null | undefined) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(Number(n ?? 0))
 const r2 = (n: number) => Math.round(n * 100) / 100
 const money = (n: number | string | null | undefined, cur?: string | null) => { try { return new Intl.NumberFormat("en-US", { style: "currency", currency: cur || "USD" }).format(Number(n ?? 0)) } catch { return `${cur} ${Number(n ?? 0).toFixed(2)}` } }
+
+/** Opens the Draft raised by the one-tap button on Projects (?usd=ID&uin=...): check the amounts, save, or issue. */
+function DraftDialog({ ctx, onSaved }: { ctx: Context | null; onSaved: () => void }) {
+  const params = typeof window === "undefined" ? null : new URLSearchParams(window.location.search)
+  const wantedId = Number(params?.get("usd") ?? 0)
+  const uin = params?.get("uin") ?? ""
+  const [doc, setDoc] = useState<PatentInvoiceIn | null>(null)
+  const [pof, setPof] = useState("0")
+  const [svc, setSvc] = useState("0")
+  const [other, setOther] = useState("0")
+  const [discount, setDiscount] = useState("0")
+  const [saving, setSaving] = useState(false)
+  useEffect(() => {
+    if (!wantedId) return
+    api.getPatentInvoicesIn(new URLSearchParams({ search: uin, per_page: "20" })).then((r) => {
+      const d = (r.data ?? []).find((x) => x.id === wantedId) ?? null
+      setDoc(d)
+      if (d) { setPof(String(d.patent_office_fees ?? 0)); setSvc(String(d.service_fees ?? 0)); setOther(String(d.other_expenses ?? 0)); setDiscount(String(d.discount_percentage ?? 0)) }
+    }).catch(() => setDoc(null))
+  }, [wantedId, uin])
+  if (!doc) return null
+  const pofN = parseFloat(pof) || 0, svcN = parseFloat(svc) || 0, otherN = parseFloat(other) || 0
+  const net = svcN - r2(svcN * ((parseFloat(discount) || 0) / 100))
+  const forex = r2((pofN + net + otherN) * (Number(doc.forex_charge_pct ?? ctx?.settings.forex_charge_pct ?? 0) / 100))
+  const total = r2(pofN + net + otherN + forex)
+  const done = () => { window.history.replaceState(null, "", "/financial?tab=usd"); setDoc(null); onSaved() }
+  const save = async (issue: boolean) => {
+    setSaving(true)
+    try {
+      await api.updatePatentInvoiceIn(doc.id, { patent_office_fees: pofN, service_fees: svcN, other_expenses: otherN, discount_percentage: parseFloat(discount) || 0, ...(issue ? { status: "Sent" } : {}) } as Partial<PatentInvoiceIn>)
+      toast.success(issue ? "Issued." : "Draft saved.")
+      done()
+    } catch (e) { toast.error((e as Error).message) } finally { setSaving(false) }
+  }
+  return (
+    <Dialog open onOpenChange={(o) => !o && done()}>
+      <DialogContent className="max-w-md">
+        <DialogHeader><DialogTitle>{doc.type === "quote" ? "Quotation" : "Invoice"} {doc.invoice_uin} (Draft)</DialogTitle>
+          <DialogDescription>{doc.client_name} · {doc.docket_number}. Rate 1 USD = ₹{Number(doc.exchange_rate ?? 0).toFixed(2)}. Check the amounts, then save or issue.</DialogDescription></DialogHeader>
+        <div className="grid grid-cols-2 gap-3">
+          <TextField label="Official fee (USD)" type="number" value={pof} onChange={setPof} />
+          <TextField label="Professional fee (USD)" type="number" value={svc} onChange={setSvc} />
+          <TextField label="Other expenses (USD)" type="number" value={other} onChange={setOther} />
+          <TextField label="Discount on professional fee (%)" type="number" value={discount} onChange={setDiscount} />
+        </div>
+        <p className="text-sm">Forex charge {usd(forex)} · <b>Total {usd(total)}</b></p>
+        <div className="flex justify-end gap-2">
+          <Button variant="outline" disabled={saving} onClick={() => save(false)}>Save draft</Button>
+          <Button disabled={saving || total <= 0} onClick={() => save(true)}>{saving && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}Issue</Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}
 
 /** Marks the ticked invoices paid in full, one receipt each, on one date. */
 function BulkPayDialog({ open, ids, onClose, onDone }: { open: boolean; ids: number[]; onClose: () => void; onDone: () => void }) {
@@ -113,6 +167,7 @@ export function UsdAccounts({ canEdit, canConfigure }: { canEdit: boolean; canCo
           {ctx?.rate ? (
             <>
               <span className="font-medium">1 USD = {inr(ctx.rate.rate).replace("₹", "₹ ")}</span>
+              {!ctx.rate.manual && ctx.rate.raw_rate != null && ctx.rate.raw_rate !== ctx.rate.rate && <span className="ml-2 text-xs text-muted-foreground">(published {ctx.rate.raw_rate.toFixed(2)}, rounded up)</span>}
               <span className="ml-2 text-xs text-muted-foreground">rate of {ctx.rate.rate_date} · {ctx.rate.source}</span>
               {ctx.rate.stale && <Badge variant="destructive" className="ml-2 text-[10px]"><TriangleAlert className="mr-1 h-3 w-3" />rate is out of date</Badge>}
             </>
@@ -176,6 +231,7 @@ export function UsdAccounts({ canEdit, canConfigure }: { canEdit: boolean; canCo
         </div>
       )}
 
+      <DraftDialog ctx={ctx} onSaved={load} />
       <UsdInvoiceImport open={importOpen} onClose={() => setImportOpen(false)} onImported={() => { setSelected(new Set()); load() }} />
       <BulkPayDialog open={payOpen} ids={[...selected]} onClose={() => setPayOpen(false)} onDone={() => { setPayOpen(false); setSelected(new Set()); load() }} />
       <RaiseDialog open={raise} ctx={ctx} onClose={() => setRaise(false)} onSaved={() => { setRaise(false); load() }} />

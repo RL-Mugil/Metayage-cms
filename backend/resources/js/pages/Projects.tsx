@@ -1078,15 +1078,13 @@ export default function Projects({ section = 'projects' }: { section?: 'projects
         <div className="flex gap-1">
           <Button size="sm" variant="outline" className="h-7 w-7 p-0 text-blue-500 border-blue-500/30 hover:bg-blue-500/10" title="Raise Invoice"
             onClick={() => {
-              const isIndian = p.client?.gst_type !== "Export" && (p.client?.nationality ?? "india").toLowerCase() === "india";
-              if (isIndian) router.visit(`/financial?india=invoice&project_id=${p.id}`);
-              else alert("International (USD) invoicing for foreign clients is not yet available. Please raise manually in Financial Suite.");
+              if (isUsdCase(p)) { raiseUsd(p, "invoice"); return; }
+              router.visit(`/financial?india=invoice&project_id=${p.id}`);
             }}><FileText className="h-3 w-3" /></Button>
           <Button size="sm" variant="outline" className="h-7 w-7 p-0 text-violet-500 border-violet-500/30 hover:bg-violet-500/10" title="Raise Quotation"
             onClick={() => {
-              const isIndian = p.client?.gst_type !== "Export" && (p.client?.nationality ?? "india").toLowerCase() === "india";
-              if (isIndian) router.visit(`/financial?india=quote&project_id=${p.id}`);
-              else alert("International (USD) quotations for foreign clients are not yet available.");
+              if (isUsdCase(p)) { raiseUsd(p, "quote"); return; }
+              router.visit(`/financial?india=quote&project_id=${p.id}`);
             }}><Scroll className="h-3 w-3" /></Button>
           <Button size="sm" variant="outline" className="h-7 w-7 p-0" title="Edit" onClick={() => openEdit(p)}><Pencil className="h-3 w-3" /></Button>
           <Button size="sm" variant="outline" title="Delete" className="h-7 w-7 p-0 text-destructive border-destructive/30 hover:bg-destructive/10"
@@ -1371,6 +1369,13 @@ export default function Projects({ section = 'projects' }: { section?: 'projects
 
   const statuses     = isRenewals ? ["All", "Open", "Closed", "Completed"] : ["All", "Open", "In Progress", "On Hold", "Closed", "Completed"];
   const userName     = (id: any) => users.find((u) => u.id === id)?.name ?? "—";
+  // A USD (foreign) account has Y as the 4th character of its client code.
+  const isUsdCase = (p: any) => String(p.client?.client_code ?? p.docket_number ?? "").charAt(3).toUpperCase() === "Y"
+  const raiseUsd = (p: any, type: "invoice" | "quote") => {
+    api.createUsdDraft(p.id, type)
+      .then((d) => router.visit(`/financial?tab=usd&usd=${d.id}&uin=${encodeURIComponent(d.invoice_uin)}`))
+      .catch((e: Error) => window.alert(e.message))
+  }
   const managerName       = (p: any) => p.manager?.name        ?? userName(p.assigned_manager_id);
   const partnerName       = (p: any) => p.partner?.name        ?? userName(p.assigned_partner_id);
   const patentEngineerName = (p: any) => p.patent_engineer?.name ?? userName(p.patent_engineer_id);

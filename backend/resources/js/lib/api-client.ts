@@ -1004,6 +1004,9 @@ export const api = {
     link.click()
     URL.revokeObjectURL(url)
   },
+  async createUsdDraft(projectId: number, type: 'invoice' | 'quote'): Promise<{ id: number; invoice_uin: string; from_quote: string | null }> {
+    return this.request(`/usd-billing/projects/${projectId}/draft`, { method: 'POST', body: JSON.stringify({ type }) })
+  },
   async emailUsdDocument(id: number): Promise<{ sent_to: string[] }> {
     return this.request(`/usd-billing/documents/${id}/send`, { method: 'POST', body: JSON.stringify({}) })
   },
