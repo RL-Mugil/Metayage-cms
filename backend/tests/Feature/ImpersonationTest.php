@@ -18,21 +18,29 @@ class ImpersonationTest extends TestCase
         return User::create(['name' => ucfirst($role).' '.$email, 'email' => $email, 'password' => bcrypt('password'), 'role' => $role, 'status' => $status]);
     }
 
-    public function test_super_admin_signs_in_as_staff_and_a_client_then_returns(): void
+    private function roundTrip(string $role, string $email): void
     {
         $admin = $this->user('super_admin', 'a@t.test');
-        foreach (['paralegal' => 'p@t.test', 'client' => 'c@t.test'] as $role => $email) {
-            $target = $this->user($role, $email);
-            $this->actingAs($admin)->post("/impersonate/{$target->id}")->assertRedirect('/');
-            $this->assertSame($target->id, session(Auth::guard('web')->getName()));
-            $this->assertSame($admin->id, session('impersonator_id'));
+        $target = $this->user($role, $email);
+        $this->actingAs($admin)->post("/impersonate/{$target->id}")->assertRedirect('/');
+        $this->assertSame($target->id, session(Auth::guard('web')->getName()));
+        $this->assertSame($admin->id, session('impersonator_id'));
 
-            $this->post('/impersonate/stop')->assertRedirect();
-            $this->assertSame($admin->id, session(Auth::guard('web')->getName()));
-            $this->assertNull(session('impersonator_id'));
-        }
-        $this->assertSame(2, AuditLog::where('action', 'impersonate_start')->count());
-        $this->assertSame(2, AuditLog::where('action', 'impersonate_stop')->where('user_id', $admin->id)->count());
+        $this->post('/impersonate/stop')->assertRedirect();
+        $this->assertSame($admin->id, session(Auth::guard('web')->getName()));
+        $this->assertNull(session('impersonator_id'));
+        $this->assertSame(1, AuditLog::where('action', 'impersonate_start')->where('user_id', $admin->id)->count());
+        $this->assertSame(1, AuditLog::where('action', 'impersonate_stop')->where('user_id', $admin->id)->count());
+    }
+
+    public function test_super_admin_signs_in_as_staff_and_returns(): void
+    {
+        $this->roundTrip('paralegal', 'p@t.test');
+    }
+
+    public function test_super_admin_signs_in_as_a_client_and_returns(): void
+    {
+        $this->roundTrip('client', 'c@t.test');
     }
 
     public function test_it_refuses_non_admins_super_admins_self_suspended_and_nested_starts(): void
@@ -62,7 +70,7 @@ class ImpersonationTest extends TestCase
         $this->assertSame($admin->id, $log->fresh()->metadata['impersonated_by']);
         $this->assertSame('v', $log->fresh()->metadata['k']);
 
-        $this->putJson('/api/settings/password', ['current_password' => 'password', 'password' => 'newpassword1', 'password_confirmation' => 'newpassword1'])->assertForbidden();
+        $this->withHeaders(['Referer' => 'http://localhost'])->putJson('/api/settings/password', ['current_password' => 'password', 'password' => 'newpassword1', 'password_confirmation' => 'newpassword1'])->assertForbidden();
     }
 
     public function test_stop_ends_the_session_if_the_admin_was_suspended_meanwhile(): void
