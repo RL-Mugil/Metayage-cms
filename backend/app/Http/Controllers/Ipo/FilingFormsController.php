@@ -47,7 +47,7 @@ class FilingFormsController extends Controller
             'foreign_applicant'  => $this->foreignApplicant($form),
             'agents'             => array_map(fn (array $a) => Form1DataBuilder::signatory($a), $form['agents']),
             'summary'            => $this->summary($form),
-            'missing'            => collect(FilingFormsRenderer::FORMS)->mapWithKeys(fn (string $name) => [$name => $this->missing($name, $form, $number, $date)])->all(),
+            'missing'            => collect(FilingFormsRenderer::FORMS)->filter(fn (string $name) => $project->isRenewal() === in_array($name, FilingFormsRenderer::RENEWAL_FORMS, true))->mapWithKeys(fn (string $name) => [$name => $this->missing($name, $form, $number, $date)])->all(),
         ]);
     }
 
