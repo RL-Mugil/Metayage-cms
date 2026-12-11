@@ -100,9 +100,9 @@ class RenewalStartRulesTest extends TestCase
             $app = $this->app($office, now()->subYears(1)->toDateString(), $office === 'TW' ? now()->subMonth()->toDateString() : null);
             DocketRules::generateCalendarRenewals($app->fresh(), $office);
             $this->assertSame([], $this->years($app));
-            \App\Models\Project::query()->delete();
-            PatentApplication::query()->delete();
-            Client::query()->delete();
+            foreach (['renewal_schedules', 'projects', 'patent_applications', 'clients'] as $table) {
+                \Illuminate\Support\Facades\DB::table($table)->delete();   // hard delete: the next office reuses the same client and project codes
+            }
         }
     }
 }
