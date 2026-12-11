@@ -1,3 +1,4 @@
+import { PaymentStateChip } from "@/components/case/renewal-deadlines-panel";
 import { Link } from "@inertiajs/react";
 import { useEffect, useState, type ReactNode } from "react";
 import { Loader2, ArrowUpRight, ChevronRight, Clock, X, CheckCircle2 } from "lucide-react";
@@ -21,6 +22,9 @@ export interface ActionItem {
   hard_deadline?: string | null;
   current_stage?: string | null;
   is_renewal: boolean;
+  renewal_label?: string | null;
+  payment_state?: string | null;
+  payment_state_label?: string | null;
   owner?: "client" | "internal" | null;
   /** Who acts next, in the reader's words: "you" (the client) or "us" (the firm). */
   waiting_on?: "you" | "us" | null;
@@ -188,7 +192,8 @@ export function ActionItemRow({ item, onRenewClick, expandedExtra }: {
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-mono text-xs font-semibold text-gold">{item.docket_number}</span>
-          {item.is_renewal && <Badge className="bg-red-500/15 text-red-600 border-red-500/30 text-[10px]">Renewal</Badge>}
+          {item.is_renewal && <Badge className="bg-red-500/15 text-red-600 border-red-500/30 text-[10px]">{item.renewal_label ?? "Renewal"}</Badge>}
+          {item.is_renewal && item.payment_state && <PaymentStateChip state={item.payment_state} label={item.payment_state_label ?? item.payment_state} />}
           {item.urgency && item.urgency !== "Normal" && (
             <Badge variant={urgencyBadgeVariant(item.urgency)} className="text-[10px]">{item.urgency}</Badge>
           )}

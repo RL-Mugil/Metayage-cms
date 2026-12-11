@@ -1,5 +1,6 @@
 import { CheckCircle2, Clock3, CircleDashed } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
+import { PaymentStateChip } from "@/components/case/renewal-deadlines-panel"
 import type { RenewalTracking, RenewalScheduleRow } from "@/types/matter-workspace"
 
 function fmt(value?: string | null): string {
@@ -29,7 +30,7 @@ export function RenewalTrackingPanel({ renewal }: { renewal: RenewalTracking }) 
       <div className="glass rounded-2xl p-4">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Next renewal</p>
+            <p className="flex items-center gap-2 text-[11px] uppercase tracking-wide text-muted-foreground">Next renewal{next && <PaymentStateChip state={next.payment_state} label={next.payment_state_label} />}{next?.due_date_locked && <span className="rounded bg-gold/20 px-1 text-[10px] normal-case text-gold">manual date</span>}</p>
             {next ? (
               <>
                 <p className={`mt-1 text-2xl font-semibold ${next.days !== null && next.days < 0 ? "text-destructive" : ""}`}>{fmt(next.due_date)}</p>
@@ -76,10 +77,10 @@ export function RenewalTrackingPanel({ renewal }: { renewal: RenewalTracking }) 
                     <td className="px-3 py-2 text-xs text-muted-foreground">{row.estimate ? money(row.estimate.amount, row.estimate.currency) : "—"}</td>
                     <td className="px-3 py-2">
                       {row.status === "Paid"
-                        ? <Badge variant="default" className="gap-1 text-[10px]"><CheckCircle2 className="h-3 w-3" />Paid {fmt(row.paid_at)}</Badge>
+                        ? <Badge variant="default" className="gap-1 text-[10px]"><CheckCircle2 className="h-3 w-3" />Paid {fmt(row.paid_at)}{row.payment?.reference ? ` · ${row.payment.reference}` : ""}</Badge>
                         : overdue
                           ? <Badge variant="destructive" className="gap-1 text-[10px]"><Clock3 className="h-3 w-3" />Overdue</Badge>
-                          : <Badge variant="secondary" className="gap-1 text-[10px]"><CircleDashed className="h-3 w-3" />{row.status}</Badge>}
+                          : <PaymentStateChip state={row.payment_state} label={row.payment_state_label} />}
                     </td>
                   </tr>
                 )

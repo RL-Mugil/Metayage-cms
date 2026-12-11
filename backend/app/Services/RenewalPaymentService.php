@@ -58,9 +58,7 @@ class RenewalPaymentService
                     ['patent_application_id' => $app->id, 'renewal_year' => $year],
                     ['due_date' => $due, 'status' => 'Unpaid']
                 );
-                if ($row->status === 'Unpaid' && ! $row->due_date->isSameDay($due)) {
-                    $row->update(['due_date' => $due]);
-                }
+                $row->applyCalculated(['due_date' => $due]);
             }
 
             $this->advanceRenewalStages($target, $paidThroughYear, $paidDate);
@@ -194,6 +192,12 @@ class RenewalPaymentService
      * Completed with the real payment date; the next one (if any) becomes the active
      * "In Progress" stage, matching this app's existing stage-advancement convention.
      */
+    public function advanceStagesTo(Project $target, int $paidThroughYear, Carbon $paidDate): void
+    {
+        $target->loadMissing('stages');
+        $this->advanceRenewalStages($target, $paidThroughYear, $paidDate);
+    }
+
     private function advanceRenewalStages(Project $target, int $paidThroughYear, Carbon $paidDate): void
     {
         $completedThroughIndex = $paidThroughYear - 2;

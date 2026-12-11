@@ -410,7 +410,6 @@ class RenewalActionController extends Controller
         DB::transaction(function () use ($invoice, $user) {
             $confirmedAt = now();
             $invoice->update(['payment_status' => 'Confirmed', 'payment_confirmed_at' => $confirmedAt]);
-            $invoice->renewalSchedules()->update(['status' => 'Paid', 'paid_at' => $confirmedAt]);
 
             // The receipt is a register payment, so the ledger, collections and quote-first rule see it.
             $rate = (float) ($invoice->exchange_rate ?? 1) ?: 1.0;
@@ -423,6 +422,14 @@ class RenewalActionController extends Controller
                 $invoice->update(['balance_due' => 0]);
             }
             \App\Services\ClientLedgerSync::queue((int) $invoice->client_id);
+
+            // Each covered year is recorded paid through the shared service: payment fields, docket event,
+            // renewal stages, audit entry and the dashboard cache, the same as a staff-recorded payment.
+            $schedules = app(\App\Services\RenewalScheduleService::class);
+            foreach ($invoice->renewalSchedules()->where('status', 'Unpaid')->get() as $schedule) {
+                $schedules->markPaid($schedule, ['paid_date' => $confirmedAt->toDateString(), 'reference' => 'Invoice '.$invoice->invoice_uin],
+                    $user, request()->ip(), request()->userAgent());
+            }
 
             AuditLog::create([
                 'user_id' => $user->id, 'action' => 'renewal_payment_confirmed',

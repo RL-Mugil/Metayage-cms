@@ -556,10 +556,8 @@ class DocketRules
                     ['patent_application_id' => $app->id, 'renewal_year' => $fee['renewal_year']],
                     $values + ['status' => 'Unpaid']
                 );
-                // Re-running refreshes dates but never touches Paid/Waived rows.
-                if ($row->status === 'Unpaid' && ! $row->due_date->isSameDay($fee['due'])) {
-                    $row->update($values);
-                }
+                // Re-running refreshes dates but never touches Paid/Waived rows or a due date set by hand.
+                $row->applyCalculated($values);
             }
 
             return;
@@ -584,10 +582,8 @@ class DocketRules
                 ['patent_application_id' => $app->id, 'renewal_year' => $year],
                 ['due_date' => $due, 'grace_ends_on' => $due->copy()->addMonthsNoOverflow(6), 'status' => 'Unpaid']
             );
-            // Re-running the generator refreshes dates but never touches Paid/Waived rows
-            if ($row->status === 'Unpaid' && !$row->due_date->isSameDay($due)) {
-                $row->update(['due_date' => $due, 'grace_ends_on' => $due->copy()->addMonthsNoOverflow(6)]);
-            }
+            // Re-running the generator refreshes dates but never touches Paid/Waived rows or a due date set by hand
+            $row->applyCalculated(['due_date' => $due, 'grace_ends_on' => $due->copy()->addMonthsNoOverflow(6)]);
         }
     }
 
@@ -621,9 +617,7 @@ class DocketRules
                 'window_opens_on' => $due->copy()->subMonthsNoOverflow((int) ($cal['early_months'] ?? 3)),
                 'grace_ends_on' => isset($cal['grace_months']) ? $due->copy()->addMonthsNoOverflow((int) $cal['grace_months']) : null];
             $row = RenewalSchedule::firstOrCreate(['patent_application_id' => $app->id, 'renewal_year' => $n], $values + ['status' => 'Unpaid']);
-            if ($row->status === 'Unpaid' && ! $row->due_date->isSameDay($due)) {
-                $row->update($values);
-            }
+            $row->applyCalculated($values);
         }
     }
 

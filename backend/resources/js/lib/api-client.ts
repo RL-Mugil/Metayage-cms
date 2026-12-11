@@ -1052,6 +1052,25 @@ export const api = {
   async getFilingPrefill(projectId: number | string): Promise<FilingPrefill> {
     return this.request(`/projects/${projectId}/ipo-forms/filing`)
   },
+  // ── Renewal fee rows: manual due date, payment, instruction ─────────────────
+  async setRenewalDueDate(id: number, due_date: string, reason: string): Promise<unknown> {
+    return this.request(`/docket/renewals/${id}/due-date`, { method: 'PATCH', body: JSON.stringify({ due_date, reason }) })
+  },
+  async unlockRenewalDueDate(id: number): Promise<unknown> {
+    return this.request(`/docket/renewals/${id}/unlock`, { method: 'POST' })
+  },
+  async markRenewalPaid(id: number, data: { paid_date: string; amount?: number | null; currency?: string | null; govt_fee?: number | null; professional_fee?: number | null; reference?: string | null; notes?: string | null }): Promise<unknown> {
+    return this.request(`/docket/renewals/${id}/paid`, { method: 'POST', body: JSON.stringify(data) })
+  },
+  async markRenewalUnpaid(id: number, reason: string): Promise<unknown> {
+    return this.request(`/docket/renewals/${id}/unpaid`, { method: 'POST', body: JSON.stringify({ reason }) })
+  },
+  async recordRenewalDecision(id: number, decision: 'renew' | 'lapse' | 'ask', note?: string | null): Promise<unknown> {
+    return this.request(`/docket/renewals/${id}/decision`, { method: 'POST', body: JSON.stringify({ decision, note: note || null }) })
+  },
+  async bulkMarkRenewalsPaid(items: Array<{ id: number; paid_date: string; reference?: string | null }>): Promise<{ paid: number }> {
+    return this.request('/renewals/bulk-paid', { method: 'POST', body: JSON.stringify({ items }) })
+  },
   async generateFilingForm(projectId: number | string, form: FilingFormName, options: FilingOptions): Promise<void> {
     return downloadIpoForm(`/projects/${projectId}/ipo-forms/${form}/generate`, options, `${form}.docx`)
   },

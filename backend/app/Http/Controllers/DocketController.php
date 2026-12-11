@@ -11,6 +11,7 @@ use App\Models\RenewalSchedule;
 use App\Models\User;
 use App\Services\InventionFamilyService;
 use App\Services\RenewalPaymentService;
+use App\Services\RenewalScheduleService;
 use App\Support\DocketRules;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -396,10 +397,24 @@ class DocketController extends Controller
         $this->authorize('update', $project);
         abort_unless($project->patentApplication, 422, 'This case has no linked patent application yet — set an application number first.');
 
-        $renewal = \App\Models\RenewalSchedule::updateOrCreate(
-            ['patent_application_id' => $project->patentApplication->id, 'renewal_year' => $validated['renewal_year']],
-            ['due_date' => $validated['due_date'], 'status' => 'Unpaid']
-        );
+        // A year that already exists keeps its status, payment and dates unless it is re-dated through
+        // setDueDate (which also locks it); only a missing year is created here, as a hand-entered row.
+        $existing = \App\Models\RenewalSchedule::where('patent_application_id', $project->patentApplication->id)
+            ->where('renewal_year', $validated['renewal_year'])->first();
+        if ($existing) {
+            $renewal = app(RenewalScheduleService::class)->setDueDate($existing, Carbon::parse($validated['due_date']),
+                'Re-dated from Add renewal year', $request->user(), $request->ip(), $request->userAgent());
+
+            return response()->json($renewal);
+        }
+        $renewal = \App\Models\RenewalSchedule::create([
+            'patent_application_id' => $project->patentApplication->id, 'renewal_year' => $validated['renewal_year'],
+            'due_date' => $validated['due_date'], 'computed_due_date' => $validated['due_date'], 'status' => 'Unpaid',
+            'due_date_locked' => true, 'due_date_source' => 'manual',
+        ]);
+        AuditLog::create(['user_id' => $request->user()->id, 'action' => 'renewal_year_added', 'subject_type' => 'Project', 'subject_id' => $project->id,
+            'metadata' => ['renewal_year' => $renewal->renewal_year, 'due_date' => $validated['due_date']], 'ip_address' => $request->ip(), 'user_agent' => $request->userAgent()]);
+        \Illuminate\Support\Facades\Cache::increment('dashboard_v');
 
         return response()->json($renewal, 201);
     }
@@ -413,16 +428,73 @@ class DocketController extends Controller
             'status' => 'required|string|in:Unpaid,Paid,Waived,Lapsed',
         ]);
 
-        $renewal = \App\Models\RenewalSchedule::with('application.projects')->findOrFail($renewalId);
-        $project = $renewal->application?->projects->first();
-        abort_unless($project, 404);
-        $this->authorize('update', $project);
-        $renewal->update([
-            'status'  => $validated['status'],
-            'paid_at' => $validated['status'] === 'Paid' ? now() : null,
-        ]);
+        $renewal = $this->authorizedRenewal($renewalId);
+        $service = app(RenewalScheduleService::class);
+        if ($validated['status'] === 'Paid') {
+            return response()->json($service->markPaid($renewal, ['paid_date' => now()->toDateString()], $request->user(), $request->ip(), $request->userAgent()));
+        }
+        if ($renewal->status === 'Paid' && $validated['status'] === 'Unpaid') {
+            return response()->json($service->markUnpaid($renewal, 'Toggled back to unpaid', $request->user(), $request->ip(), $request->userAgent()));
+        }
+        $renewal->update(['status' => $validated['status']]);
+        \Illuminate\Support\Facades\Cache::increment('dashboard_v');
 
         return response()->json($renewal);
+    }
+
+    /** The renewal row, once the user is allowed to update the engagement it belongs to (the REN/RNF project first). */
+    private function authorizedRenewal($renewalId): RenewalSchedule
+    {
+        $renewal = RenewalSchedule::with('application.projects')->findOrFail($renewalId);
+        $projects = $renewal->application?->projects ?? collect();
+        $project = $projects->first(fn (Project $p) => $p->isRenewal() || strtoupper((string) $p->service_code) === 'MFE') ?? $projects->first();
+        abort_unless($project, 404);
+        $this->authorize('update', $project);
+
+        return $renewal;
+    }
+
+    public function setRenewalDueDate(Request $request, $renewalId)
+    {
+        $v = $request->validate(['due_date' => 'required|date', 'reason' => 'required|string|min:3|max:500']);
+        $renewal = $this->authorizedRenewal($renewalId);
+
+        return response()->json(app(RenewalScheduleService::class)->setDueDate($renewal, Carbon::parse($v['due_date']), $v['reason'], $request->user(), $request->ip(), $request->userAgent()));
+    }
+
+    public function unlockRenewalDueDate(Request $request, $renewalId)
+    {
+        $renewal = $this->authorizedRenewal($renewalId);
+
+        return response()->json(app(RenewalScheduleService::class)->unlock($renewal, $request->user(), $request->ip(), $request->userAgent()));
+    }
+
+    public function markRenewalPaid(Request $request, $renewalId)
+    {
+        $v = $request->validate([
+            'paid_date' => 'required|date|before_or_equal:today', 'amount' => 'nullable|numeric|min:0', 'currency' => 'nullable|string|size:3',
+            'govt_fee' => 'nullable|numeric|min:0', 'professional_fee' => 'nullable|numeric|min:0',
+            'reference' => 'nullable|string|max:120', 'notes' => 'nullable|string|max:2000',
+        ]);
+        $renewal = $this->authorizedRenewal($renewalId);
+
+        return response()->json(app(RenewalScheduleService::class)->markPaid($renewal, $v, $request->user(), $request->ip(), $request->userAgent()));
+    }
+
+    public function markRenewalUnpaid(Request $request, $renewalId)
+    {
+        $v = $request->validate(['reason' => 'required|string|min:3|max:500']);
+        $renewal = $this->authorizedRenewal($renewalId);
+
+        return response()->json(app(RenewalScheduleService::class)->markUnpaid($renewal, $v['reason'], $request->user(), $request->ip(), $request->userAgent()));
+    }
+
+    public function recordRenewalDecision(Request $request, $renewalId)
+    {
+        $v = $request->validate(['decision' => 'required|in:renew,lapse,ask', 'note' => 'nullable|string|max:2000']);
+        $renewal = $this->authorizedRenewal($renewalId);
+
+        return response()->json(app(RenewalScheduleService::class)->recordDecision($renewal, $v['decision'], $v['note'] ?? null, $request->user(), $request->ip(), $request->userAgent()));
     }
 
     /**

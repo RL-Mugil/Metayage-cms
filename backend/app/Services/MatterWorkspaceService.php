@@ -244,12 +244,20 @@ class MatterWorkspaceService
     {
         $application = $project->patentApplication;
         $today = now()->startOfDay();
+        $application?->loadMissing('renewals.invoice', 'renewals.decision');
         $rows = ($application?->renewals ?? collect())->sortBy(fn ($r) => [$r->due_date?->toDateString() ?? '9999', $r->id])->values();
         $jurisdiction = (string) ($project->patent_office_code ?: $application?->jurisdiction ?: 'IN');
 
-        $schedule = $rows->map(function ($r) use ($today, $jurisdiction) {
-            $unpaid = $r->status !== 'Paid';
+        // Fee amounts come from Settings (system_settings.renewal_late_fees) and are never hard-coded here.
+        $rawFees = \Illuminate\Support\Facades\DB::table('system_settings')->where('key', 'renewal_late_fees')->value('value');
+        $fees = $rawFees ? (json_decode($rawFees, true) ?: []) : [];
+        $isIndia = strtoupper($jurisdiction) === 'IN';
 
+        $schedule = $rows->map(function ($r) use ($today, $jurisdiction, $fees, $isIndia) {
+            $unpaid = $r->status !== 'Paid';
+            $state = \App\Support\RenewalPaymentState::for($r);
+            $monthsLate = $unpaid && $r->due_date && $r->due_date->lt($today) ? (int) ceil($r->due_date->diffInDays($today) / 30) : 0;
+            $graceEnds = $r->grace_ends_on ?? ($isIndia ? $r->due_date?->copy()->addMonthsNoOverflow(6) : null);
             return [
                 'id' => $r->id,
                 'year' => $r->renewal_year,
@@ -258,6 +266,25 @@ class MatterWorkspaceService
                 'window_opens_on' => $r->window_opens_on?->toDateString(),
                 'grace_ends_on' => $r->grace_ends_on?->toDateString(),
                 'status' => $r->status,
+                'payment_state' => $state,
+                'payment_state_label' => \App\Support\RenewalPaymentState::label($state),
+                'due_date_locked' => (bool) $r->due_date_locked,
+                'computed_due_date' => $r->computed_due_date?->toDateString(),
+                'decision' => $r->decision ? ['decision' => $r->decision->decision, 'note' => $r->decision->note, 'at' => $r->decision->updated_at?->toDateString()] : null,
+                'payment' => $r->status === 'Paid' ? [
+                    'amount' => $r->paid_amount, 'currency' => $r->paid_currency, 'govt_fee' => $r->paid_govt_fee,
+                    'professional_fee' => $r->paid_professional_fee, 'reference' => $r->payment_reference, 'notes' => $r->payment_notes,
+                    'recorded' => $r->paid_by_id !== null || $r->paid_amount !== null || $r->payment_reference !== null,
+                ] : null,
+                // India Rule 80(1A): up to 6 months more on a Form 4 request, charged per month of delay; then restoration (Form 15).
+                'late' => $isIndia && $unpaid && $r->due_date ? [
+                    'months_late' => $monthsLate,
+                    'extension_ends_on' => $graceEnds?->toDateString(),
+                    'in_extension' => $monthsLate > 0 && $graceEnds && $today->lte($graceEnds),
+                    'ceased' => $graceEnds && $today->gt($graceEnds),
+                    'restoration_ends_on' => $graceEnds?->copy()->addMonthsNoOverflow(12)->toDateString(),
+                    'monthly_fee' => $fees['extension_monthly'] ?? null,
+                ] : null,
                 'paid_at' => $r->paid_at?->toDateString(),
                 'days' => $unpaid && $r->due_date ? (int) $today->diffInDays($r->due_date, false) : null,
                 'estimate' => $unpaid ? RenewalOutlook::estimate($jurisdiction, (int) $r->renewal_year, $r->isUsMaintenance()) : null,
@@ -271,6 +298,10 @@ class MatterWorkspaceService
 
         return [
             'schedule' => $schedule,
+            'is_india' => $isIndia,
+            'awaiting_client' => $schedule->where('status', '!=', 'Paid')->filter(fn ($r) => in_array($r['payment_state'], \App\Support\RenewalPaymentState::AWAITING_CLIENT, true))->count(),
+            'due_30' => $schedule->where('status', '!=', 'Paid')->filter(fn ($r) => $r['days'] !== null && $r['days'] >= 0 && $r['days'] <= 30)->count(),
+            'due_90' => $schedule->where('status', '!=', 'Paid')->filter(fn ($r) => $r['days'] !== null && $r['days'] >= 0 && $r['days'] <= 90)->count(),
             'paid' => $schedule->where('status', 'Paid')->count(),
             'total' => $schedule->count(),
             'overdue' => $unpaid->filter(fn ($r) => $r['days'] !== null && $r['days'] < 0)->count(),

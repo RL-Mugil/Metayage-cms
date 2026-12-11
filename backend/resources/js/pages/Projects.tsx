@@ -13,10 +13,11 @@ import {
   ChevronLeft, ChevronRight, ArrowUpDown, ArrowUp, ArrowDown,
   Upload, FileSpreadsheet, CheckCircle, FileText, Scroll,
   ExternalLink, Calendar, Clock, ReceiptText, BookOpen,
-  ArrowUpCircle, Link2, GitMerge,
+  ArrowUpCircle, Link2, GitMerge, CalendarDays,
 } from "lucide-react";
 import AppLayout from "@/layouts/AppLayout";
 import { PageHeader } from "@/components/page-header";
+import { PaymentStateChip } from "@/components/case/renewal-deadlines-panel";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -570,7 +571,7 @@ interface KpiDef {
 const KPI_COLORS: Record<string, string> = {
   total: "#d4a017", open: "#3b82f6", in_progress: "#6366f1", on_hold: "#eab308",
   overdue: "#ef4444", granted: "#22c55e", completed: "#10b981", closed: "#94a3b8",
-  due_30: "#f97316", due_90: "#f59e0b",
+  due_30: "#f97316", due_90: "#f59e0b", awaiting_client: "#3b82f6",
 };
 
 // Renewal tracking: the deadline is the next unpaid renewal fee, so the cards count renewals by it.
@@ -579,6 +580,7 @@ const RENEWAL_KPI_DEFS: KpiDef[] = [
   { label: "Overdue",        key: "overdue",   color: "text-destructive",      filterParams: { overdue: "1" } },
   { label: "Due in 30 days", key: "due_30",    color: "text-orange-500",       filterParams: { due_within: "30" } },
   { label: "Due in 90 days", key: "due_90",    color: "text-amber-500",        filterParams: { due_within: "90" } },
+  { label: "Awaiting client", key: "awaiting_client", color: "text-blue-500",   filterParams: { payment_state: "quote_sent,invoiced" } },
   { label: "Open",           key: "open",      color: "text-blue-500",         filterParams: { status: "Open" } },
   { label: "Completed",      key: "completed", color: "text-emerald-600",      filterParams: { status: "Completed" } },
   { label: "Closed",         key: "closed",    color: "text-muted-foreground", filterParams: { status: "Closed" } },
@@ -833,6 +835,7 @@ export default function Projects({ section = 'projects' }: { section?: 'projects
   const [deleting, setDeleting]  = useState(false);
   const [delErr, setDelErr]      = useState("");
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [bulkPaidDate, setBulkPaidDate] = useState("");
   const [bulkAction, setBulkAction]   = useState("");
 
   const [detailId, setDetailId] = useState<number | null>(null);
@@ -1048,6 +1051,10 @@ export default function Projects({ section = 'projects' }: { section?: 'projects
           <Badge variant="secondary" className="text-[10px] whitespace-nowrap cursor-pointer hover:bg-gold/20 hover:text-gold transition-colors">{stage}</Badge>
         </button>);
     } },
+    ...(isRenewals ? [{
+      key: "payment_state", header: "Payment",
+      render: (p: any) => p.payment_state ? <PaymentStateChip state={p.payment_state} label={p.payment_state_label} /> : <span className="text-xs text-muted-foreground">—</span>,
+    } satisfies Column<any>] : []),
     { key: "hard_deadline", header: isRenewals ? "Next Renewal Due" : "Deadline", sortKey: "hard_deadline", className: "text-xs font-mono whitespace-nowrap", render: (p) => isRenewals ? (
       p.next_renewal_due ? (
         <div>
@@ -1457,6 +1464,12 @@ export default function Projects({ section = 'projects' }: { section?: 'projects
               {exporting ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Download className="h-4 w-4 mr-2" />}
               Export CSV
             </Button>
+            {isRenewals && (
+              <>
+                <Button variant="outline" asChild><a href="/api/renewals/export?format=csv&days=180"><Download className="h-4 w-4 mr-2" />Due dates CSV</a></Button>
+                <Button variant="outline" asChild><a href="/api/renewals/export?format=ics&days=180"><CalendarDays className="h-4 w-4 mr-2" />Calendar (ICS)</a></Button>
+              </>
+            )}
             {canBulkImport && (
               <Button variant="outline" onClick={() => {
                 setShowImport(true); setImportClientId(""); setImportClientSearch("");
@@ -3142,6 +3155,7 @@ export default function Projects({ section = 'projects' }: { section?: 'projects
           <select className="h-8 rounded-md border border-border bg-background px-2 text-xs focus:outline-none focus:ring-1 focus:ring-gold"
             value={bulkAction} onChange={(e) => setBulkAction(e.target.value)}>
             <option value="">Choose action…</option>
+            {isRenewals && <option value="renewal_paid">Mark next renewal paid</option>}
             <option value="status:In Progress">Set In Progress</option>
             <option value="status:On Hold">Set On Hold</option>
             <option value="status:Completed">Set Completed</option>
@@ -3149,10 +3163,24 @@ export default function Projects({ section = 'projects' }: { section?: 'projects
             <option value="notify">Notify Managers</option>
             <option value="delete">Delete</option>
           </select>
+          {bulkAction === "renewal_paid" && (
+            <input type="date" className="h-8 rounded-md border border-border bg-background px-2 text-xs" value={bulkPaidDate} max={new Date().toISOString().slice(0, 10)}
+              onChange={(e) => setBulkPaidDate(e.target.value)} aria-label="Payment date" />
+          )}
           <Button size="sm" className="h-8 bg-gold hover:bg-gold/90 text-black text-xs"
-            disabled={!bulkAction}
+            disabled={!bulkAction || (bulkAction === "renewal_paid" && !bulkPaidDate)}
             onClick={async () => {
               if (!bulkAction) return;
+              if (bulkAction === "renewal_paid") {
+                const items = projects.filter((p) => selectedIds.includes(p.id) && p.next_renewal_id).map((p) => ({ id: p.next_renewal_id as number, paid_date: bulkPaidDate }));
+                if (items.length === 0) { alert("None of the selected renewals has an unpaid fee."); return; }
+                if (!confirm(`Record ${items.length} renewal fee(s) as paid on ${bulkPaidDate}?`)) return;
+                try {
+                  await api.bulkMarkRenewalsPaid(items);
+                  setSelectedIds([]); setBulkAction(""); loadProjects(roleFilter);
+                } catch (e: any) { alert(e.message ?? "Bulk payment failed. Nothing was saved."); }
+                return;
+              }
               const [action, value] = bulkAction.split(":");
               const body: any = { entity: "projects", ids: selectedIds, action };
               if (action === "status") body.params = { status: value };

@@ -441,7 +441,7 @@ class DocketTrakReconciler
                     return 'The renewal base changed in the portal after the preview.';
                 }
                 $app->update(['renewal_base_date' => $it['after']]);
-                RenewalSchedule::where('patent_application_id', $app->id)->where('status', 'Unpaid')->whereDate('due_date', '>=', Carbon::today())->delete();
+                RenewalSchedule::where('patent_application_id', $app->id)->where('status', 'Unpaid')->where('due_date_locked', false)->whereDate('due_date', '>=', Carbon::today())->delete();
                 DocketRules::generateCalendarRenewals($app->fresh(), $office);
 
                 return null;

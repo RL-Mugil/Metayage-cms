@@ -186,7 +186,8 @@ class DashboardController extends Controller
         // $activeMattersQuery itself stays unfiltered: it also feeds the action feed and
         // deadline risk, where renewal engagements still belong.
         $activeRenewalsQuery = (clone $activeMattersQuery)->renewals();
-        [$activeMattersCount, $inactiveMattersCount, $clientsCount, $tasksCount, $grantedMattersCount, $renewalsCount] = Cache::remember($cacheKey, 300, function () use ($activeMattersQuery, $inactiveMattersQuery, $clientsQuery, $tasksQuery, $grantedMattersQuery, $activeRenewalsQuery) {
+        $awaitingRenewalsQuery = clone $activeRenewalsQuery;
+        [$activeMattersCount, $inactiveMattersCount, $clientsCount, $tasksCount, $grantedMattersCount, $renewalsCount, $awaitingRenewals] = Cache::remember($cacheKey, 300, function () use ($activeMattersQuery, $inactiveMattersQuery, $clientsQuery, $tasksQuery, $grantedMattersQuery, $activeRenewalsQuery, $awaitingRenewalsQuery) {
             return [
                 (clone $activeMattersQuery)->excludingRenewals()->count(),
                 (clone $inactiveMattersQuery)->excludingRenewals()->count(),
@@ -194,6 +195,10 @@ class DashboardController extends Controller
                 $tasksQuery->count(),
                 (clone $grantedMattersQuery)->excludingRenewals()->count(),
                 $activeRenewalsQuery->count(),
+                // Renewals waiting on the client (quote sent or invoice raised), counted apart from overdue ones.
+                \App\Models\RenewalSchedule::whereIn('patent_application_id', $awaitingRenewalsQuery->whereNotNull('patent_application_id')->pluck('patent_application_id'))
+                    ->where('status', 'Unpaid')->with(['invoice', 'decision'])->get()->unique('patent_application_id')
+                    ->filter(fn ($r) => in_array(\App\Support\RenewalPaymentState::for($r), \App\Support\RenewalPaymentState::AWAITING_CLIENT, true))->count(),
             ];
         });
 
@@ -342,6 +347,7 @@ class DashboardController extends Controller
                 'inactive_matters'      => $inactiveMattersCount,
                 'granted_matters'       => $grantedMattersCount,
                 'active_renewals'       => $renewalsCount,
+                'renewals_awaiting_client' => $awaitingRenewals,
                 'clients'               => $clientsCount,
                 'pending_tasks'         => $tasksCount,
                 'wip_balance'           => $wipAmount,

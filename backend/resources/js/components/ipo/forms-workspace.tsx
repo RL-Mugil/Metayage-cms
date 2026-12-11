@@ -6,14 +6,23 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { api } from "@/lib/api-client"
 import { Form1Panel } from "@/components/ipo/form1-panel"
-import { FilingForms } from "@/components/ipo/filing-forms"
+import { FilingForms, type RenewalFormsGate } from "@/components/ipo/filing-forms"
 import { FormCard } from "@/components/ipo/form-card"
 import type { Form1Prefill } from "@/types/ipo-forms"
 
 type Specification = "provisional" | "complete"
 
 /** The case's Forms tab: one card per IPO form, each with a short description and Generate. */
-export function FormsWorkspace({ projectId, serviceCode }: { projectId: number; serviceCode?: string | null }) {
+export function FormsWorkspace({ projectId, serviceCode, renewal }: { projectId: number; serviceCode?: string | null; renewal?: RenewalFormsGate | null }) {
+  // A renewal matter has no filing forms: only Form 4 (extension) and Form 15 (restoration), when they apply.
+  if (renewal !== undefined) {
+    return (
+      <div className="mx-auto max-w-4xl space-y-3">
+        <p className="text-xs text-muted-foreground">Forms for this renewal. Each opens once it applies: Form 4 after a renewal fee is overdue, Form 15 after the 6-month extension has ended.</p>
+        <FilingForms projectId={projectId} renewal={renewal ?? { due_date: null, days: null, extension_ends_on: null, ceased: false, label: null }} />
+      </div>
+    )
+  }
   return (
     <div className="mx-auto max-w-4xl space-y-3">
       <p className="text-xs text-muted-foreground">

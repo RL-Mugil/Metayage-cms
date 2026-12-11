@@ -155,6 +155,9 @@ class ActionItemService
         $owner = in_array($gate['owner'] ?? null, ['client', 'internal'], true) ? $gate['owner'] : $this->ownerFor($stageName, $svcCode, $isRenewal);
         $service = \App\Support\ServiceExplainer::for($svcCode, $p->patent_office_code) ?? \App\Support\ServiceExplainer::fromDocket($p->docket_number);
 
+        // A renewal's deadline is its next unpaid renewal fee, never the matter's own deadline.
+        $renewal = $isRenewal ? $this->nextRenewal($p) : null;
+
         return [
             'id' => $p->id,
             'client_id' => $p->client_id,
@@ -165,10 +168,13 @@ class ActionItemService
             'current_stage' => $stage?->stage_name ?? null,
             'service_code' => $p->service_code ?? null,
             'urgency' => $p->urgency,
-            'hard_deadline' => $p->hard_deadline,
+            'hard_deadline' => $isRenewal ? $renewal?->due_date?->toDateString() : $p->hard_deadline,
             'patent_office_code' => $p->patent_office_code,
             'pending_action' => $pendingAction,
             'is_renewal' => $isRenewal,
+            'renewal_label' => $renewal?->display_label,
+            'payment_state' => $renewal ? \App\Support\RenewalPaymentState::for($renewal) : null,
+            'payment_state_label' => $renewal ? \App\Support\RenewalPaymentState::label(\App\Support\RenewalPaymentState::for($renewal)) : null,
             'owner' => $owner,
             // Who has to act next, in the words each side reads: 'you' (the client) or 'us' (the firm).
             'waiting_on' => $owner === 'client' ? 'you' : 'us',
@@ -201,15 +207,44 @@ class ActionItemService
         return $this->ownerFor($stageName, $svcCode, $isRenewal);
     }
 
+    /** @var array<int, \App\Models\RenewalSchedule|null> next unpaid renewal per application, for this request */
+    private array $nextRenewals = [];
+
+    /** The renewal case's next unpaid renewal fee with its quote / invoice and the client's instruction. */
+    private function nextRenewal(Project $p): ?\App\Models\RenewalSchedule
+    {
+        $appId = $p->patent_application_id;
+        if (! $appId) {
+            return null;
+        }
+        if (! array_key_exists($appId, $this->nextRenewals)) {
+            $this->nextRenewals[$appId] = \App\Models\RenewalSchedule::where('patent_application_id', $appId)->where('status', 'Unpaid')
+                ->with(['invoice', 'decision'])->orderBy('due_date')->orderBy('id')->first();
+        }
+
+        return $this->nextRenewals[$appId];
+    }
+
     /** One plain sentence a client understands: where the case is and who acts next. */
     public function plainStatus(Project $p, string $stageName, string $pendingAction, bool $isRenewal, ?string $owner, ?string $service = null): string
     {
-        $due = $p->hard_deadline ? ' (due '.\Carbon\Carbon::parse($p->hard_deadline)->format('j M Y').')' : '';
         $action = lcfirst(trim($pendingAction));
         $for = $service ? ' for '.lcfirst($service) : '';
         if ($isRenewal) {
-            return "The renewal fee is due{$due}. Approve it to keep the patent in force.";
+            $renewal = $this->nextRenewal($p);
+            $rDue = $renewal?->due_date ? ' (due '.$renewal->due_date->format('j M Y').')' : '';
+            $state = $renewal ? \App\Support\RenewalPaymentState::for($renewal) : 'not_raised';
+
+            return match ($state) {
+                'quote_sent' => "The renewal fee quote{$rDue} is with you. Approve it to keep the patent in force.",
+                'client_approved' => "You approved the renewal{$rDue}. We are raising the invoice.",
+                'invoiced' => "The renewal invoice{$rDue} is waiting for your payment.",
+                'payment_received' => "Your payment is received{$rDue}. We are paying the fee to the patent office.",
+                'lapse' => "You asked us to let this renewal lapse{$rDue}.",
+                default => $renewal ? "The renewal fee is due{$rDue}. Approve it to keep the patent in force." : 'No renewal fee is scheduled yet.',
+            };
         }
+        $due = $p->hard_deadline ? ' (due '.\Carbon\Carbon::parse($p->hard_deadline)->format('j M Y').')' : '';
         if ($owner === 'client') {
             return "Waiting for you{$for}: {$action}{$due}. We continue as soon as we hear from you.";
         }

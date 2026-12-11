@@ -20,6 +20,7 @@ import { isTrademarkCode } from "@/types/trademark"
 import { api } from "@/lib/api-client"
 import { CaseInsightsPanel } from "@/components/case/case-insights-panel"
 import { RenewalTrackingPanel } from "@/components/case/renewal-tracking-panel"
+import { RenewalDeadlinesPanel } from "@/components/case/renewal-deadlines-panel"
 import { ShowcaseEditor } from "@/components/case/showcase-editor"
 import { useVocabulary } from "@/lib/vocabulary"
 import type {
@@ -143,7 +144,7 @@ export function MatterWorkspace({ data, projectId, tab, onTabChange, onReload }:
             {visibleTabs.map(({ id, label, icon: Icon }) => (
               <button key={id} onClick={() => { if (id === "discussion") setChatSeen(true); onTabChange(id) }} className={`flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-all ${tab === id ? "bg-background text-foreground shadow-3d ring-1 ring-gold/40" : "text-muted-foreground hover:text-foreground"}`}>
                 <Icon className="h-3.5 w-3.5" />{label}
-                {id === "deadlines" && summary.overdue > 0 && <span className="rounded bg-destructive px-1.5 py-0.5 text-[10px] text-destructive-foreground">{summary.overdue}</span>}
+                {id === "deadlines" && (isRenewalProject && data.renewal ? data.renewal.overdue : summary.overdue) > 0 && <span className="rounded bg-destructive px-1.5 py-0.5 text-[10px] text-destructive-foreground">{isRenewalProject && data.renewal ? data.renewal.overdue : summary.overdue}</span>}
                 {id === "discussion" && chatUnread > 0 && <span className="rounded-full bg-gold px-1.5 py-0.5 text-[10px] font-semibold text-black">{chatUnread}</span>}
               </button>
             ))}
@@ -180,7 +181,7 @@ export function MatterWorkspace({ data, projectId, tab, onTabChange, onReload }:
 
             <TrademarkMarkPanel projectId={projectId} serviceCode={project.service_code} />
 
-            {application && (
+            {application && !isRenewalProject && (
               <section>
                 <IpoStatusPanel
                   projectId={projectId}
@@ -233,7 +234,7 @@ export function MatterWorkspace({ data, projectId, tab, onTabChange, onReload }:
               </div>
             </section>
 
-            <section><InventorsPanel projectId={projectId} canManage={data.capabilities.can_update} /></section>
+            {!isRenewalProject && <section><InventorsPanel projectId={projectId} canManage={data.capabilities.can_update} /></section>}
 
             {project.notes && <section><h2 className="mb-2 text-sm font-semibold">Matter notes</h2><p className="whitespace-pre-wrap rounded-md border border-border bg-muted/20 p-4 text-sm leading-6 text-muted-foreground">{project.notes}</p></section>}
           </div>
@@ -244,7 +245,11 @@ export function MatterWorkspace({ data, projectId, tab, onTabChange, onReload }:
             title={data.lifecycle_template ? `${data.lifecycle_template.name} · version ${data.lifecycle_template.version} · reviewer ${data.docket_reviewer?.name || "Unassigned"}` : undefined} />
         )}
 
-        {tab === "deadlines" && (
+        {tab === "deadlines" && isRenewalProject && data.renewal && (
+          <RenewalDeadlinesPanel projectId={projectId} renewal={data.renewal} canManage={!!data.capabilities.can_manage_docket} onChanged={() => onReload ? onReload() : window.location.reload()} />
+        )}
+
+        {tab === "deadlines" && !(isRenewalProject && data.renewal) && (
           <section className="space-y-5">
             <div className="grid gap-px overflow-hidden rounded-md border border-border bg-border sm:grid-cols-5">
               {[["Overdue", summary.overdue], ["Next 7 days", summary.next_7_days], ["Next 30 days", summary.next_30_days], ["Next 90 days", summary.next_90_days], ["Unreviewed", summary.unreviewed]].map(([label, value]) => <div key={label} className="bg-background p-3"><p className="text-[11px] text-muted-foreground">{label}</p><p className={`mt-1 text-xl font-semibold ${label === "Overdue" && Number(value) > 0 ? "text-destructive" : ""}`}>{value}</p></div>)}
@@ -262,7 +267,11 @@ export function MatterWorkspace({ data, projectId, tab, onTabChange, onReload }:
           <DocumentsWorkspace initial={data.documents} projectId={projectId} canDelete={data.capabilities.can_update} />
         )}
 
-        {tab === "forms" && canPrepareForms && <FormsWorkspace projectId={projectId} serviceCode={project.service_code} />}
+        {tab === "forms" && canPrepareForms && <FormsWorkspace projectId={projectId} serviceCode={project.service_code}
+          renewal={isRenewalProject ? {
+            due_date: data.renewal?.next?.due_date ?? null, days: data.renewal?.next?.days ?? null, label: data.renewal?.next?.label ?? null,
+            extension_ends_on: data.renewal?.next?.late?.extension_ends_on ?? null, ceased: !!data.renewal?.next?.late?.ceased,
+          } : undefined} />}
 
         {tab === "discussion" && (
           <ProjectChat projectId={projectId} />

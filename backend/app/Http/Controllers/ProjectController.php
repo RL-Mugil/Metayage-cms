@@ -59,6 +59,20 @@ class ProjectController extends Controller
         }
     }
 
+    /**
+     * Next unpaid renewal fee per application (with its quote / invoice and the client's instruction),
+     * keyed by application id, for the given renewal projects.
+     *
+     * @return \Illuminate\Support\Collection<int, \App\Models\RenewalSchedule>
+     */
+    private function nextRenewalRows($projectsQuery)
+    {
+        $appIds = (clone $projectsQuery)->whereNotNull('patent_application_id')->pluck('patent_application_id')->unique()->values();
+
+        return $appIds->isEmpty() ? collect() : \App\Models\RenewalSchedule::whereIn('patent_application_id', $appIds)->where('status', 'Unpaid')
+            ->with(['invoice', 'decision'])->orderBy('due_date')->orderBy('id')->get()->unique('patent_application_id')->keyBy('patent_application_id');
+    }
+
     /** SQL for a renewal project's next unpaid renewal due date (its own deadline, not the matter's). */
     private const NEXT_RENEWAL_DUE_SQL = "(SELECT MIN(rs.due_date) FROM renewal_schedules rs WHERE rs.patent_application_id = projects.patent_application_id AND rs.status = 'Unpaid')";
 
@@ -88,8 +102,8 @@ class ProjectController extends Controller
             return;
         }
         $ids = $projects->pluck('patent_application_id')->filter()->unique()->values()->all();
-        $next = $ids ? DB::table('renewal_schedules')->whereIn('patent_application_id', $ids)->where('status', 'Unpaid')
-            ->orderBy('due_date')->orderBy('id')->get(['patent_application_id', 'renewal_year', 'label', 'due_date'])
+        $next = $ids ? \App\Models\RenewalSchedule::whereIn('patent_application_id', $ids)->where('status', 'Unpaid')->with(['invoice', 'decision'])
+            ->orderBy('due_date')->orderBy('id')->get()
             ->unique('patent_application_id')->keyBy('patent_application_id') : collect();
         $counts = $ids ? DB::table('renewal_schedules')->whereIn('patent_application_id', $ids)->groupBy('patent_application_id')
             ->selectRaw("patent_application_id, COUNT(*) AS total, SUM(CASE WHEN status = 'Paid' THEN 1 ELSE 0 END) AS paid")
@@ -98,12 +112,17 @@ class ProjectController extends Controller
 
         foreach ($projects as $project) {
             $row = $next->get($project->patent_application_id);
-            $due = $row ? \Carbon\Carbon::parse($row->due_date) : null;
+            $due = $row?->due_date;
             $c = $counts->get($project->patent_application_id);
             $project->setAttribute('hard_deadline', $due?->toDateString());
+            $project->setAttribute('next_renewal_id', $row?->id);
             $project->setAttribute('next_renewal_due', $due?->toDateString());
             $project->setAttribute('next_renewal_year', $row?->renewal_year);
-            $project->setAttribute('next_renewal_label', $row ? ($row->label ?: "Renewal year {$row->renewal_year}") : null);
+            $project->setAttribute('next_renewal_label', $row?->display_label);
+            $project->setAttribute('next_renewal_manual', (bool) $row?->due_date_locked);
+            $state = $row ? \App\Support\RenewalPaymentState::for($row) : null;
+            $project->setAttribute('payment_state', $state);
+            $project->setAttribute('payment_state_label', $state ? \App\Support\RenewalPaymentState::label($state) : null);
             $project->setAttribute('next_renewal_days', $due ? (int) $today->diffInDays($due, false) : null);
             $project->setAttribute('renewals_paid', (int) ($c->paid ?? 0));
             $project->setAttribute('renewals_total', (int) ($c->total ?? 0));
@@ -159,6 +178,7 @@ class ProjectController extends Controller
                 $live = "status NOT IN ('Closed','Abandoned','Refused','Completed')";
                 $in30 = now()->addDays(30)->toDateString();
                 $in90 = now()->addDays(90)->toDateString();
+                $awaiting = $this->nextRenewalRows($base)->filter(fn ($r) => in_array(\App\Support\RenewalPaymentState::for($r), \App\Support\RenewalPaymentState::AWAITING_CLIENT, true))->count();
                 $row = (clone $base)->selectRaw("
                     COUNT(*) as total,
                     SUM(CASE WHEN status = 'Open' THEN 1 ELSE 0 END) as open,
@@ -173,7 +193,7 @@ class ProjectController extends Controller
                     'total' => (int) ($row?->total ?? 0), 'open' => (int) ($row?->open ?? 0),
                     'completed' => (int) ($row?->completed ?? 0), 'closed' => (int) ($row?->closed ?? 0),
                     'overdue' => (int) ($row?->overdue ?? 0), 'due_30' => (int) ($row?->due_30 ?? 0),
-                    'due_90' => (int) ($row?->due_90 ?? 0),
+                    'due_90' => (int) ($row?->due_90 ?? 0), 'awaiting_client' => $awaiting,
                 ];
             }
             $row = (clone $base)->selectRaw("
@@ -267,6 +287,12 @@ class ProjectController extends Controller
         }
 
         $isRenewalSection = strtolower((string) $request->input('section')) === 'renewals';
+        if ($isRenewalSection && $request->filled('payment_state')) {
+            $wanted = array_map('trim', explode(',', (string) $request->input('payment_state')));
+            $rows = $this->nextRenewalRows(clone $query);
+            $appIds = $rows->filter(fn ($r) => in_array(\App\Support\RenewalPaymentState::for($r), $wanted, true))->keys()->all();
+            $query->whereIn('projects.patent_application_id', $appIds ?: [0]);
+        }
         if ($isRenewalSection && ($request->boolean('overdue') || $request->filled('due_within'))) {
             $this->applyRenewalDueFilter(
                 $query,

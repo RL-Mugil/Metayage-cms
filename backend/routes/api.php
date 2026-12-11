@@ -279,6 +279,13 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::patch('/projects/{id}/docket/application', [\App\Http\Controllers\DocketController::class, 'updateApplication']);
     Route::post('/projects/{id}/docket/renewals', [\App\Http\Controllers\DocketController::class, 'storeRenewal']);
     Route::patch('/docket/renewals/{id}', [\App\Http\Controllers\DocketController::class, 'updateRenewal']);
+    Route::patch('/docket/renewals/{id}/due-date', [\App\Http\Controllers\DocketController::class, 'setRenewalDueDate']);
+    Route::post('/docket/renewals/{id}/unlock', [\App\Http\Controllers\DocketController::class, 'unlockRenewalDueDate']);
+    Route::post('/docket/renewals/{id}/paid', [\App\Http\Controllers\DocketController::class, 'markRenewalPaid']);
+    Route::post('/docket/renewals/{id}/unpaid', [\App\Http\Controllers\DocketController::class, 'markRenewalUnpaid']);
+    Route::post('/docket/renewals/{id}/decision', [\App\Http\Controllers\DocketController::class, 'recordRenewalDecision']);
+    Route::post('/renewals/bulk-paid', [\App\Http\Controllers\RenewalTrackingController::class, 'bulkPaid']);
+    Route::get('/renewals/export', [\App\Http\Controllers\RenewalTrackingController::class, 'export']);
     Route::get('/reminder-profile', [\App\Http\Controllers\ReminderProfileController::class, 'show']);
     Route::put('/reminder-profile', [\App\Http\Controllers\ReminderProfileController::class, 'update']);
     Route::post('/reminder-profile/preview', [\App\Http\Controllers\ReminderProfileController::class, 'preview']);
@@ -353,7 +360,7 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::post('/projects/{id}/ipo-forms/form1/generate', [\App\Http\Controllers\Ipo\Form1Controller::class, 'generate'])->middleware('throttle:30,1,post-projects-id-ipo-forms-form1-generate');
     Route::post('/projects/{id}/ipo-forms/form2/generate', [\App\Http\Controllers\Ipo\Form2Controller::class, 'generate'])->middleware('throttle:30,1,post-projects-id-ipo-forms-form2-generate');
     Route::get('/projects/{id}/ipo-forms/filing', [\App\Http\Controllers\Ipo\FilingFormsController::class, 'show']);
-    Route::post('/projects/{id}/ipo-forms/{name}/generate', [\App\Http\Controllers\Ipo\FilingFormsController::class, 'generate'])->whereIn('name', ['form3', 'form5', 'form9', 'form18', 'form18a', 'form26', 'form28'])->middleware('throttle:30,1,post-projects-id-ipo-forms-filing-generate');
+    Route::post('/projects/{id}/ipo-forms/{name}/generate', [\App\Http\Controllers\Ipo\FilingFormsController::class, 'generate'])->whereIn('name', ['form3', 'form5', 'form9', 'form18', 'form18a', 'form26', 'form28', 'form4', 'form15'])->middleware('throttle:30,1,post-projects-id-ipo-forms-filing-generate');
     Route::put('/projects/{id}/ipo-forms/applicant', [\App\Http\Controllers\Ipo\FormPartyController::class, 'updateApplicant']);
 
     // Tasks & Time tracking
