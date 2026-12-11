@@ -29,6 +29,14 @@
   $name = $client?->legal_name ?: ($client?->company_name ?: $doc->client_name);
   $svc = (float) $doc->service_fees; $po = (float) $doc->patent_office_fees; $ex = (float) $doc->other_expenses;
   $disc = (float) $doc->discount_amount; $fx = (float) $doc->forex_charge_amount;
+  $lutText = 'Supply meant for export under Letter of Undertaking without payment of IGST'
+    .($lut ? ' (LUT '.$lut.($lutDate ? ', dated '.\Illuminate\Support\Carbon::parse($lutDate)->format('d M Y') : '').')' : '').'. No GST is charged.';
+  $rateText = null;
+  if ((float) $doc->exchange_rate > 0 && $currency === 'USD') {
+    $rateText = 'Exchange rate used for our books: 1 USD = INR '.number_format((float) $doc->exchange_rate, 4)
+      .($doc->rate_date ? ' ('.$doc->rate_date->format('d M Y').', '.$doc->rate_source.')' : '')
+      .($doc->total_bcy ? ', equal to INR '.number_format((float) $doc->total_bcy, 2) : '').'.';
+  }
 @endphp
 <header>@if(!empty($letterhead['logo_data_uri']))<img src="{{ $letterhead['logo_data_uri'] }}" alt="">@endif</header>
 <footer><div class="co">{{ $letterhead['company_name'] }}</div>{{ $letterhead['address'] }}<br>{{ $letterhead['phone'] }} · {{ $letterhead['web'] }}</footer>
@@ -68,8 +76,8 @@
 
 <div class="box">
   <h3>Export of services</h3>
-  Supply meant for export under Letter of Undertaking without payment of IGST@if($lut) (LUT {{ $lut }}@if($lutDate), dated {{ \Illuminate\Support\Carbon::parse($lutDate)->format('d M Y') }}@endif)@endif. No GST is charged.
-  @if((float) $doc->exchange_rate > 0 && $currency === 'USD')<br>Exchange rate used for our books: 1 USD = INR {{ number_format((float) $doc->exchange_rate, 4) }}@if($doc->rate_date) ({{ $doc->rate_date->format('d M Y') }}, {{ $doc->rate_source }})@endif@if($doc->total_bcy), equal to INR {{ number_format((float) $doc->total_bcy, 2) }}@endif.@endif
+  {{ $lutText }}
+  @if($rateText)<br>{{ $rateText }}@endif
 </div>
 
 @if(!$isQuote && $bank)
