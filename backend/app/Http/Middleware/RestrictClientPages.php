@@ -76,6 +76,10 @@ class RestrictClientPages
     public function handle(Request $request, Closure $next): mixed
     {
         $user = $request->user();
+        // The way back from a super admin's "log in as" must always work, whatever the login's role.
+        if ($request->is('impersonate/stop')) {
+            return $next($request);
+        }
         if ($user && $user->isClientRole()) {
             $path = '/' . ltrim($request->path(), '/');
             if (in_array($path, self::ALWAYS_OPEN, true)) {
