@@ -83,7 +83,7 @@ export function UsdInvoiceImport({ open, onClose, onImported }: { open: boolean;
               {Object.entries(r.by_currency).map(([cur, v]) => <span key={cur} className="rounded border border-border px-2 py-1">{cur}: {v.count} invoices, {money(v.total, cur)}</span>)}
             </div>
             {done && done.rate_missing > 0 && <p className="flex items-center gap-1 text-xs text-amber-600"><TriangleAlert className="h-3 w-3" />{done.rate_missing} invoice(s) have no INR value: the rate service did not answer. Enter rates and import again.</p>}
-            {preview && <p className="text-xs text-muted-foreground">INR values use the ECB reference rate of each invoice date, labelled "back-filled".</p>}
+            {preview && <p className="text-xs text-muted-foreground">INR values use the FBIL reference rate of each invoice date (ECB cross rate for currencies FBIL does not publish), labelled "back-filled".</p>}
             <Lists r={r} />
           </div>
         )}

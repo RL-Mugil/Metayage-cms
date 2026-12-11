@@ -49,7 +49,13 @@ class UsdInvoiceImportTest extends TestCase
         foreach (['2025-01-01', '2025-01-02', '2025-01-03', '2025-01-06', '2025-02-03', '2025-02-04'] as $d) {
             $days[$d] = ['INR' => 86.0, 'EUR' => 0.96];
         }
-        Http::fake(['api.frankfurter.dev/*' => Http::response(['base' => 'USD', 'rates' => $days], 200)]);
+        // FBIL (v2 provider API) answers a list of rows; the ECB feed (v1) answers a dated map.
+        $rows = [];
+        foreach ($days as $d => $r) {
+            $rows[] = ['date' => $d, 'base' => 'USD', 'quote' => 'INR', 'rate' => $r['INR']];
+            $rows[] = ['date' => $d, 'base' => 'USD', 'quote' => 'EUR', 'rate' => $r['EUR']];
+        }
+        Http::fake(['api.frankfurter.dev/v2/*' => Http::response($rows, 200), 'api.frankfurter.dev/*' => Http::response(['base' => 'USD', 'rates' => $days], 200)]);
     }
 
     private function formRow(string $status, string $invoiceNo, string $client, string $date, string $po, string $svc, string $disc = '', string $cur = '', string $suffix = ''): string
@@ -94,6 +100,7 @@ class UsdInvoiceImportTest extends TestCase
         $this->assertSame('export_lut', $first->supply_type);
         $this->assertEquals(86.0, (float) $first->exchange_rate);
         $this->assertEquals(64500.0, (float) $first->total_bcy);
+        $this->assertStringContainsString('FBIL', (string) $first->rate_source);
         $this->assertStringContainsString('back-filled', (string) $first->rate_source);
 
         $second = PatentInvoiceIn::where('invoice_uin', '616Y001EP70E/1')->firstOrFail();

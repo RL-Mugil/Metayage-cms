@@ -53,6 +53,7 @@ class FxRateService
     {
         $provider = config('fx.provider', 'frankfurter');
         [$rate, $date, $source] = match ($provider) {
+            'fbil' => $this->fbil(),
             'frankfurter' => $this->frankfurter(),
             default => throw new \RuntimeException("Unknown FX provider [{$provider}]"),
         };
@@ -63,6 +64,30 @@ class FxRateService
         }
 
         return ExchangeRate::create(['base' => 'USD', 'quote' => 'INR', 'rate' => $rate, 'rate_date' => $date, 'published_at' => now(), 'source' => $source]);
+    }
+
+    public const FBIL_SOURCE = 'FBIL reference rate (via Frankfurter)';
+
+    /** Currencies the FBIL publishes besides INR; others are valued through the ECB cross rate. */
+    private const FBIL_CURRENCIES = ['AED', 'EUR', 'GBP', 'IDR', 'JPY', 'RUB'];
+
+    /** Label stored on back-filled history. */
+    public function backfillSource(): string
+    {
+        return (config('fx.provider') === 'fbil' ? self::FBIL_SOURCE : 'ECB reference (Frankfurter)').', back-filled';
+    }
+
+    /** @return array{0: float, 1: string, 2: string} */
+    private function fbil(): array
+    {
+        $rows = Http::timeout(15)->retry(2, 500)->get(rtrim(config('fx.frankfurter_v2_url'), '/').'/rates', ['base' => 'USD', 'quotes' => 'INR', 'providers' => 'fbil'])->throw()->json();
+        $row = collect($rows)->firstWhere('quote', 'INR');
+        $rate = (float) ($row['rate'] ?? 0);
+        if ($rate <= 0) {
+            throw new \RuntimeException('The rate provider returned no FBIL USD to INR rate.');
+        }
+
+        return [$rate, (string) $row['date'], self::FBIL_SOURCE];
     }
 
     /** @return array{0: float, 1: string, 2: string} */
@@ -86,7 +111,11 @@ class FxRateService
      */
     public function history(string $from, string $to, array $currencies = []): array
     {
-        $symbols = implode(',', array_values(array_unique(array_merge(['INR'], array_map('strtoupper', $currencies)))));
+        $wanted = array_values(array_unique(array_map('strtoupper', $currencies)));
+        $fbil = config('fx.provider') === 'fbil';
+        // INR and the currencies FBIL publishes come from FBIL; the rest (CAD, SGD ...) from the ECB feed.
+        $viaFbil = $fbil ? array_merge(['INR'], array_values(array_intersect($wanted, self::FBIL_CURRENCIES))) : [];
+        $viaEcb = $fbil ? array_values(array_diff($wanted, self::FBIL_CURRENCIES, ['INR', 'USD'])) : array_values(array_unique(array_merge(['INR'], $wanted)));
         $published = [];
         $start = Carbon::parse($from)->subDays(7)->startOfDay();
         $end = Carbon::parse($to)->startOfDay();
@@ -95,9 +124,18 @@ class FxRateService
             if ($chunkEnd->gt($end)) {
                 $chunkEnd = $end->copy();
             }
-            $response = Http::timeout(30)->retry(2, 500)->get(rtrim(config('fx.frankfurter_url'), '/').'/'.$start->toDateString().'..'.$chunkEnd->toDateString(), ['base' => 'USD', 'symbols' => $symbols])->throw()->json();
-            foreach ($response['rates'] ?? [] as $date => $rates) {
-                $published[$date] = array_map('floatval', $rates);
+            if ($viaFbil) {
+                $rows = Http::timeout(30)->retry(2, 500)->get(rtrim(config('fx.frankfurter_v2_url'), '/').'/rates', ['base' => 'USD', 'quotes' => implode(',', $viaFbil), 'providers' => 'fbil',
+                    'from' => $start->toDateString(), 'to' => $chunkEnd->toDateString()])->throw()->json();
+                foreach ($rows as $row) {
+                    $published[$row['date']][$row['quote']] = (float) $row['rate'];
+                }
+            }
+            if ($viaEcb) {
+                $response = Http::timeout(30)->retry(2, 500)->get(rtrim(config('fx.frankfurter_url'), '/').'/'.$start->toDateString().'..'.$chunkEnd->toDateString(), ['base' => 'USD', 'symbols' => implode(',', $viaEcb)])->throw()->json();
+                foreach ($response['rates'] ?? [] as $date => $rates) {
+                    $published[$date] = ($published[$date] ?? []) + array_map('floatval', $rates);
+                }
             }
             $start = $chunkEnd->copy()->addDay();
         }
@@ -116,8 +154,9 @@ class FxRateService
     }
 
     /** Stores the published USD to INR days of a history as reference rows (existing dates are left alone). Returns rows added. */
-    public function storeHistory(array $published, string $source = 'ECB reference (Frankfurter), back-filled'): int
+    public function storeHistory(array $published, ?string $source = null): int
     {
+        $source ??= $this->backfillSource();
         $have = ExchangeRate::where('base', 'USD')->where('quote', 'INR')->pluck('rate_date')->map(fn ($d) => $d->toDateString())->flip();
         $rows = [];
         $previous = null;

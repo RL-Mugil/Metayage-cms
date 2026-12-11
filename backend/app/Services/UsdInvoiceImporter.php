@@ -26,8 +26,6 @@ class UsdInvoiceImporter
 {
     public const SOURCE = 'usd_import';
 
-    public const RATE_SOURCE = 'ECB reference (Frankfurter), back-filled';
-
     /** The fields the import owns on a row; their fingerprint tells a later import whether anyone has edited the row since. */
     private const HASHED = ['client_id', 'project_id', 'docket_number', 'invoice_uin', 'invoice_date', 'due_date', 'status', 'currency',
         'patent_office_fees', 'service_fees', 'other_expenses', 'discount_amount', 'invoice_amount'];
@@ -215,7 +213,7 @@ class UsdInvoiceImporter
                         PatentInvoiceIn::create($a + $w['p']['extra'] + [
                             'type' => 'invoice', 'source' => self::SOURCE, 'created_by_id' => $user?->id, 'payment_status' => 'Pending', 'balance_due' => $balance,
                             'supply_type' => 'export_lut', 'forex_charge_pct' => 0, 'forex_charge_amount' => 0, 'rate_overridden' => false, 'import_hash' => $hash,
-                            'exchange_rate' => $rate ? $rate['rate'] : null, 'rate_date' => $rate['date'] ?? null, 'rate_source' => $rate ? self::RATE_SOURCE : null,
+                            'exchange_rate' => $rate ? $rate['rate'] : null, 'rate_date' => $rate['date'] ?? null, 'rate_source' => $rate ? $this->fx->backfillSource() : null,
                             'total_bcy' => $rate ? round($a['invoice_amount'] * $rate['rate'], 2) : null,
                         ]);
                     }
