@@ -3,10 +3,10 @@ import { router } from "@inertiajs/react";
 import { useIsFetching, useIsMutating, useQueryClient } from "@tanstack/react-query";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { api, getCsrfToken } from "@/lib/api-client";
+import { getCsrfToken } from "@/lib/api-client";
 
-/** Idle limit comes from the server (Settings → Security; 0 = off). The server is the authority; this only logs out sooner and cleaner. */
-const DEFAULT_IDLE_MINUTES = 5;
+/** Keep in step with SESSION_IDLE_MINUTES on the server (the server is the authority; this only logs out sooner and cleaner). */
+const IDLE_MS = 5 * 60_000;
 const WARN_MS = 30_000;
 const PING_EVERY_MS = 60_000;
 const TICK_MS = 5_000;
@@ -19,7 +19,7 @@ function readLast(): number {
 }
 
 /**
- * Logs the user out after the configured idle period (default 5 minutes) without activity: warns for the last 30 seconds, then ends the session, clears
+ * Logs the user out after 5 minutes without activity: warns for the last 30 seconds, then ends the session, clears
  * every in-memory cache and sends them to the login page. Running fetches/saves count as activity so work isn't cut off.
  */
 export function IdleLogoutGuard() {
@@ -29,19 +29,8 @@ export function IdleLogoutGuard() {
   const lastRef = useRef(readLast());
   const lastPingRef = useRef(Date.now());
   const loggingOut = useRef(false);
-  const [idleMinutes, setIdleMinutes] = useState(DEFAULT_IDLE_MINUTES);
-  const idleMsRef = useRef(DEFAULT_IDLE_MINUTES * 60_000); // 0 = never sign out
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
   busyRef.current = busy;
-
-  // Read once per page load (a plain fetch, not a query: refetching would count as activity and defeat the timer).
-  useEffect(() => {
-    void api.getSwitches().then((v) => {
-      const m = typeof v.idle_timeout_minutes === "number" ? v.idle_timeout_minutes : DEFAULT_IDLE_MINUTES;
-      idleMsRef.current = m * 60_000;
-      setIdleMinutes(m);
-    }).catch(() => undefined);
-  }, []);
 
   const touch = useCallback(() => {
     const now = Date.now();
@@ -73,7 +62,7 @@ export function IdleLogoutGuard() {
       const now = Date.now();
       if (now - lastMove < 1000) return; // throttle noisy events
       lastMove = now;
-      if (idleMsRef.current > 0 && Date.now() - lastRef.current >= idleMsRef.current - WARN_MS) return; // in the warning window only the button counts
+      if (Date.now() - lastRef.current >= IDLE_MS - WARN_MS) return; // in the warning window only the button counts
       touch();
     };
     const onStorage = (e: StorageEvent) => {
@@ -85,11 +74,9 @@ export function IdleLogoutGuard() {
 
     const timer = window.setInterval(() => {
       if (busyRef.current > 0) { lastRef.current = Date.now(); return; }
-      const limit = idleMsRef.current;
-      if (limit <= 0) { setSecondsLeft(null); return; } // idle sign-out is switched off
       const idle = Date.now() - lastRef.current;
-      if (idle >= limit) { endSession(); return; }
-      setSecondsLeft(idle >= limit - WARN_MS ? Math.ceil((limit - idle) / 1000) : null);
+      if (idle >= IDLE_MS) { endSession(); return; }
+      setSecondsLeft(idle >= IDLE_MS - WARN_MS ? Math.ceil((IDLE_MS - idle) / 1000) : null);
     }, TICK_MS);
 
     return () => {
@@ -105,7 +92,7 @@ export function IdleLogoutGuard() {
         <DialogHeader>
           <DialogTitle>Still there?</DialogTitle>
           <DialogDescription>
-            For security you will be signed out after {idleMinutes} minutes of inactivity. Unsaved changes on this page will be lost.
+            For security you will be signed out after 5 minutes of inactivity. Unsaved changes on this page will be lost.
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>

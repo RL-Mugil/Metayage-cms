@@ -51,30 +51,6 @@ class IdleTimeoutAndClientErrorTest extends TestCase
             ->assertSuccessful();
     }
 
-    public function test_super_admin_setting_overrides_the_default_and_zero_turns_it_off(): void
-    {
-        config(['session.idle_minutes' => 5]);
-        $admin = User::factory()->create(['role' => 'super_admin', 'status' => 'Active']);
-
-        $this->actingAs($admin, 'sanctum')->putJson('/api/settings/switches', ['idle_timeout_minutes' => 0])
-            ->assertOk()->assertJsonPath('idle_timeout_minutes', 0);
-
-        $this->actingAs($admin)
-            ->withSession(['last_activity_at' => now()->subHours(3)->timestamp])
-            ->get('/clients')
-            ->assertSuccessful();
-    }
-
-    public function test_only_super_admin_can_change_the_idle_setting_and_the_value_is_bounded(): void
-    {
-        $this->actingAs($this->staff(), 'sanctum')->putJson('/api/settings/switches', ['idle_timeout_minutes' => 0])->assertForbidden();
-
-        $admin = User::factory()->create(['role' => 'super_admin', 'status' => 'Active']);
-        $this->actingAs($admin, 'sanctum')->putJson('/api/settings/switches', ['idle_timeout_minutes' => 481])->assertStatus(422);
-        $this->actingAs($admin, 'sanctum')->putJson('/api/settings/switches', ['idle_timeout_minutes' => 15])
-            ->assertOk()->assertJsonPath('idle_timeout_minutes', 15);
-    }
-
     public function test_public_error_report_is_filed_without_login_and_scrubbed(): void
     {
         $this->postJson('/api/client-errors/public', [

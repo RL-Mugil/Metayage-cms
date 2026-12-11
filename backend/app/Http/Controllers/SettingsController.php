@@ -145,7 +145,7 @@ class SettingsController extends Controller
 
     public function updatePassword(Request $request)
     {
-        abort_if($request->session()->has('impersonator_id'), 403, 'You are signed in as someone else: their password cannot be changed from here.');
+        abort_if($request->hasSession() && $request->session()->has('impersonator_id'), 403, 'You are signed in as someone else: their password cannot be changed from here.');
         $user = $request->user();
         $validated = $request->validate([
             'current_password' => 'required|string',
@@ -897,7 +897,7 @@ class SettingsController extends Controller
 
     public function resetUserPassword(Request $request, $id)
     {
-        abort_if($request->session()->has('impersonator_id'), 403, 'Return to your own account before resetting passwords.');
+        abort_if($request->hasSession() && $request->session()->has('impersonator_id'), 403, 'Return to your own account before resetting passwords.');
         $actor = $request->user();
         if (! in_array($actor->role, ['super_admin'])) {
             return response()->json(['message' => 'Forbidden'], 403);

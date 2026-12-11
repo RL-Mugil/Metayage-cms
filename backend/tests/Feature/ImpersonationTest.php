@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\AuditLog;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Auth;
 use Tests\TestCase;
 
 /** A super admin signs in as another login and returns without logging out. */
@@ -23,11 +24,11 @@ class ImpersonationTest extends TestCase
         foreach (['paralegal' => 'p@t.test', 'client' => 'c@t.test'] as $role => $email) {
             $target = $this->user($role, $email);
             $this->actingAs($admin)->post("/impersonate/{$target->id}")->assertRedirect('/');
-            $this->assertAuthenticatedAs($target);
+            $this->assertSame($target->id, session(Auth::guard('web')->getName()));
             $this->assertSame($admin->id, session('impersonator_id'));
 
             $this->post('/impersonate/stop')->assertRedirect();
-            $this->assertAuthenticatedAs($admin);
+            $this->assertSame($admin->id, session(Auth::guard('web')->getName()));
             $this->assertNull(session('impersonator_id'));
         }
         $this->assertSame(2, AuditLog::where('action', 'impersonate_start')->count());
@@ -47,7 +48,8 @@ class ImpersonationTest extends TestCase
         $this->actingAs($admin)->post("/impersonate/{$suspended->id}")->assertStatus(422);
 
         $this->actingAs($admin)->post("/impersonate/{$staff->id}")->assertRedirect('/');
-        $this->post("/impersonate/{$this->user('manager', 'm@t.test')->id}")->assertStatus(422);
+        // The impersonated login is not a super admin, so a nested start is refused outright.
+        $this->post("/impersonate/{$this->user('manager', 'm@t.test')->id}")->assertForbidden();
     }
 
     public function test_actions_while_impersonating_name_the_real_actor_and_passwords_are_protected(): void
@@ -70,7 +72,7 @@ class ImpersonationTest extends TestCase
         $this->actingAs($admin)->post("/impersonate/{$staff->id}");
         $admin->update(['status' => 'Suspended']);
         $this->post('/impersonate/stop')->assertRedirect('/login');
-        $this->assertGuest();
+        $this->assertNull(session(Auth::guard('web')->getName()));
     }
 
     public function test_search_is_for_super_admins_and_lists_only_active_non_super_admins(): void

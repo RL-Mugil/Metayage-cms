@@ -258,7 +258,7 @@ class PortalController extends Controller
     /** Reset password for any individual portal user of a client. */
     public function resetUserPassword(Request $request, $clientId, $userId, ClientPortalUsers $portalUsers)
     {
-        abort_if($request->session()->has('impersonator_id'), 403, 'Return to your own account before resetting passwords.');
+        abort_if($request->hasSession() && $request->session()->has('impersonator_id'), 403, 'Return to your own account before resetting passwords.');
         if ($deny = $this->denyUnauthorized($request)) return $deny;
 
         $request->validate(['password' => 'required|string|min:8|max:100']);
