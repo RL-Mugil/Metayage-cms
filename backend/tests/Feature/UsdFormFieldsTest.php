@@ -21,7 +21,7 @@ class UsdFormFieldsTest extends TestCase
 {
     use RefreshDatabase;
 
-    private function user(string $role, string $name = null): User
+    private function user(string $role, ?string $name = null): User
     {
         static $n = 0;
         $n++;
@@ -260,7 +260,7 @@ class UsdFormFieldsTest extends TestCase
         $this->assertEquals(100.0, (float) $doc->discount_amount, 'no one-cent drift from the percentage');
         $this->assertEquals(899.0, (float) $doc->invoice_amount);
 
-        $this->postJson("/api/pending-payments/{$doc->id}/mark-paid", ['amount' => 400, 'date' => '2027-01-20', 'mode' => 'Wire (SWIFT)'])->assertOk();
+        $this->postJson("/api/pending-payments/{$doc->id}/mark-paid", ['amount' => 400, 'date' => now()->toDateString(), 'mode' => 'Wire (SWIFT)'])->assertOk();
         $doc = $doc->fresh();
         $this->assertEquals(499.0, (float) $doc->balance_due);
         $this->assertSame('Partially Paid', $doc->payment_status);
@@ -275,7 +275,7 @@ class UsdFormFieldsTest extends TestCase
         $doc = PatentInvoiceIn::create(['type' => 'invoice', 'status' => 'Sent', 'source' => 'usd_import', 'project_id' => $p->id, 'client_id' => $p->client_id, 'docket_number' => $p->docket_number,
             'invoice_uin' => $p->docket_number, 'invoice_date' => '2025-01-02', 'patent_office_fees' => 0, 'service_fees' => 500, 'other_expenses' => 0, 'invoice_amount' => 500, 'balance_due' => 500,
             'currency' => 'USD', 'supply_type' => 'export_lut', 'payment_status' => 'Pending']);
-        $this->postJson("/api/pending-payments/{$doc->id}/mark-paid", ['amount' => 500, 'date' => '2027-01-20', 'mode' => 'Wire (SWIFT)'])->assertOk();
+        $this->postJson("/api/pending-payments/{$doc->id}/mark-paid", ['amount' => 500, 'date' => now()->toDateString(), 'mode' => 'Wire (SWIFT)'])->assertOk();
         $this->assertEquals(90.0, (float) \App\Models\RegisterPayment::where('patent_invoice_in_id', $doc->id)->value('exchange_rate'));
     }
 
@@ -289,7 +289,7 @@ class UsdFormFieldsTest extends TestCase
             'invoice_uin' => $p->docket_number, 'invoice_date' => '2025-01-02', 'patent_office_fees' => 0, 'service_fees' => 500, 'other_expenses' => 0, 'invoice_amount' => 500, 'currency' => 'USD',
             'supply_type' => 'export_lut', 'remarks' => 'Keep me | Entered by: Priya | Circle: A | Client manager: Unknown Person | Payment terms: Due on sight',
             'additional_information' => 'Service codes: 70E, 71E, 72E | Pay in USD']);
-        $native = PatentInvoiceIn::create(['type' => 'invoice', 'status' => 'Draft', 'source' => null, 'project_id' => $p->id, 'client_id' => $p->client_id, 'docket_number' => $p->docket_number.'X',
+        $native = PatentInvoiceIn::create(['type' => 'invoice', 'status' => 'Draft', 'project_id' => $p->id, 'client_id' => $p->client_id, 'docket_number' => $p->docket_number.'X',
             'invoice_uin' => 'N1', 'invoice_date' => '2025-01-02', 'patent_office_fees' => 0, 'service_fees' => 1, 'other_expenses' => 0, 'invoice_amount' => 1, 'currency' => 'USD', 'remarks' => 'Circle: A']);
 
         $this->assertSame(1, UsdFormBackfill::run());
