@@ -133,37 +133,21 @@ class TrademarkMatterService
     }
 
     /**
-     * Seed a trademark case's stages: the office's exact-service template when one
-     * exists, otherwise the config list (never the patent-only '*' wildcard).
+     * Seed a trademark case's stages from Rules & Workflows: the office's workflow for the exact service, else the
+     * "Other offices" one, else the trademark filing workflow (never the patent-only "any service" workflow).
      */
     public function seedStages(Project $project): ?JurisdictionLifecycleTemplate
     {
         $service = strtoupper((string) $project->service_code);
-        try {
-            $template = app(JurisdictionLifecycleService::class)->resolve($project->patent_office_code ?: 'IN', $service);
-            if ($template->service_code !== '*') {
-                app(JurisdictionLifecycleService::class)->apply($project, $template);
-
-                return $template;
-            }
-        } catch (ValidationException) {
-            // No template for this office — use the config list below.
+        $lifecycle = app(JurisdictionLifecycleService::class);
+        $office = $project->patent_office_code ?: 'IN';
+        $template = $lifecycle->resolve($office, $service);
+        if ($template->service_code === '*') {
+            $template = $lifecycle->resolve($office, 'TMF');
         }
+        $lifecycle->apply($project, $template);
 
-        $stages = config("trademark_lifecycle.templates.{$service}.1")
-            ?? config('trademark_lifecycle.templates.TMF.1');
-        foreach ($stages as $index => $stageName) {
-            ProjectStage::create([
-                'project_id' => $project->id,
-                'stage_name' => $stageName,
-                'status' => $index === 0 ? 'In Progress' : 'Pending',
-                'sequence_order' => $index,
-                'duration_days' => 15,
-                'due_date' => now()->addDays(($index + 1) * 15),
-            ]);
-        }
-
-        return null;
+        return $template;
     }
 
     /** Why a non-word mark cannot reach the filing stage yet (no image on file), or null. */
@@ -173,9 +157,11 @@ class TrademarkMatterService
             return null;
         }
 
+        // The stage where the mark image becomes mandatory: marked on the stage itself (gate_criteria.requires_mark_image),
+        // or the standard "TM-A filed" stage by name, so renaming it cannot silently switch the check off.
         $gateOrder = ProjectStage::where('project_id', $project->id)
-            ->where('stage_name', config('trademark_lifecycle.image_gate_stage'))
-            ->value('sequence_order');
+            ->where(fn ($q) => $q->where('stage_name', config('trademark_lifecycle.image_gate_stage'))->orWhere('gate_criteria->requires_mark_image', true))
+            ->min('sequence_order');
         if ($gateOrder === null || $target->sequence_order < $gateOrder) {
             return null;
         }

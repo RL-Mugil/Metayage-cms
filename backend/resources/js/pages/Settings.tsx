@@ -1,10 +1,11 @@
 import { OpenAccessCard } from "@/components/settings/open-access-card";
 import { QuoteFirstCard } from "@/components/settings/quote-first-card";
+import { RenewalLateFeesCard } from "@/components/settings/renewal-late-fees-card";
 import { ConnectedAppsCard } from "@/components/settings/connected-apps-card";
 import { Head, usePage, router } from "@inertiajs/react";
 import { Fragment, useState, useEffect, useRef, useCallback } from "react";
 import { createPortal } from "react-dom";
-import { User, Bell, Shield, Palette, Settings as SettingsIcon, Key, Building, Loader2, Camera, Trash2, ZoomIn, ZoomOut, RotateCcw, Plus, X, Landmark, Check, Hash, Pencil, ArrowRightLeft, LayoutGrid, Wallet, ChevronUp, ChevronDown, Globe, FileText } from "lucide-react";
+import { User, Bell, Shield, Palette, Settings as SettingsIcon, Key, Building, Loader2, Camera, Trash2, ZoomIn, ZoomOut, RotateCcw, Plus, X, Landmark, Check, Hash, Pencil, ArrowRightLeft, LayoutGrid, Wallet, ChevronUp, ChevronDown, Globe, FileText, ListChecks } from "lucide-react";
 import AppLayout from "@/layouts/AppLayout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -13,7 +14,7 @@ import { api } from "@/lib/api-client";
 import { isAllCountries, taggedCountries, type CodeItem } from "@/lib/service-codes";
 import { SiteAdminPanel } from "@/components/site-admin-panel";
 import { IpoSettingsPanel } from "@/components/ipo/ipo-settings-panel";
-import { FirmSwitches, AiBrandingCard, ZohoSyncCard } from "@/components/settings/firm-switches";
+import { FirmSwitches, AiBrandingCard, ZohoSyncCard, IdleSignoutCard } from "@/components/settings/firm-switches";
 import { NotificationChannels } from "@/components/settings/notification-channels";
 import { PaymentDetailsCard } from "@/components/settings/payment-details-card";
 import { SettingsShell, type SettingsSection } from "@/components/settings/settings-shell";
@@ -781,7 +782,7 @@ export default function Settings() {
     if (!canManageSystem && (tab === "system" || tab === "finance" || tab === "codes")) setTab("profile");
     if (!isSuperAdmin && (tab === "projectTabs" || tab === "site")) setTab("profile");
     if (!canManagePayroll && tab === "payroll") setTab("profile");
-    if (!canManageSystem && tab === "ipo") setTab("profile");
+    if (!canManageSystem && (tab === "ipo")) setTab("profile");
   }, [canManageSystem, isSuperAdmin, canManagePayroll, tab]);
 
   const [feeRows, setFeeRows] = useState<any[]>([]);
@@ -1493,6 +1494,7 @@ export default function Settings() {
           {tab === "notifications" && isSuperAdmin && <ZohoSyncCard />}
 
           {/* ── Security ── */}
+          {tab === "security" && isSuperAdmin && <IdleSignoutCard />}
           {tab === "security" && (
             <Card className="border-border">
               <CardHeader><CardTitle className="font-display text-base">Change Password</CardTitle></CardHeader>
@@ -1685,6 +1687,7 @@ export default function Settings() {
                   </CardContent>
                 </Card>
               )}
+              {canManageSystem && <RenewalLateFeesCard />}
 
             </div>
           )}

@@ -85,11 +85,9 @@ class ReminderController extends Controller
         abort_unless(User::findOrFail($validated['target_user_id'])->firms()->whereKey(app(FirmContext::class)->id())->exists(), 422, 'The selected user is not a member of the active firm.');
         DB::transaction(function () use ($request, $reminder, $validated): void {
             $note = filled($validated['note'] ?? null) ? ' — "'.$validated['note'].'"' : '';
-            DB::table('ip_notifications')->insert([
-                'user_id' => $validated['target_user_id'], 'type' => 'help_request', 'title' => "Help requested: {$reminder->title}",
-                'description' => $request->user()->name." needs help with a reminder{$note}", 'action_url' => '/reminders',
-                'meta' => json_encode(['reminder_id' => $reminder->id, 'requester_id' => $request->user()->id]), 'created_at' => now(), 'updated_at' => now(),
-            ]);
+            \App\Support\Notifier::push((int) $validated['target_user_id'], 'help_request', "Help requested: {$reminder->title}",
+                $request->user()->name." needs help with a reminder{$note}", '/reminders',
+                ['reminder_id' => $reminder->id, 'requester_id' => $request->user()->id]);
             $this->audit($request, 'help_request', $reminder, ['target_user_id' => $validated['target_user_id']]);
         });
         return response()->json(['ok' => true, 'message' => 'Help request sent.']);

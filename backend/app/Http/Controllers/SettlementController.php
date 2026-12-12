@@ -21,12 +21,51 @@ class SettlementController extends Controller
             'date' => 'required|date|before_or_equal:today',
             'mode' => 'required|in:'.implode(',', InvoiceSettlement::MODES),
             'reference' => 'nullable|string|max:120',
+            // USD (export) receipts: the rate the bank credited at, and the foreign-exchange realisation proof.
+            'receipt_rate' => 'nullable|numeric|min:1|max:1000',
+            'firc_number' => 'nullable|string|max:80', 'firc_date' => 'nullable|date',
+            'remittance_reference' => 'nullable|string|max:120', 'bank_charges' => 'nullable|numeric|min:0',
         ]);
         $invoice = $this->invoice($request, $id);
         $payment = $this->settlement->markPaid($invoice, (float) $data['amount'], $data['date'], $data['mode'], $data['reference'] ?? null,
-            $request->user(), $request->ip(), $request->userAgent());
+            $request->user(), $request->ip(), $request->userAgent(), array_intersect_key($data, array_flip(['receipt_rate', 'firc_number', 'firc_date', 'remittance_reference', 'bank_charges'])));
 
         return response()->json(['ok' => true, 'payment_id' => $payment->id, 'invoice' => $invoice->fresh()->only(['id', 'balance_due', 'payment_status', 'settlement', 'zoho_writeback'])]);
+    }
+
+    /**
+     * Marks several invoices paid in full in one go (USD Accounts: tick the invoices the bank has credited). Each is settled for its
+     * whole balance through the same path as a single payment, so each locks its row, records its receipt and its ledger entry and is
+     * audited. An invoice that is already paid, cancelled or out of reach is listed, not failed.
+     */
+    public function markPaidBulk(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'ids' => 'required|array|min:1|max:200', 'ids.*' => 'integer|distinct',
+            'date' => 'required|date|before_or_equal:today',
+            'mode' => 'required|in:'.implode(',', InvoiceSettlement::MODES),
+            'reference' => 'nullable|string|max:120',
+        ]);
+        abort_unless(InvoiceSettlement::canPay($request->user()), 403, 'Only Accounts, a Director, a System Admin or someone on the Financial access list can mark invoices paid.');
+        $paid = [];
+        $skipped = [];
+        foreach ($data['ids'] as $id) {
+            try {
+                $invoice = $this->invoice($request, (int) $id);
+                $balance = (float) $invoice->balance_due;
+                if ($invoice->type !== 'invoice' || in_array($invoice->status, ['Draft', 'Cancelled'], true) || $balance <= 0.009) {
+                    $skipped[] = ['id' => (int) $id, 'number' => $invoice->invoice_uin, 'reason' => $balance <= 0.009 ? 'Nothing left to pay' : 'Not an issued invoice'];
+
+                    continue;
+                }
+                $this->settlement->markPaid($invoice, $balance, $data['date'], $data['mode'], $data['reference'] ?? null, $request->user(), $request->ip(), $request->userAgent());
+                $paid[] = ['id' => (int) $id, 'number' => $invoice->invoice_uin, 'amount' => $balance];
+            } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface|\Illuminate\Database\Eloquent\ModelNotFoundException $e) {
+                $skipped[] = ['id' => (int) $id, 'number' => null, 'reason' => $e instanceof \Illuminate\Database\Eloquent\ModelNotFoundException ? 'Not found' : $e->getMessage()];
+            }
+        }
+
+        return response()->json(['paid' => $paid, 'skipped' => $skipped]);
     }
 
     public function requestWaiver(Request $request, int $id): JsonResponse
@@ -67,6 +106,17 @@ class SettlementController extends Controller
     }
 
     /** Staff only, and galvanizers only within their circle. */
+    /** Reverses one recorded payment (a mistake or a bounced wire). Reason required; logged; the balance comes back. */
+    public function reversePayment(Request $request, int $paymentId): JsonResponse
+    {
+        $data = $request->validate(['reason' => 'required|string|min:5|max:300']);
+        $payment = RegisterPayment::findOrFail($paymentId);
+        $this->invoice($request, (int) $payment->patent_invoice_in_id);   // same reach checks as marking paid
+        $this->settlement->reversePayment($payment, $data['reason'], $request->user(), $request->ip(), $request->userAgent());
+
+        return response()->json(['ok' => true, 'invoice' => PatentInvoiceIn::find($payment->patent_invoice_in_id)?->only(['id', 'balance_due', 'payment_status', 'settlement'])]);
+    }
+
     private function invoice(Request $request, int $id): PatentInvoiceIn
     {
         $user = $request->user();

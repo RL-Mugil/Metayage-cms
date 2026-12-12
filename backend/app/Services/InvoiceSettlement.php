@@ -39,29 +39,33 @@ class InvoiceSettlement
         return in_array($user->role, ['super_admin', 'partner', 'finance'], true) || \App\Support\DataAccess::onFinanceList($user);
     }
 
-    public const MODES = ['Bank transfer', 'UPI', 'Cheque', 'Cash', 'Card', 'Other'];
+    public const MODES = ['Bank transfer', 'Wire (SWIFT)', 'UPI', 'Cheque', 'Cash', 'Card', 'Other'];
 
     public function __construct(private readonly ClientLedgerSync $ledger) {}
 
     /** Record a payment (full or part) against the invoice's balance. */
-    public function markPaid(PatentInvoiceIn $invoice, float $amount, string $date, string $mode, ?string $reference, User $user, ?string $ip = null, ?string $agent = null): RegisterPayment
+    public function markPaid(PatentInvoiceIn $invoice, float $amount, string $date, string $mode, ?string $reference, User $user, ?string $ip = null, ?string $agent = null, array $extra = []): RegisterPayment
     {
         abort_unless(self::canPay($user), 403, 'Only Accounts, a Director, a System Admin or someone on the Financial access list can mark invoices paid.');
         \App\Support\FinancePeriod::assertOpen($date);
 
-        $payment = DB::transaction(function () use ($invoice, $amount, $date, $mode, $reference, $user, $ip, $agent) {
+        $payment = DB::transaction(function () use ($invoice, $amount, $date, $mode, $reference, $user, $ip, $agent, $extra) {
             $row = PatentInvoiceIn::whereKey($invoice->id)->lockForUpdate()->firstOrFail();
             $this->assertOpenInvoice($row);
             $balance = (float) $row->balance_due;
             abort_if($amount <= 0, 422, 'Enter an amount above zero.');
             abort_if($amount - $balance > 0.009, 422, 'The amount is more than the balance due ('.number_format($balance, 2).').');
 
-            $rate = (float) ($row->exchange_rate ?? 1) ?: 1.0;
+            // A USD receipt is valued at the rate the bank credited (when given): the gap to the invoice's own rate is the
+            // exchange gain or loss, posted to the client ledger. Otherwise the invoice's frozen rate is used.
+            $rate = (float) ($extra['receipt_rate'] ?? 0) ?: $this->documentRate($row);
             $payment = RegisterPayment::create([
                 'patent_invoice_in_id' => $row->id, 'client_id' => $row->client_id, 'source' => 'portal', 'recorded_by_id' => $user->id,
                 'zoho_payment_id' => 'portal:'.Str::uuid(), 'payment_date' => Carbon::parse($date)->toDateString(),
                 'amount' => round($amount, 2), 'currency' => $row->currency ?: 'INR', 'exchange_rate' => $rate,
                 'amount_bcy' => round($amount * $rate, 2), 'payment_mode' => $mode, 'reference' => $reference, 'estimated' => false,
+                'firc_number' => $extra['firc_number'] ?? null, 'firc_date' => $extra['firc_date'] ?? null,
+                'remittance_reference' => $extra['remittance_reference'] ?? null, 'bank_charges' => $extra['bank_charges'] ?? null,
             ]);
             $left = round($balance - $amount, 2);
             $row->update([
@@ -183,6 +187,47 @@ class InvoiceSettlement
                 'ip_address' => $ip, 'user_agent' => $agent]);
         });
         $this->afterChange($payment->invoice?->fresh());
+    }
+
+    /**
+     * Reverse a payment that was recorded by mistake or bounced: it stays on record (voided, with who and why) but no longer
+     * counts. The invoice balance and status are recomputed and the client ledger rebuilt. Same people as Mark paid.
+     */
+    /** The invoice's own rate; a USD row with none (an old import) takes the latest published rate, never 1. */
+    private function documentRate($row): float
+    {
+        $own = (float) ($row->exchange_rate ?? 0);
+        if ($own > 0 || strtoupper((string) $row->currency) === 'INR' || ! $row->currency) {
+            return $own > 0 ? $own : 1.0;
+        }
+
+        return (float) (app(\App\Services\Fx\FxRateService::class)->at()['rate'] ?? 1.0) ?: 1.0;
+    }
+
+    public function reversePayment(RegisterPayment $payment, string $reason, User $user, ?string $ip = null, ?string $agent = null): void
+    {
+        abort_unless(self::canPay($user), 403, 'Only Accounts, a Director, a System Admin or someone on the Financial access list can reverse a payment.');
+        abort_if(mb_strlen(trim($reason)) < 5, 422, 'Give a reason of at least 5 characters.');
+        \App\Support\FinancePeriod::assertOpen($payment->payment_date);
+
+        $invoiceId = DB::transaction(function () use ($payment, $reason, $user, $ip, $agent) {
+            $row = RegisterPayment::whereKey($payment->id)->lockForUpdate()->firstOrFail();
+            abort_unless($row->kind === RegisterPayment::CASH, 422, 'Only a cash payment can be reversed here.');
+            abort_unless($row->voided_at === null, 422, 'This payment has already been reversed.');
+            $document = PatentInvoiceIn::whereKey($row->patent_invoice_in_id)->lockForUpdate()->firstOrFail();
+            abort_if($document->zoho_invoice_id, 422, 'This invoice is linked to Zoho Books: reverse the payment there and it follows here.');
+            abort_unless($document->type === 'invoice', 422, 'Only an invoice payment can be reversed.');
+
+            $row->update(['voided_at' => now(), 'voided_by_id' => $user->id, 'void_reason' => trim($reason)]);
+            $document->refresh()->refreshBalance(true);
+            AuditLog::create(['user_id' => $user->id, 'action' => 'payment_reversed', 'subject_type' => 'RegisterPayment', 'subject_id' => $row->id,
+                'metadata' => ['invoice_id' => $document->id, 'uin' => $document->invoice_uin, 'amount' => (float) $row->amount, 'currency' => $row->currency, 'reason' => trim($reason), 'balance_after' => (float) $document->balance_due],
+                'ip_address' => $ip, 'user_agent' => $agent]);
+
+            return $document->id;
+        });
+
+        $this->afterChange(PatentInvoiceIn::find($invoiceId));
     }
 
     /** Ask for a waiver; partners and super admins are notified to approve it. */

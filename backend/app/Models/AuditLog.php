@@ -25,6 +25,23 @@ class AuditLog extends Model
         'created_at' => 'datetime',
     ];
 
+    protected static function booted(): void
+    {
+        // Anything written while a super admin is signed in as someone else names the real person.
+        static::creating(function (self $log) {
+            try {
+                $by = app()->bound('session') ? session('impersonator_id') : null;
+            } catch (\Throwable) {
+                $by = null;
+            }
+            if ($by && ! in_array($log->action, ['impersonate_start', 'impersonate_stop'], true)) {
+                $meta = (array) ($log->metadata ?? []);
+                $meta['impersonated_by'] = (int) $by;
+                $log->metadata = $meta;
+            }
+        });
+    }
+
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);

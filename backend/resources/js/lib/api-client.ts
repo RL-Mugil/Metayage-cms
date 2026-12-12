@@ -8,6 +8,7 @@ import type {
 } from '@/types'
 import type { MatterWorkspace, MatterWorkspaceResponse, StageDateSuggestion, StageEvent } from '@/types/matter-workspace'
 import type { ZohoQuotePreview } from '@/types/zoho'
+import type { BuiltinRule, CalendarPreview, CalendarSimulationRow, DeadlineRule, DeadlineRuleInput, LifecycleTemplate, OfficeHoliday, RenewalCalendarInput, RenewalCalendarRow, CustomEventType, CustomStatus, RestageRow, RuleSimulation, StatusesData, ServiceTransition, TransitionInput, TransitionsData, StageListInfo, StageListRow, RulesMeta, TemplateInput, TemplatesMeta } from '@/types/rules-editor'
 import type { TrademarkDetails, TrademarkInput } from '@/types/trademark'
 import type { FilingFormName, FilingOptions, FilingPrefill, Form1Input, Form1Prefill, InventorInput, InventorRecord, IpoAddress, IpoServiceAddress, IpoSettings } from '@/types/ipo-forms'
 
@@ -36,6 +37,14 @@ export interface FinancialStats {
   quotes_unpaid_count?: number; quotes_unpaid_value?: number; filtered?: boolean
   monthly?: { month: string; key: string; billed: number; received: number; outstanding: number; quoted: number }[]
 }
+
+/** One collected problem on the Error Log screen (ops_incidents). */
+export interface OpsIncidentRow {
+  id: number; source: 'app' | 'frontend' | 'monitor' | string; scope: string | null; title: string
+  meaning: string; impact: string; action: string; technical: string | null
+  occurrences: number; first_seen_at: string; last_seen_at: string; status: 'open' | 'resolved'; resolved_at: string | null
+}
+export interface OpsIncidentSummary { open: number; open_frontend: number; seen_last_24h: number; occurrences_last_24h: number; resolved_last_7d: number }
 
 export function getCsrfToken(): string {
   if (typeof document === 'undefined') return ''
@@ -291,6 +300,25 @@ export interface ZohoExportReport {
   skipped_overhead?: number
 }
 export type ZohoExportLastImport = Partial<Record<ZohoExportReport['kind'], { at: string; by: string; file: string; documents: number }>>
+export interface UsdImportReport {
+  format: 'form' | 'register'
+  rows: number
+  new: number
+  changed: number
+  identical: number
+  case_unmatched: number
+  applied: boolean
+  skipped: { line: string; number: string | null; reason: string }[]
+  skipped_count: number
+  blocked: { line: string; number: string; reason: string }[]
+  blocked_count: number
+  unmatched: { line: string; number: string; client: string }[]
+  by_currency: Record<string, { count: number; total: number }>
+  rate_missing: number
+  rates_added: number
+}
+export interface UsdImportPreview { token: string; file: string; report: UsdImportReport }
+
 export interface ZohoExportResult {
   reports: ZohoExportReport[]
   last_import?: ZohoExportLastImport
@@ -333,12 +361,36 @@ export interface PortfolioInsights {
   changes: Array<{ at: string; kind: "stage" | "deadline" | "invoice" | "payment"; text: string; project_id: number | null; docket_number: string | null }>
 }
 
+export interface IpAssetProgress {
+  percent: number; milestone: string; milestone_label: string; next_label: string | null
+  elapsed_days: number | null; typical_days: number | null; timeline_percent: number | null
+  milestones: { key: string; label: string; percent: number; reached: boolean }[]
+}
+export interface IpAssetEntry {
+  project_id: number; office: string; invention_number: string | null; title: string | null; docket_number: string | null
+  filing_date: string | null; figure_url: string | null; has_showcase: boolean
+  grant_number?: string | null; grant_date?: string | null
+  stage?: string | null; progress?: IpAssetProgress
+}
+export interface IpAssetsResponse { granted: IpAssetEntry[]; in_progress: IpAssetEntry[] }
+export interface IpAssetShowcase {
+  figure_url: string | null; abstract: string | null; applications: string | null; advantages: string | null; uniqueness: string | null; claims: string | null
+  published: boolean; ai_drafted_at: string | null
+  figures: { id: number; url: string; caption: string | null }[]
+}
+export interface IpAssetDetail {
+  project_id: number; invention_number: string | null; title: string | null; office: string; technology_field: string | null
+  offices: { office: string; status: string; grant_number: string | null; grant_date: string | null; project_id: number }[]
+  showcase: IpAssetShowcase | null
+}
+
 export interface PaymentDetails {
   account_name: string | null; bank_name: string | null; account_number: string | null; ifsc: string | null
   swift: string | null; branch: string | null; upi_id: string | null; note: string | null
   upi_qr_url: string | null; razorpay_enabled: boolean; razorpay_mode: 'test' | 'live'
   razorpay_key_id: string | null; razorpay_key_secret?: string | null; razorpay_webhook_secret?: string | null
   razorpay_configured: boolean; razorpay_fee_notice: string
+  usd_bank?: { account_name?: string; bank_name?: string; account_number?: string; swift?: string; iban?: string; branch?: string; address?: string; note?: string } | null
 }
 /** What a service code means, in plain words (App\Support\ServiceExplainer). */
 export interface ServiceInfo { code: string; label: string; what: string; why: string | null; office: string | null }
@@ -365,8 +417,25 @@ export interface TeamInsights {
   heatmap: { start: string; days: Record<string, number>; overdue: number }
   leaderboard: Array<{ user_id: number; name: string; stages: number; deadlines: number; score: number }> | null
 }
+export interface ClientTipRow { id: number; client_id: number; rule: string; window_days: number; title: string; body: string; status: string; created_at: string; client?: { company_name?: string | null; legal_name?: string | null; client_code?: string | null } }
+export interface CapacityWeek { week_start: string; capacity_hours: number; task_hours: number; deadline_hours: number; demand_hours: number; utilization: number; leave_days: number }
+export interface CapacityPerson { user_id: number; name: string; role: string | null; overloaded: boolean; weeks: CapacityWeek[] }
+export interface CapacityData { people: CapacityPerson[]; weeks: string[]; team: { capacity_hours: number; demand_hours: number; utilization: number; people_short: number; weeks: number }; overload_over: number; computed_at: string | null }
+export interface SkillDef { id: number; category: string; code: string; name: string }
+export interface PersonSkillRow { skill_id: number; name: string; category: string; level: number; source: 'self' | 'manager' | 'derived'; verified: boolean }
+export interface MySkillsData { skills: PersonSkillRow[]; evidence: { skill_id: number; name: string; category: string; matters: number; hours: string; last_worked_on: string | null }[] }
+export interface SkillPerson { type: 'user' | 'contractor'; id: number; name: string; role: string; skills: PersonSkillRow[] }
+export interface SkillPeopleData { people: SkillPerson[]; consultants: SkillPerson[] }
+export interface ForecastItem { invoice_id: number; invoice_uin: string | null; invoice_date: string | null; client_id: number; client_code: string | null; company_name: string | null; legal_name: string | null; amount_inr: string; due_on: string; predicted_date: string; slow_date: string; probability_late: string; confidence: string; basis: string; sample_size: number; promise_broken: boolean | number; priority: string }
+export interface CollectionsForecastData { items: ForecastItem[]; inflow: Record<string, number>; totals: { open_amount: number; overdue_amount: number; likely_late_amount: number; broken_promises: number }; computed_at: string | null }
+export interface ClientHealthRow { client_id: number; client_code: string | null; company_name: string | null; legal_name: string | null; score: number; previous_score: number | null; components: Record<string, number | null>; at_risk: boolean | number; growth_opportunity: boolean | number; reasons: string[]; computed_at: string }
+export interface ClientHealthData { data: ClientHealthRow[]; summary: { at_risk: number; growth: number; scored: number }; weights: Record<string, number>; computed_at: string | null }
+export interface TurnaroundRow { office: string; service_code: string; stage: string; samples: number; median_days: string; p25_days: string; p75_days: string; p90_days: string; planned_days: string | null }
+export interface TurnaroundData { data: TurnaroundRow[]; min_samples: number; window_months: number; computed_at: string | null; quality: { completed_stages: number; usable_stages: number; usable_pct: number } }
 export interface SavedViewRow { id: number; name: string; filters: Record<string, unknown> }
-export interface NotificationChannelPrefs { categories: Record<string, string>; channels: Record<string, 'in_app' | 'email' | 'both' | 'off'> }
+export type NotificationChannelChoice = 'in_app' | 'email' | 'both' | 'digest' | 'off'
+export interface QuietHours { enabled: boolean; start: string; end: string }
+export interface NotificationChannelPrefs { categories: Record<string, string>; channels: Record<string, NotificationChannelChoice>; quiet_hours: QuietHours; timezone: string }
 
 /** Six-month KPI trend lines (oldest first). */
 export interface DashboardTrends {
@@ -427,6 +496,27 @@ export interface ManualPayslipPreview {
   existing: { payslip_id: number; run_id: number; run_type: string; run_status: string } | null
 }
 
+/** What the invoice / quotation form can fill once a client (and then a case) is chosen. */
+export interface DocumentPrefill {
+  client: { id: number; code: string; name: string; circle: string | null; payment_terms: string | null; account_manager_id: number | null; account_manager_name: string | null; state_of_supply: string | null; country: string | null; is_usd: boolean }
+  projects: { id: number; docket_number: string; project_name: string | null; invention_number: string | null; patent_office_code: string | null; service_code: string | null }[]
+  case: {
+    project_id: number; docket_number: string; invention_number: string | null; patent_office_code: string | null; service_code: string | null; title: string | null; first_inventor: string | null
+    application_number: string | null; circle: string | null; client_manager_id: number | null; client_reference: string | null
+    fees: { patent_office_fees: number; service_fees: number; other_expenses: number; discount_percentage: number; from: string } | null
+  } | null
+  inventors: { id: number; full_name: string }[]
+  entered_by: { id: number; name: string }
+  rate: { rate: number; raw_rate: number; rate_date: string; source: string; stale: boolean; manual: boolean } | null
+  defaults: { forex_charge_pct: number; lut_number: string | null; sac_code: string | null; place_of_supply: string | null }
+}
+
+export interface UsdPayment {
+  id: number; payment_date: string; amount: number | string; currency: string; exchange_rate: number | string; amount_bcy: number | string
+  payment_mode: string | null; reference: string | null; firc_number: string | null; firc_date: string | null; remittance_reference: string | null
+  bank_charges: number | string | null; voided_at: string | null; void_reason: string | null
+}
+
 export const api = {
   async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
     const method = (options.method || 'GET').toUpperCase()
@@ -442,7 +532,11 @@ export const api = {
       ...options, headers, credentials: 'same-origin',
     })
     if (!response.ok) {
-      if (response.status === 401) { window.location.href = '/login'; return null as unknown as T }
+      if (response.status === 401) {
+        const body = await response.clone().json().catch(() => ({})) as { reason?: string }
+        window.location.href = body.reason === 'idle' ? '/login?reason=idle' : '/login'
+        return null as unknown as T
+      }
       if (response.status === 503) {
         const body = await response.clone().json().catch(() => ({})) as { maintenance?: boolean }
         // Maintenance mode was switched on while this tab was open: reload to show the maintenance page.
@@ -489,12 +583,11 @@ export const api = {
   },
   async deleteSavedView(id: number): Promise<{ ok: boolean }> { return this.request(`/saved-views/${id}`, { method: 'DELETE' }) },
   async getNotificationChannels(): Promise<NotificationChannelPrefs> { return this.request('/settings/notification-channels') },
-  async updateNotificationChannels(channels: Record<string, string>): Promise<NotificationChannelPrefs> {
-    return this.request('/settings/notification-channels', { method: 'PUT', body: JSON.stringify({ channels }) })
+  async updateNotificationChannels(change: { channels?: Record<string, string>; quiet_hours?: Partial<QuietHours> }): Promise<NotificationChannelPrefs> {
+    return this.request('/settings/notification-channels', { method: 'PUT', body: JSON.stringify(change) })
   },
   async getDashboardQuoted(): Promise<any[]> { return this.request('/dashboard/drill/quoted') },
   async getDashboardTrends(): Promise<DashboardTrends> { return this.request('/dashboard/trends') },
-  async getCaseInsights(projectId: number | string): Promise<CaseInsightsData> { return this.request(`/projects/${projectId}/insights`) },
   // ── Client hub (client users see their own client; staff pass clientId) ──
   async getClientHub(clientId?: number | null): Promise<ClientHubData> {
     return this.request(`/client-hub${clientId ? `?client_id=${clientId}` : ''}`)
@@ -545,6 +638,25 @@ export const api = {
     if (!response.ok) { const body = await response.json().catch(() => ({})) as { message?: string }; throw new Error(body.message || 'QR upload failed') }
     return response.json() as Promise<PaymentDetails>
   },
+  async getIpAssets(clientId?: number): Promise<IpAssetsResponse> { return this.request(`/ip-assets${clientId ? `?client_id=${clientId}` : ""}`) },
+  async getIpAsset(projectId: number): Promise<IpAssetDetail> { return this.request(`/ip-assets/${projectId}`) },
+  async updateIpAsset(projectId: number, data: Partial<Pick<IpAssetShowcase, "abstract" | "applications" | "advantages" | "uniqueness" | "claims" | "published">>): Promise<IpAssetDetail> {
+    return this.request(`/ip-assets/${projectId}`, { method: "PUT", body: JSON.stringify(data) })
+  },
+  async uploadIpAssetFigure(projectId: number, file: File): Promise<IpAssetDetail> {
+    const formData = new FormData(); formData.append("figure", file)
+    const response = await fetch(`/api/ip-assets/${projectId}/figure`, { method: "POST", headers: { "X-XSRF-TOKEN": getCsrfToken(), Accept: "application/json" }, credentials: "same-origin", body: formData })
+    if (!response.ok) { const body = await response.json().catch(() => ({})) as { message?: string }; throw new Error(body.message || "Figure upload failed") }
+    return response.json() as Promise<IpAssetDetail>
+  },
+  async removeIpAssetFigure(projectId: number): Promise<IpAssetDetail> { return this.request(`/ip-assets/${projectId}/figure`, { method: "DELETE" }) },
+  async addIpAssetImages(projectId: number, files: File[], caption?: string): Promise<IpAssetDetail> {
+    const formData = new FormData(); files.forEach((f) => formData.append("figures[]", f)); if (caption) formData.append("caption", caption)
+    const response = await fetch(`/api/ip-assets/${projectId}/gallery`, { method: "POST", headers: { "X-XSRF-TOKEN": getCsrfToken(), Accept: "application/json" }, credentials: "same-origin", body: formData })
+    if (!response.ok) { const body = await response.json().catch(() => ({})) as { message?: string }; throw new Error(body.message || "Image upload failed") }
+    return response.json() as Promise<IpAssetDetail>
+  },
+  async deleteIpAssetImage(projectId: number, imageId: number): Promise<IpAssetDetail> { return this.request(`/ip-assets/${projectId}/gallery/${imageId}`, { method: "DELETE" }) },
   async getRazorpayConfig(): Promise<PaymentDetails & { razorpay: { enabled: boolean; mode: 'test' | 'live'; key_id: string | null; fee_notice: string } }> {
     return this.request('/payments/razorpay/config')
   },
@@ -559,8 +671,8 @@ export const api = {
     return this.request(`/patent-portfolio/insights${q.toString() ? `?${q}` : ''}`)
   },
   /** Firm-wide switches (weekly digest, leaderboard); only a super admin can change them. */
-  async getSwitches(): Promise<Record<string, boolean>> { return this.request('/settings/switches') },
-  async updateSwitches(data: Record<string, boolean>): Promise<Record<string, boolean>> {
+  async getSwitches(): Promise<Record<string, boolean> & { idle_timeout_minutes?: number }> { return this.request('/settings/switches') },
+  async updateSwitches(data: Record<string, boolean | number>): Promise<Record<string, boolean> & { idle_timeout_minutes?: number }> {
     return this.request('/settings/switches', { method: 'PUT', body: JSON.stringify(data) })
   },
   async getDashboardCollected(month?: string): Promise<any[]> {
@@ -575,10 +687,11 @@ export const api = {
   async getClientStats(): Promise<{ total: number; active: number; inactive: number; prospect: number; b2b: number; b2c: number; export: number; unregistered: number }> {
     return this.request('/clients/stats')
   },
-  async getProjectStats(roleFilter?: string, tab?: string): Promise<{ total: number; open: number; in_progress: number; on_hold: number; overdue: number }> {
+  async getProjectStats(roleFilter?: string, tab?: string, section?: 'projects' | 'renewals'): Promise<{ total: number; open: number; in_progress: number; on_hold: number; overdue: number }> {
     const params = new URLSearchParams()
     if (roleFilter && roleFilter !== 'all') params.set('role_filter', roleFilter)
     if (tab) params.set('tab', tab)
+    if (section) params.set('section', section)
     const q = params.toString()
     return this.request(`/projects/stats${q ? `?${q}` : ''}`)
   },
@@ -876,8 +989,62 @@ export const api = {
   // Approves an auto-generated renewal quote (90-day-prior estimate) — marks it Accepted,
   // does NOT create an invoice; staff raise the real invoice separately.
   // ── Settling invoices (Pending Payments) ──
-  async markInvoicePaid(id: number, data: { amount: number; date: string; mode: string; reference?: string }): Promise<{ ok: boolean }> {
+  async markInvoicePaid(id: number, data: { amount: number; date: string; mode: string; reference?: string; receipt_rate?: number; firc_number?: string; firc_date?: string; bank_charges?: number }): Promise<{ ok: boolean }> {
     return this.request(`/pending-payments/${id}/mark-paid`, { method: 'POST', body: JSON.stringify(data) })
+  },
+  async markInvoicesPaidBulk(data: { ids: number[]; date: string; mode: string; reference?: string }): Promise<{ paid: { id: number; number: string | null; amount: number }[]; skipped: { id: number; number: string | null; reason: string }[] }> {
+    return this.request('/pending-payments/mark-paid-bulk', { method: 'POST', body: JSON.stringify(data) })
+  },
+  async previewUsdImport(file: File): Promise<UsdImportPreview> {
+    const formData = new FormData()
+    formData.append('file', file)
+    const response = await fetch('/api/usd-billing/import/preview', {
+      method: 'POST', headers: { 'X-XSRF-TOKEN': getCsrfToken(), Accept: 'application/json' }, credentials: 'same-origin', body: formData,
+    })
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({}))
+      const errors = (err as { errors?: Record<string, string[]> }).errors
+      throw new Error(Object.values(errors ?? {})[0]?.[0] || (err as { message?: string }).message || 'Could not read the file')
+    }
+    return (await response.json()) as UsdImportPreview
+  },
+  async runUsdImport(token: string): Promise<{ file: string; report: UsdImportReport }> {
+    return this.request('/usd-billing/import', { method: 'POST', body: JSON.stringify({ token }) })
+  },
+  async downloadUsdFile(path: string, fallbackName: string): Promise<void> {
+    const response = await fetch(`/api${path}`, { credentials: 'same-origin', headers: { Accept: 'application/octet-stream' } })
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({}))
+      throw new Error((err as { message?: string }).message || 'Download failed')
+    }
+    const name = /filename="?([^";]+)"?/.exec(response.headers.get('Content-Disposition') ?? '')?.[1] ?? fallbackName
+    const url = URL.createObjectURL(await response.blob())
+    const link = document.createElement('a')
+    link.href = url
+    link.download = name
+    link.click()
+    URL.revokeObjectURL(url)
+  },
+  async searchImpersonationUsers(q: string): Promise<{ id: number; name: string; email: string; role: string }[]> {
+    return this.request(`/impersonation/users?q=${encodeURIComponent(q)}`)
+  },
+  async getUsdPayments(id: number): Promise<UsdPayment[]> {
+    return this.request(`/usd-billing/documents/${id}/payments`)
+  },
+  async reversePayment(paymentId: number, reason: string): Promise<{ ok: boolean }> {
+    return this.request(`/pending-payments/payments/${paymentId}/reverse`, { method: 'POST', body: JSON.stringify({ reason }) })
+  },
+  async updateUsdFirc(paymentId: number, data: { firc_number: string; firc_date: string; remittance_reference?: string; bank_charges?: number }): Promise<UsdPayment> {
+    return this.request(`/usd-billing/payments/${paymentId}/firc`, { method: 'PUT', body: JSON.stringify(data) })
+  },
+  async getDocumentPrefill(clientId: number, projectId?: number | null, type?: 'invoice' | 'quote'): Promise<DocumentPrefill> {
+    const q = new URLSearchParams({ client_id: String(clientId) })
+    if (projectId) q.set('project_id', String(projectId))
+    if (type) q.set('type', type)
+    return this.request(`/finance/document-prefill?${q}`)
+  },
+  async emailUsdDocument(id: number): Promise<{ sent_to: string[] }> {
+    return this.request(`/usd-billing/documents/${id}/send`, { method: 'POST', body: JSON.stringify({}) })
   },
   async requestWaiver(id: number, amount: number, reason: string): Promise<{ ok: boolean }> {
     return this.request(`/pending-payments/${id}/waiver`, { method: 'POST', body: JSON.stringify({ amount, reason }) })
@@ -979,11 +1146,162 @@ export const api = {
   async getFilingPrefill(projectId: number | string): Promise<FilingPrefill> {
     return this.request(`/projects/${projectId}/ipo-forms/filing`)
   },
+  // ── Renewal fee rows: manual due date, payment, instruction ─────────────────
+  async setRenewalDueDate(id: number, due_date: string, reason: string): Promise<unknown> {
+    return this.request(`/docket/renewals/${id}/due-date`, { method: 'PATCH', body: JSON.stringify({ due_date, reason }) })
+  },
+  async unlockRenewalDueDate(id: number): Promise<unknown> {
+    return this.request(`/docket/renewals/${id}/unlock`, { method: 'POST' })
+  },
+  async markRenewalPaid(id: number, data: { paid_date: string; amount?: number | null; currency?: string | null; govt_fee?: number | null; professional_fee?: number | null; reference?: string | null; notes?: string | null }): Promise<unknown> {
+    return this.request(`/docket/renewals/${id}/paid`, { method: 'POST', body: JSON.stringify(data) })
+  },
+  async markRenewalUnpaid(id: number, reason: string): Promise<unknown> {
+    return this.request(`/docket/renewals/${id}/unpaid`, { method: 'POST', body: JSON.stringify({ reason }) })
+  },
+  async recordRenewalDecision(id: number, decision: 'renew' | 'lapse' | 'ask', note?: string | null): Promise<unknown> {
+    return this.request(`/docket/renewals/${id}/decision`, { method: 'POST', body: JSON.stringify({ decision, note: note || null }) })
+  },
+  async bulkMarkRenewalsPaid(items: Array<{ id: number; paid_date: string; reference?: string | null }>): Promise<{ paid: number }> {
+    return this.request('/renewals/bulk-paid', { method: 'POST', body: JSON.stringify({ items }) })
+  },
   async generateFilingForm(projectId: number | string, form: FilingFormName, options: FilingOptions): Promise<void> {
     return downloadIpoForm(`/projects/${projectId}/ipo-forms/${form}/generate`, options, `${form}.docx`)
   },
   async updateIpoApplicant(projectId: number | string, data: IpoAddress & { nationality?: string | null; contact_email?: string | null; phone?: string | null }): Promise<{ ok: boolean }> {
     return this.request(`/projects/${projectId}/ipo-forms/applicant`, { method: 'PUT', body: JSON.stringify(data) })
+  },
+  // ── Rules & Workflows editor ────────────────────────────────────────────────
+  async rulesMeta(): Promise<RulesMeta> {
+    return this.request('/rules-editor/rules/meta')
+  },
+  async listDeadlineRules(params: { office?: string; service?: string; status?: string } = {}): Promise<DeadlineRule[]> {
+    const q = new URLSearchParams()
+    Object.entries(params).forEach(([k, v]) => { if (v) q.set(k, v) })
+    return this.request(`/rules-editor/rules${q.toString() ? `?${q}` : ''}`)
+  },
+  async builtinRules(office: string): Promise<BuiltinRule[]> {
+    return this.request(`/rules-editor/rules/builtin?office=${encodeURIComponent(office)}`)
+  },
+  async createDeadlineRule(data: DeadlineRuleInput): Promise<DeadlineRule> {
+    return this.request('/rules-editor/rules', { method: 'POST', body: JSON.stringify(data) })
+  },
+  async saveDeadlineRule(id: number, data: DeadlineRuleInput): Promise<DeadlineRule> {
+    return this.request(`/rules-editor/rules/${id}`, { method: 'PUT', body: JSON.stringify(data) })
+  },
+  async deleteDeadlineRule(id: number): Promise<void> {
+    await this.request(`/rules-editor/rules/${id}`, { method: 'DELETE' })
+  },
+  async copyDeadlineRule(id: number, version: string, effectiveFrom: string): Promise<DeadlineRule> {
+    return this.request(`/docket/rules/${id}/copy`, { method: 'POST', body: JSON.stringify({ version, effective_from: effectiveFrom }) })
+  },
+  async setDeadlineRuleStatus(id: number, status: 'Approved' | 'Retired'): Promise<DeadlineRule> {
+    return this.request(`/docket/rules/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) })
+  },
+  async simulateDeadlineRule(id: number, anchorDate: string): Promise<RuleSimulation> {
+    return this.request(`/docket/rules/${id}/simulate`, { method: 'POST', body: JSON.stringify({ anchor_date: anchorDate }) })
+  },
+  async listHolidays(office?: string): Promise<OfficeHoliday[]> {
+    return this.request(`/rules-editor/holidays${office ? `?office=${encodeURIComponent(office)}` : ''}`)
+  },
+  async addHoliday(data: { office: string; holiday_date: string; name: string }): Promise<OfficeHoliday> {
+    return this.request('/rules-editor/holidays', { method: 'POST', body: JSON.stringify(data) })
+  },
+  async deleteHoliday(id: number): Promise<void> {
+    await this.request(`/rules-editor/holidays/${id}`, { method: 'DELETE' })
+  },
+  async templatesMeta(): Promise<TemplatesMeta> {
+    return this.request('/rules-editor/templates/meta')
+  },
+  async listTemplates(office?: string): Promise<LifecycleTemplate[]> {
+    return this.request(`/rules-editor/templates${office ? `?office=${encodeURIComponent(office)}` : ''}`)
+  },
+  async createTemplate(data: TemplateInput): Promise<LifecycleTemplate> {
+    return this.request('/rules-editor/templates', { method: 'POST', body: JSON.stringify(data) })
+  },
+  async saveTemplate(id: number, data: Pick<TemplateInput, 'name' | 'notes' | 'stages'>): Promise<LifecycleTemplate> {
+    return this.request(`/rules-editor/templates/${id}`, { method: 'PUT', body: JSON.stringify(data) })
+  },
+  async deleteTemplate(id: number): Promise<void> {
+    await this.request(`/rules-editor/templates/${id}`, { method: 'DELETE' })
+  },
+  async approveTemplate(id: number, moveExistingCases = false): Promise<LifecycleTemplate & { moved?: number; migration_version?: string | null; project_ids?: number[] }> {
+    return this.request(`/rules-editor/templates/${id}/approve`, { method: 'POST', body: JSON.stringify({ move_existing_cases: moveExistingCases }) })
+  },
+  async restagePreview(id: number): Promise<RestageRow[]> {
+    return this.request(`/rules-editor/templates/${id}/restage`)
+  },
+  async restageApply(id: number, projectIds: number[]): Promise<{ moved: number; migration_version: string }> {
+    return this.request(`/rules-editor/templates/${id}/restage`, { method: 'POST', body: JSON.stringify({ project_ids: projectIds }) })
+  },
+  async restageRevert(migrationVersion: string, projectIds: number[]): Promise<{ reverted: number }> {
+    return this.request('/rules-editor/restage/revert', { method: 'POST', body: JSON.stringify({ migration_version: migrationVersion, project_ids: projectIds }) })
+  },
+  async listTransitions(office: string): Promise<TransitionsData> {
+    return this.request(`/rules-editor/transitions${office ? `?office=${encodeURIComponent(office)}` : ''}`)
+  },
+  async createTransition(data: TransitionInput): Promise<ServiceTransition> {
+    return this.request('/rules-editor/transitions', { method: 'POST', body: JSON.stringify(data) })
+  },
+  async updateTransition(id: number, data: TransitionInput): Promise<ServiceTransition> {
+    return this.request(`/rules-editor/transitions/${id}`, { method: 'PUT', body: JSON.stringify(data) })
+  },
+  async deleteTransition(id: number): Promise<{ deleted: boolean }> {
+    return this.request(`/rules-editor/transitions/${id}`, { method: 'DELETE' })
+  },
+  async getLifecycleNodeCodes(): Promise<{ codes: Record<string, string[]> }> {
+    return this.request('/lifecycle-node-codes')
+  },
+  async saveLifecycleNodeCodes(codes: Record<string, string[]>): Promise<{ codes: Record<string, string[]> }> {
+    return this.request('/lifecycle-node-codes', { method: 'PUT', body: JSON.stringify({ codes }) })
+  },
+  async getCaseStatuses(): Promise<StatusesData> {
+    return this.request('/rules-editor/statuses')
+  },
+  async saveCaseStatuses(custom: CustomStatus[]): Promise<{ statuses: StatusesData['statuses'] }> {
+    return this.request('/rules-editor/statuses', { method: 'PUT', body: JSON.stringify({ custom }) })
+  },
+  async getEventTypes(): Promise<{ custom: CustomEventType[]; built_in_count: number }> {
+    return this.request('/rules-editor/event-types')
+  },
+  async saveEventTypes(custom: CustomEventType[]): Promise<{ custom: CustomEventType[] }> {
+    return this.request('/rules-editor/event-types', { method: 'PUT', body: JSON.stringify({ custom }) })
+  },
+  async getVocabulary(): Promise<{ statuses: { name: string; finished: boolean; outcome: boolean; colour: string }[]; event_types: Record<string, string>; offices: { code: string; label: string }[]; services: { code: string; label: string }[] }> {
+    return this.request('/vocabulary')
+  },
+  async getStageList(projectId: number): Promise<StageListInfo> {
+    return this.request(`/projects/${projectId}/stage-list`)
+  },
+  async saveStageList(projectId: number, scope: "case" | "all", rows: StageListRow[]): Promise<{ version: string; cases: number; stage_names: string[] }> {
+    return this.request(`/projects/${projectId}/stage-list`, { method: "PUT", body: JSON.stringify({ scope, rows }) })
+  },
+  async undoStageList(projectId: number, version: string): Promise<{ reverted: number }> {
+    return this.request(`/projects/${projectId}/stage-list/undo`, { method: "POST", body: JSON.stringify({ version }) })
+  },
+  async listCalendars(): Promise<RenewalCalendarRow[]> {
+    return this.request('/rules-editor/calendars')
+  },
+  async createCalendar(data: RenewalCalendarInput & { office: string }): Promise<RenewalCalendarRow> {
+    return this.request('/rules-editor/calendars', { method: 'POST', body: JSON.stringify(data) })
+  },
+  async saveCalendar(id: number, data: RenewalCalendarInput): Promise<RenewalCalendarRow> {
+    return this.request(`/rules-editor/calendars/${id}`, { method: 'PUT', body: JSON.stringify(data) })
+  },
+  async approveCalendar(id: number): Promise<RenewalCalendarRow> {
+    return this.request(`/rules-editor/calendars/${id}/approve`, { method: 'POST' })
+  },
+  async discardCalendar(id: number): Promise<void> {
+    await this.request(`/rules-editor/calendars/${id}`, { method: 'DELETE' })
+  },
+  async simulateCalendar(id: number, filingDate: string): Promise<CalendarSimulationRow[]> {
+    return this.request(`/rules-editor/calendars/${id}/simulate`, { method: 'POST', body: JSON.stringify({ filing_date: filingDate }) })
+  },
+  async previewCalendar(id: number): Promise<CalendarPreview> {
+    return this.request(`/rules-editor/calendars/${id}/preview`)
+  },
+  async regenerateCalendar(id: number, dryRun: boolean): Promise<{ applications: number; applied: boolean }> {
+    return this.request(`/rules-editor/calendars/${id}/regenerate`, { method: 'POST', body: JSON.stringify({ dry_run: dryRun }) })
   },
   async getIpoSettings(): Promise<IpoSettings> {
     return this.request('/settings/ipo')
@@ -1167,6 +1485,35 @@ export const api = {
     const query = params ? '?' + params.toString() : ''
     return this.request(`/audit-logs${query}`)
   },
+  async getCapacity(): Promise<CapacityData> { return this.request('/analytics/capacity') },
+  async setWeeklyHours(userId: number, hours: number | null): Promise<{ ok: boolean }> { return this.request(`/analytics/capacity/people/${userId}`, { method: 'PUT', body: JSON.stringify({ weekly_capacity_hours: hours }) }) },
+  async getSkillCatalog(): Promise<{ skills: Record<string, SkillDef[]> }> { return this.request('/skills') },
+  async getMySkills(): Promise<MySkillsData> { return this.request('/skills/mine') },
+  async saveMySkills(skills: { skill_id: number; level: number }[]): Promise<MySkillsData> { return this.request('/skills/mine', { method: 'PUT', body: JSON.stringify({ skills }) }) },
+  async getSkillPeople(): Promise<SkillPeopleData> { return this.request('/skills/people') },
+  async setPersonSkills(type: 'user' | 'contractor', id: number, skills: { skill_id: number; level: number }[]): Promise<SkillPeopleData> {
+    return this.request(`/skills/people/${type}/${id}`, { method: 'PUT', body: JSON.stringify({ skills }) })
+  },
+  async importSkills(file: File): Promise<{ imported: number; errors: string[] }> {
+    const formData = new FormData(); formData.append('file', file)
+    const response = await fetch('/api/skills/import', { method: 'POST', headers: { 'X-XSRF-TOKEN': getCsrfToken(), Accept: 'application/json' }, credentials: 'same-origin', body: formData })
+    const body = await response.json().catch(() => ({})) as { message?: string; imported?: number; errors?: string[] }
+    if (!response.ok) throw new Error(body.message || 'Import failed')
+    return body as { imported: number; errors: string[] }
+  },
+  async getCollectionsForecast(): Promise<CollectionsForecastData> { return this.request('/analytics/collections-forecast') },
+  async getClientHealth(): Promise<ClientHealthData> { return this.request('/analytics/client-health') },
+  async getTurnaround(office?: string): Promise<TurnaroundData> { return this.request(`/analytics/turnaround${office ? '?office=' + encodeURIComponent(office) : ''}`) },
+  async getClientTips(status: string): Promise<{ data: ClientTipRow[]; counts: Record<string, number> }> { return this.request(`/client-tips?status=${status}`) },
+  async updateClientTip(id: number, body: { title: string; body: string }): Promise<ClientTipRow> { return this.request(`/client-tips/${id}`, { method: 'PUT', body: JSON.stringify(body) }) },
+  async approveClientTip(id: number): Promise<ClientTipRow> { return this.request(`/client-tips/${id}/approve`, { method: 'POST' }) },
+  async dismissClientTip(id: number): Promise<ClientTipRow> { return this.request(`/client-tips/${id}/dismiss`, { method: 'POST' }) },
+  async getOpsIncidents(params?: URLSearchParams): Promise<PaginatedResponse<OpsIncidentRow> & { summary?: OpsIncidentSummary }> {
+    return this.request(`/ops-incidents${params ? '?' + params.toString() : ''}`)
+  },
+  async resolveOpsIncident(id: number): Promise<OpsIncidentRow> {
+    return this.request(`/ops-incidents/${id}/resolve`, { method: 'POST' })
+  },
   async getZohoAuditMonitoring(): Promise<ZohoAuditMonitoring> {
     return this.request('/audit-logs/zoho-monitoring')
   },
@@ -1188,7 +1535,7 @@ export const api = {
   async deletePatentInvoiceIn(id: number): Promise<{ message: string }> {
     return this.request(`/patent-invoices/in/${id}`, { method: 'DELETE' })
   },
-  async batchUpdatePatentInvoicesIn(ids: number[], action: string): Promise<{ updated: number }> {
+  async batchUpdatePatentInvoicesIn(ids: number[], action: string): Promise<{ updated: number; skipped?: { id: number; uin: string | null; reason: string }[] }> {
     return this.request('/patent-invoices/in/batch', { method: 'POST', body: JSON.stringify({ ids, action }) })
   },
   async convertPatentQuoteToInvoice(id: number): Promise<PatentInvoiceIn> {
@@ -1600,7 +1947,7 @@ export const api = {
   },
 
   // ── Compliance ──
-  async getComplianceStats(): Promise<{ critical: number; at_risk: number; on_track: number; compliant: number }> {
+  async getComplianceStats(): Promise<{ critical: number; at_risk: number; on_track: number; compliant: number; unverified: number }> {
     return this.request('/compliance/stats')
   },
   async getCompliance(): Promise<Record<string, unknown>[]> {
@@ -1616,6 +1963,9 @@ export const api = {
   },
   async updateCompliance(id: number | string, data: { assignee_id?: number | null; note?: string; resolved?: boolean }): Promise<Record<string, unknown>> {
     return this.request(`/compliance/${id}`, { method: 'PUT', body: JSON.stringify(data) })
+  },
+  async verifyCompliance(id: number | string, action: 'paid' | 'not_due', paidOn?: string): Promise<{ ok: boolean }> {
+    return this.request(`/compliance/${id}/verify`, { method: 'POST', body: JSON.stringify({ action, paid_on: paidOn }) })
   },
   async remindCompliance(id: number | string): Promise<{ message: string }> {
     return this.request(`/compliance/${id}/remind`, { method: 'POST' })
@@ -1708,6 +2058,21 @@ export const api = {
   },
   async saveRestVerifierConfig(slug: 'api_setu' | 'entitylocker', data: { client_id: string; client_secret: string; base_url: string; verify_path: string }): Promise<{ ok: boolean; message: string }> {
     return this.request(`/integrations/${slug}/config`, { method: 'POST', body: JSON.stringify(data) })
+  },
+  async saveEpoConfig(data: { consumer_key: string; consumer_secret: string }): Promise<{ ok: boolean; message: string }> {
+    return this.request('/integrations/epo_ops/config', { method: 'POST', body: JSON.stringify(data) })
+  },
+  async getEpoProposals(): Promise<EpoProposal[]> {
+    return this.request('/integrations/epo/proposals')
+  },
+  async startEpoSync(application?: string): Promise<{ ok: boolean; running: boolean }> {
+    return this.request('/integrations/epo/sync', { method: 'POST', body: JSON.stringify({ application: application || null }) })
+  },
+  async getEpoSyncStatus(): Promise<EpoSyncStatus> {
+    return this.request('/integrations/epo/sync-status')
+  },
+  async decideEpoProposal(id: number, action: 'approve' | 'reject'): Promise<{ ok: boolean }> {
+    return this.request(`/integrations/epo/proposals/${id}/${action}`, { method: 'POST', body: JSON.stringify({}) })
   },
   async saveDigiLockerConfig(data: { client_id: string; client_secret: string; authorize_url: string; token_url: string; document_pull_url: string; redirect_uri: string }): Promise<{ ok: boolean; message: string }> {
     return this.request('/integrations/digilocker/config', { method: 'POST', body: JSON.stringify(data) })
@@ -2463,6 +2828,19 @@ export const api = {
     return res.json()
   },
 
+  async docketReconcilePreview(files: File[]): Promise<DocketReconcilePreview> {
+    const form = new FormData()
+    files.forEach((f) => form.append('files[]', f))
+    const headers: Record<string, string> = { Accept: 'application/json', 'X-XSRF-TOKEN': getCsrfToken() }
+    const res = await fetch('/api/projects/docket-import/reconcile/preview', { method: 'POST', body: form, headers, credentials: 'same-origin' })
+    if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error((e as { message?: string }).message || `Error ${res.status}`) }
+    return res.json()
+  },
+
+  async docketReconcileApply(token: string, accepted: number[]): Promise<{ applied: { id: number; docket_number: string; label: string }[]; skipped: { id: number; docket_number: string; label: string; reason: string }[] }> {
+    return this.request('/projects/docket-import/reconcile/apply', { method: 'POST', body: JSON.stringify({ token, accepted }) })
+  },
+
   async docketImport(file: File, opts: {
     skip_conflicts?: boolean; skip_transferred?: boolean;
     skip_unknown_clients?: boolean;
@@ -2482,6 +2860,24 @@ export const api = {
     if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error((e as any).message || `Error ${res.status}`) }
     return res.json()
   },
+}
+
+export interface DocketReconcileItem {
+  id: number; project_id: number; docket_number: string; kind: string; label: string
+  before: string | null; after: string | null; evidence: string; default: boolean
+}
+export interface DocketReconcileCase {
+  reference: string; country: string; title: string; files: string[]; status: string; method: string; reason: string
+  project_id: number | null; docket_number: string | null; change_count: number
+}
+export interface DocketReconcilePreview {
+  token: string
+  summary: { files: number; records: number; matched: number; unmatched: number; changes: number; default_selected: number }
+  cases: DocketReconcileCase[]
+  items: DocketReconcileItem[]
+  unmatched: { reference: string; country: string; client: string; application_number: string; reason: string; status: string }[]
+  unmapped_events: { docket_number: string; event: string; date: string }[]
+  conflicts: string[]
 }
 
 // ── CSV Download Utility ──
@@ -2506,4 +2902,14 @@ export function downloadCSV(filename: string, rows: Record<string, unknown>[]): 
   link.download = filename
   link.click()
   URL.revokeObjectURL(url)
+}
+
+export interface EpoSyncStatus {
+  running: boolean
+  last: { at: string; checked?: number; proposed?: number; unmatched?: number; stopped?: string | null; only?: string | null; error?: string } | null
+}
+
+export interface EpoProposal {
+  id: number; docket: string | null; kind: 'event' | 'legal_status' | 'renewal_paid' | 'needs_match'; event: string | null; reference: string
+  current_date: string | null; proposed_date: string | null; status: 'pending' | 'approved' | 'rejected'; note: string | null
 }

@@ -29,6 +29,12 @@ class PatentInvoiceIn extends Model
         // Imported from Zoho Books (ZohoRegisterImporter): the register is the single source of truth.
         'source', 'zoho_invoice_id', 'zoho_number', 'zoho_status', 'converted_invoice_id', 'due_date',
         'exchange_rate', 'total_bcy', 'balance_due', 'amount_split_pending',
+        // Export of services (USD) under LUT: frozen rate, forex charge line, LUT and SAC
+        'supply_type', 'rate_date', 'rate_source', 'rate_overridden', 'rate_override_reason', 'forex_charge_pct', 'forex_charge_amount',
+        'lut_number', 'lut_date', 'place_of_supply', 'sac_code',
+        'import_hash',
+        // InvoiceTrakUSD form fields
+        'entered_by_id', 'client_manager_id', 'circle', 'payment_terms', 'payment_days', 'service_code_2', 'service_code_3',
         'settlement', 'waived_amount', 'waiver_requested_amount', 'waiver_requested_by_id', 'waiver_requested_at', 'waiver_reason', 'settled_by_id', 'settled_at', 'zoho_writeback', 'zoho_writeback_error',
     ];
 
@@ -41,6 +47,10 @@ class PatentInvoiceIn extends Model
     ];
 
     protected $casts = [
+        'rate_date'           => 'date:Y-m-d',
+        'lut_date'            => 'date:Y-m-d',
+        'rate_overridden'     => 'boolean',
+        'forex_charge_amount' => 'decimal:2',
         'settled_at'          => 'datetime',
         'waiver_requested_at' => 'datetime',
         'waiver_requested_amount' => 'decimal:2',
@@ -70,6 +80,35 @@ class PatentInvoiceIn extends Model
         'amount_split_pending' => 'boolean',
     ];
 
+    /** Cash received so far on this document (reversed payments excluded). */
+    public function paidAmount(): float
+    {
+        return round((float) RegisterPayment::cash()->where('patent_invoice_in_id', $this->id)->sum('amount'), 2);
+    }
+
+    /**
+     * Keep balance_due and payment_status in step with the total, the payments and any waiver. Foreign-currency (USD) portal
+     * invoices carry no balance until they are issued, so it is set here when issued, after an edit, and after a payment is
+     * reversed. Zoho records, drafts, cancelled and rejected documents are left alone (unless forced by a reversal).
+     */
+    public function refreshBalance(bool $force = false): void
+    {
+        if ($this->type !== 'invoice' || $this->isFromZoho() || in_array($this->status, ['Draft', 'Cancelled', 'Rejected'], true)) {
+            return;
+        }
+        if (! $force && ($this->currency ?: 'INR') === 'INR') {
+            return;
+        }
+        $paid = $this->paidAmount();
+        $left = max(0.0, round((float) $this->invoice_amount - $paid - (float) $this->waived_amount, 2));
+        $update = ['balance_due' => $left];
+        if ((float) $this->waived_amount <= 0.009) {
+            $update['payment_status'] = $left <= 0.009 && $paid > 0.009 ? 'Confirmed' : ($paid > 0.009 ? 'Partially Paid' : 'Pending');
+            $update['settlement'] = $paid > 0.009 ? 'paid' : null;
+        }
+        $this->forceFill($update)->save();
+    }
+
     public function isFromZoho(): bool
     {
         return $this->source === 'zoho';
@@ -88,6 +127,30 @@ class PatentInvoiceIn extends Model
     public function client(): BelongsTo
     {
         return $this->belongsTo(Client::class);
+    }
+
+    public function enteredBy()
+    {
+        return $this->belongsTo(User::class, 'entered_by_id');
+    }
+
+    public function clientManager()
+    {
+        return $this->belongsTo(User::class, 'client_manager_id');
+    }
+
+    /** The due date a payment-terms choice gives: on sight and advance are due on the document date; a number of days adds to it. */
+    public static function dueDateFor(?string $date, ?string $terms, $days): ?string
+    {
+        if (! $date) {
+            return null;
+        }
+        $d = \Carbon\Carbon::parse($date);
+        if ($days === null || $days === '' ) {
+            $days = preg_match('/(\d+)\s*days?/i', (string) $terms, $m) ? (int) $m[1] : 0;
+        }
+
+        return $d->addDays((int) $days)->toDateString();
     }
 
     public function createdBy(): BelongsTo

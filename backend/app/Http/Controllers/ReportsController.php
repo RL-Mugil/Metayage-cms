@@ -305,10 +305,14 @@ class ReportsController extends Controller
     {
         $query = Client::with('contacts', 'accountManager')
             ->withCount([
-                'projects as projects_count' => fn ($q) => $this->applyProjectOperationalDateRange($q, $from, $to),
-                'projects as active_projects_count' => function ($q) use ($from, $to) {
+                'projects as projects_count' => function ($q) use ($from, $to) {
+                    $q->excludingRenewals();
                     $this->applyProjectOperationalDateRange($q, $from, $to);
-                    $q->whereNotIn('status', ['Completed', 'Closed', 'Granted', 'Abandoned']);
+                },
+                'projects as active_projects_count' => function ($q) use ($from, $to) {
+                    $q->excludingRenewals();
+                    $this->applyProjectOperationalDateRange($q, $from, $to);
+                    $q->whereNotIn('status', \App\Support\CaseStatuses::finished());
                 },
             ])
             ->withSum(['invoices as total_billed' => function ($q) use ($from, $to) {
@@ -356,7 +360,7 @@ class ReportsController extends Controller
     private function matterStatus($user, int $perPage, int $page, ?Carbon $from, ?Carbon $to, ?string $clientCode): array
     {
         $query = Project::with('client', 'manager', 'stages', 'patentApplication')
-            ->whereNotIn('status', ['Completed', 'Closed', 'Granted', 'Abandoned']);
+            ->whereNotIn('status', \App\Support\CaseStatuses::finished());
         $this->applyProjectOperationalDateRange($query, $from, $to);
         $query->when($clientCode, fn ($q) => $q->whereHas('client', fn ($client) => $client->where('client_code', $clientCode)));
         if (self::caseScoped($user)) {
@@ -679,7 +683,7 @@ class ReportsController extends Controller
             'status' => $project->status,
         ]);
 
-        $docketQuery = DocketDeadline::with(['project.client'])
+        $docketQuery = DocketDeadline::current()->with(['project.client'])
             ->whereNotIn('status', ['Completed', 'Waived']);
         $this->applyDateRange($docketQuery, 'due_date', $from, $to);
         $docketQuery->when($clientCode, fn ($q) => $q->whereHas('project.client', fn ($client) => $client->where('client_code', $clientCode)));

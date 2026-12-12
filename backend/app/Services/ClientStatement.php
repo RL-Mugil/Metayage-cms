@@ -77,13 +77,14 @@ class ClientStatement
      *
      * @return array<int, array<string, mixed>>
      */
-    public function openQuotes(User $user, int $clientId): array
+    public function openQuotes(User $user, int $clientId, bool $native = false): array
     {
-        $quotes = app(FinanceFigures::class)->quotedNotInvoiced($user, $clientId)->orderByRaw('invoice_date ASC NULLS LAST')->get();
+        // `$native` keeps a USD client's proformas in dollars (the statement itself is in rupees).
+        $quotes = app(FinanceFigures::class)->forGroup($native ? 'usd' : 'inr')->quotedNotInvoiced($user, $clientId)->orderByRaw('invoice_date ASC NULLS LAST')->get();
         $links = \App\Models\AdvanceQuoteLink::whereIn('patent_invoice_in_id', $quotes->pluck('id'))->get()->groupBy('patent_invoice_in_id');
 
-        return $quotes->map(function (PatentInvoiceIn $q) use ($links) {
-            $amount = round((float) ($q->total_bcy ?? $q->invoice_amount), 2);
+        return $quotes->map(function (PatentInvoiceIn $q) use ($links, $native) {
+            $amount = round((float) ($native ? $q->invoice_amount : ($q->total_bcy ?? $q->invoice_amount)), 2);
             $mine = $links[$q->id] ?? collect();
             $advance = round((float) $mine->sum('amount'), 2);
             $received = round((float) \App\Models\RegisterPayment::cash()->where('patent_invoice_in_id', $q->id)->sum('amount'), 2);

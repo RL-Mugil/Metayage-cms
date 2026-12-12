@@ -37,14 +37,14 @@ class ClientScorecard
             'month' => $start->format('F Y'),
             'generated' => now()->format('j M Y'),
             'cases' => [
-                'active' => (clone $projects)->whereIn('status', ['Open', 'In Progress'])->count(),
-                'opened' => (clone $projects)->whereBetween('created_at', [$start, $end])->count(),
-                'granted' => (clone $projects)->where('status', 'Granted')->count(),
+                'active' => (clone $projects)->excludingRenewals()->whereIn('status', ['Open', 'In Progress'])->count(),
+                'opened' => (clone $projects)->excludingRenewals()->whereBetween('created_at', [$start, $end])->count(),
+                'granted' => (clone $projects)->excludingRenewals()->where('status', 'Granted')->count(),
             ],
             'deadlines' => [
                 'met' => $done->count(), 'on_time' => $onTime,
-                'open_overdue' => DocketDeadline::whereIn('project_id', $ids)->where('status', 'Open')->whereDate('due_date', '<', now()->startOfDay())->count(),
-                'next' => DocketDeadline::whereIn('project_id', $ids)->where('status', 'Open')->whereDate('due_date', '>=', now()->startOfDay())
+                'open_overdue' => DocketDeadline::current()->whereIn('project_id', $ids)->where('status', 'Open')->whereDate('due_date', '<', now()->startOfDay())->count(),
+                'next' => DocketDeadline::current()->whereIn('project_id', $ids)->where('status', 'Open')->whereDate('due_date', '>=', now()->startOfDay())
                     ->with('project:id,docket_number')->orderBy('due_date')->limit(6)->get()
                     ->map(fn ($d) => ['docket' => $d->project?->docket_number, 'title' => $d->title, 'due' => Carbon::parse($d->due_date)->format('j M Y')])->all(),
             ],

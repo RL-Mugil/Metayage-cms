@@ -143,15 +143,8 @@ class PortalController extends Controller
             'portal_enabled'    => true,
         ]);
 
-        DB::table('ip_notifications')->insert([
-            'user_id'     => $request->user()->id,
-            'type'        => 'portal_invite',
-            'title'       => 'Portal invitations sent',
-            'description' => "Invitations recorded for {$count} inactive clients",
-            'meta'        => json_encode(['count' => $count]),
-            'created_at'  => now(),
-            'updated_at'  => now(),
-        ]);
+        \App\Support\Notifier::push($request->user()->id, 'portal_invite', 'Portal invitations sent',
+            "Invitations recorded for {$count} inactive clients", null, ['count' => $count]);
 
         return response()->json(['ok' => true, 'invited' => $count]);
     }
@@ -183,15 +176,9 @@ class PortalController extends Controller
             'password'    => $validated['password'],
         ], $request->user(), $request->ip(), $request->userAgent());
 
-        DB::table('ip_notifications')->insert([
-            'user_id'     => $request->user()->id,
-            'type'        => 'portal_invite',
-            'title'       => 'Client portal created',
-            'description' => "Created by {$request->user()->name} for {$companyName} ({$row['email']})",
-            'meta'        => json_encode(['client_id' => $client->id, 'email' => $row['email']]),
-            'created_at'  => now(),
-            'updated_at'  => now(),
-        ]);
+        \App\Support\Notifier::push($request->user()->id, 'portal_invite', 'Client portal created',
+            "Created by {$request->user()->name} for {$companyName} ({$row['email']})", null,
+            ['client_id' => $client->id, 'email' => $row['email']]);
 
         return response()->json([
             'ok'             => true,
@@ -271,6 +258,7 @@ class PortalController extends Controller
     /** Reset password for any individual portal user of a client. */
     public function resetUserPassword(Request $request, $clientId, $userId, ClientPortalUsers $portalUsers)
     {
+        abort_if($request->hasSession() && $request->session()->has('impersonator_id'), 403, 'Return to your own account before resetting passwords.');
         if ($deny = $this->denyUnauthorized($request)) return $deny;
 
         $request->validate(['password' => 'required|string|min:8|max:100']);
@@ -416,6 +404,7 @@ class PortalController extends Controller
             'secondaryManager:id,name,email,avatar_url',
             'patentEngineer:id,name,email,avatar_url',
         ])
+        ->excludingRenewals()
         ->whereNotIn('status', ['Archived', 'Completed']);
 
         if ($user->isInventor()) {

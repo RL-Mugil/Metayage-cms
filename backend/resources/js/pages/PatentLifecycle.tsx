@@ -5,6 +5,7 @@ import AppLayout from "@/layouts/AppLayout";
 import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { api } from "@/lib/api-client";
+import { useVocabulary } from "@/lib/vocabulary";
 import { AnalystRoleFilter, useAnalystRoleFilter } from "@/components/analyst-role-filter";
 import { IndianPatentLifecycle } from "@/components/IndianPatentLifecycle";
 import { UsPatentLifecycle } from "@/components/UsPatentLifecycle";
@@ -46,6 +47,10 @@ export default function PatentLifecycle() {
   const [roleFilter, setRoleFilter] = useAnalystRoleFilter();
 
   const [activeTab, setActiveTab] = useState<LifecycleTab>("india");
+  const vocab = useVocabulary();
+  const abroadOffices = vocab.offices.filter((o) => o.code !== "IN" && o.code !== "US");
+  const [abroadOffice, setAbroadOffice] = useState<string>("");
+  const serviceLabel = (code: string) => (vocab.services.find((x) => x.code === code)?.label ?? "").replace(/^[A-Z0-9]{2,5}s*[–-]s*/, "");
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
 
@@ -55,7 +60,7 @@ export default function PatentLifecycle() {
   const [projTotal, setProjTotal] = useState(0);
 
   const load = (rf?: string, tab: LifecycleTab = activeTab) => {
-    const office = TAB_OFFICE[tab];
+    const office = tab === "abroad" ? (abroadOffice || undefined) : TAB_OFFICE[tab];
     if (!office) { setCounts({}); setLoading(false); return; }
     setLoading(true);
     const effectiveRf = isAnalyst ? (rf ?? roleFilter) : undefined;
@@ -67,7 +72,7 @@ export default function PatentLifecycle() {
 
   // Each tab counts its own office's cases (an Indian FER and a US office action are different nodes).
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { load(roleFilter, activeTab); }, [roleFilter, activeTab]);
+  useEffect(() => { load(roleFilter, activeTab); }, [roleFilter, activeTab, abroadOffice]);
 
   async function handleNodeClick(nodeId: string, label: string, serviceCodes: string[]) {
     if (!serviceCodes.length) return;
@@ -80,7 +85,7 @@ export default function PatentLifecycle() {
         service_code: serviceCodes.join(","),
         per_page: "2000",
       });
-      const office = TAB_OFFICE[activeTab];
+      const office = activeTab === "abroad" ? (abroadOffice || undefined) : TAB_OFFICE[activeTab];
       if (office) params.set("patent_office_code", office);
       if (isAnalyst && roleFilter !== "all") params.set("role_filter", roleFilter);
       const res = await api.getProjectsPaged(params) as any;
@@ -186,15 +191,36 @@ export default function PatentLifecycle() {
 
         {/* Abroad tab */}
         {activeTab === "abroad" && (
-          <div className="flex flex-col items-center justify-center py-32 gap-4 text-center">
-            <Globe className="h-16 w-16 text-muted-foreground/30" />
-            <div>
-              <h3 className="text-lg font-semibold text-foreground">Abroad Lifecycle</h3>
-              <p className="text-sm text-muted-foreground mt-1 max-w-sm">
-                Other jurisdictions (EPO, PCT national phase elsewhere) will be added here. The US has its own tab.
-              </p>
+          <div className="space-y-4 p-1">
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="text-sm font-medium">Office</label>
+              <select className="h-9 w-72 rounded-md border border-input bg-background px-2 text-sm" value={abroadOffice} onChange={(e) => setAbroadOffice(e.target.value)}>
+                <option value="">Choose an office…</option>
+                {abroadOffices.map((o) => <option key={o.code} value={o.code}>{o.code} – {o.label.replace(/^[A-Z0-9]{2,4}s*[–-]s*/, "")}</option>)}
+              </select>
+              <span className="text-xs text-muted-foreground">Offices come from Settings → Codes. Each box is a service; click it to see the cases.</span>
             </div>
-            <Badge variant="outline" className="text-xs text-muted-foreground">Coming Soon</Badge>
+            {!abroadOffice ? (
+              <div className="flex flex-col items-center gap-3 py-24 text-center">
+                <Globe className="h-14 w-14 text-muted-foreground/30" />
+                <p className="max-w-sm text-sm text-muted-foreground">Choose an office to see how many open cases it has in each service.</p>
+              </div>
+            ) : loading ? (
+              <div className="flex justify-center py-16"><Loader2 className="h-5 w-5 animate-spin text-gold" /></div>
+            ) : Object.keys(counts).length === 0 ? (
+              <p className="py-16 text-center text-sm text-muted-foreground">No open cases at {abroadOffice}.</p>
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {Object.entries(counts).sort((x, y) => y[1] - x[1]).map(([code, n]) => (
+                  <button key={code} type="button" onClick={() => handleNodeClick(code, `${code} ${serviceLabel(code)}`.trim(), [code])}
+                    className="rounded-xl border border-border bg-card p-4 text-left transition hover:border-gold">
+                    <div className="font-mono text-xs text-muted-foreground">{code}</div>
+                    <div className="text-sm font-medium">{serviceLabel(code) || code}</div>
+                    <div className="mt-2 text-2xl font-semibold">{n}<span className="ml-1 text-xs font-normal text-muted-foreground">open case{n === 1 ? "" : "s"}</span></div>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>

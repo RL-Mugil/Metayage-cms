@@ -46,7 +46,7 @@ class MyDeadlines extends ClientTool
             ->map(fn ($p) => ['date' => self::date($p->hard_deadline), 'kind' => 'Case deadline', 'what' => $p->project_name, 'docket_number' => $p->docket_number]);
         $renewals = RenewalSchedule::query()->with('application:id,application_number')
             ->whereHas('application', fn ($a) => $a->where('client_id', $this->ownClient($user)?->id ?? 0))
-            ->where('status', '!=', 'Paid')->where('due_date', '<=', $to)->orderBy('due_date')->limit($limit)->get()
+            ->whereNotIn('status', ['Paid', 'Waived', 'Lapsed'])->where('due_date', '<=', $to)->orderBy('due_date')->limit($limit)->get()
             ->map(fn ($r) => ['date' => self::date($r->due_date), 'kind' => 'Renewal fee', 'what' => 'Year '.$r->renewal_year.' renewal',
                 'docket_number' => $r->application?->application_number]);
 

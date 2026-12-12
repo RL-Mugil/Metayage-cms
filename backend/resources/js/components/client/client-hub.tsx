@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react"
 import { router } from "@inertiajs/react"
 import { toast } from "sonner"
-import { CheckCircle2, Copy, Download, FileCheck2, HelpCircle, Inbox, Loader2, MessageSquare, RefreshCw, Smartphone, Upload, Wallet, XCircle } from "lucide-react"
+import { CheckCircle2, Copy, Download, FileCheck2, HelpCircle, Inbox, Loader2, MessageSquare, RefreshCw, Upload, Wallet, XCircle } from "lucide-react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { api, type ClientHubData } from "@/lib/api-client"
 import { GlossaryText } from "@/components/glossary-text"
+import { UpiPayQr } from "@/components/client/upi-pay-qr"
 import { ServiceLine } from "@/components/service-line"
 
 const money = (v: number, currency = "INR") => (currency === "INR" ? `₹${Math.round(v).toLocaleString("en-IN")}` : `${currency} ${Math.round(v).toLocaleString("en-IN")}`)
@@ -188,7 +189,7 @@ function PayDialog({ invoice, details, onClose, onDone }: { invoice: Invoice; de
   const file = useRef<HTMLInputElement>(null)
   const [uploading, setUploading] = useState(false)
   const reference = invoice.number ?? String(invoice.id)
-  const upi = details.upi_id ? `upi://pay?pa=${encodeURIComponent(details.upi_id)}&pn=${encodeURIComponent(details.account_name ?? "")}&am=${invoice.currency === "INR" ? invoice.outstanding.toFixed(2) : ""}&cu=INR&tn=${encodeURIComponent(reference)}` : null
+  const upi = Boolean(details.upi_id) && invoice.currency === "INR" && invoice.outstanding > 0
   const copy = (text: string) => { navigator.clipboard?.writeText(text).then(() => toast.success("Copied")).catch(() => {}) }
   const rows: [string, string | null][] = [["Account name", details.account_name], ["Bank", details.bank_name], ["Account number", details.account_number], ["IFSC", details.ifsc], ["SWIFT", details.swift], ["Branch", details.branch], ["UPI ID", details.upi_id]]
 
@@ -222,7 +223,7 @@ function PayDialog({ invoice, details, onClose, onDone }: { invoice: Invoice; de
             <span className="text-xs">Payment reference</span>
             <button onClick={() => copy(reference)} className="flex items-center gap-1 font-mono text-xs font-semibold text-gold">{reference} <Copy className="h-3 w-3" /></button>
           </div>
-          {upi && <a href={upi} className="flex items-center justify-center gap-2 rounded-md border border-gold/40 py-2 text-xs font-medium text-gold hover:bg-gold/10"><Smartphone className="h-4 w-4" /> Pay with a UPI app (on your phone)</a>}
+          {upi && <UpiPayQr upiId={details.upi_id!} payeeName={details.account_name} balance={invoice.outstanding} reference={reference} showAppLink />}
           {details.note && <p className="text-xs text-muted-foreground">{details.note}</p>}
           <div className="border-t border-border pt-3">
             <p className="mb-2 text-xs text-muted-foreground">After paying, upload the receipt or bank screenshot so we can confirm it.</p>

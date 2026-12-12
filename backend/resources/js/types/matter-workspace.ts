@@ -237,6 +237,44 @@ export interface WorkspaceTimelineItem {
   occurred_at: string
 }
 
+export interface RenewalScheduleRow {
+  id: number
+  year: number
+  label: string
+  due_date: string | null
+  window_opens_on: string | null
+  grace_ends_on: string | null
+  status: string
+  paid_at: string | null
+  days: number | null
+  estimate: { amount: number; currency: string } | null
+  invoice: { id: number; invoice_uin: string | null; payment_status: string | null } | null
+  payment_state: string
+  payment_state_label: string
+  due_date_locked: boolean
+  computed_due_date: string | null
+  decision: { decision: "renew" | "lapse" | "ask"; note: string | null; at: string | null } | null
+  payment: { amount: string | null; currency: string | null; govt_fee: string | null; professional_fee: string | null; reference: string | null; notes: string | null; recorded: boolean } | null
+  late: { months_late: number; extension_ends_on: string | null; in_extension: boolean; ceased: boolean; restoration_ends_on: string | null; monthly_fee: number | null; restoration_fee?: number | null; additional_restoration_fee?: number | null } | null
+}
+
+/** Renewal-fee tracking for a REN/RNF engagement (null on every other matter). */
+export interface RenewalTracking {
+  schedule: RenewalScheduleRow[]
+  is_india: boolean
+  /** Years this office charges (null = no rule on file, any year may be added by hand). */
+  valid_years?: number[] | null
+  awaiting_client: number
+  due_30: number
+  due_90: number
+  paid: number
+  total: number
+  overdue: number
+  next: RenewalScheduleRow | null
+  last_paid_at: string | null
+  patent_expires_on: string | null
+}
+
 export interface MatterWorkspace {
   project: WorkspaceProject
   application?: WorkspaceApplication | null
@@ -247,6 +285,7 @@ export interface MatterWorkspace {
   allowed_transitions: WorkspaceTransition[]
   stages: WorkspaceStage[]
   deadlines: WorkspaceDeadline[]
+  renewal?: RenewalTracking | null
   deadline_summary: {
     overdue: number
     next_7_days: number

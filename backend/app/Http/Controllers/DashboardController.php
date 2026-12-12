@@ -45,7 +45,8 @@ class DashboardController extends Controller
         }
 
         // The portal register (portal-raised + imported from Zoho Books) is the single source.
-        $figures = app(\App\Services\FinanceFigures::class);
+        // A foreign (USD) client sees USD figures only; everyone else sees INR.
+        $figures = app(\App\Services\FinanceFigures::class)->forGroup(($client->billing_currency ?? 'INR') === 'USD' ? 'usd' : 'inr');
         $zohoOutstanding = $figures->summary($user, $client->id)['outstanding'];
         $zohoCollectedMtd = $figures->collectedInMonth($user, now(), $client->id);
         $zohoOpeningBalance = (float) ZohoOpeningBalance::where('client_id', $client->id)->sum('balance');
@@ -71,6 +72,7 @@ class DashboardController extends Controller
 
         return response()->json([
             'metrics' => [
+                'currency' => $client->billing_currency ?? 'INR',
                 'zoho_outstanding' => $zohoOutstanding,
                 'zoho_opening_balance' => $zohoOpeningBalance,
                 'zoho_total_receivables' => $zohoOutstanding + $zohoOpeningBalance,
@@ -182,13 +184,23 @@ class DashboardController extends Controller
             ->when($user->isGalvanizer(), fn ($q) => $user->applyProjectScope($q));
 
         $cacheKey = "dashboard_metrics_{$user->id}_{$user->role}_{$rf}_v" . Cache::get('dashboard_v', 0);
-        [$activeMattersCount, $inactiveMattersCount, $clientsCount, $tasksCount, $grantedMattersCount] = Cache::remember($cacheKey, 300, function () use ($activeMattersQuery, $inactiveMattersQuery, $clientsQuery, $tasksQuery, $grantedMattersQuery) {
+        // Renewals are counted on their own (renewals_matters), not in the matter totals.
+        // $activeMattersQuery itself stays unfiltered: it also feeds the action feed and
+        // deadline risk, where renewal engagements still belong.
+        $activeRenewalsQuery = (clone $activeMattersQuery)->renewals();
+        $awaitingRenewalsQuery = clone $activeRenewalsQuery;
+        [$activeMattersCount, $inactiveMattersCount, $clientsCount, $tasksCount, $grantedMattersCount, $renewalsCount, $awaitingRenewals] = Cache::remember($cacheKey, 300, function () use ($activeMattersQuery, $inactiveMattersQuery, $clientsQuery, $tasksQuery, $grantedMattersQuery, $activeRenewalsQuery, $awaitingRenewalsQuery) {
             return [
-                $activeMattersQuery->count(),
-                $inactiveMattersQuery->count(),
+                (clone $activeMattersQuery)->excludingRenewals()->count(),
+                (clone $inactiveMattersQuery)->excludingRenewals()->count(),
                 $clientsQuery->count(),
                 $tasksQuery->count(),
-                $grantedMattersQuery->count(),
+                (clone $grantedMattersQuery)->excludingRenewals()->count(),
+                $activeRenewalsQuery->count(),
+                // Renewals waiting on the client (quote sent or invoice raised), counted apart from overdue ones.
+                \App\Models\RenewalSchedule::whereIn('patent_application_id', $awaitingRenewalsQuery->whereNotNull('patent_application_id')->pluck('patent_application_id'))
+                    ->where('status', 'Unpaid')->with(['invoice', 'decision'])->get()->unique('patent_application_id')
+                    ->filter(fn ($r) => in_array(\App\Support\RenewalPaymentState::for($r), \App\Support\RenewalPaymentState::AWAITING_CLIENT, true))->count(),
             ];
         });
 
@@ -200,6 +212,7 @@ class DashboardController extends Controller
             ->pluck('project_id')
             ->unique();
         $distinctMattersCount = (clone $activeMattersQuery)
+            ->excludingRenewals()
             ->whereNotIn('id', $successorProjectIds)
             ->count();
 
@@ -222,6 +235,7 @@ class DashboardController extends Controller
         $zohoOpeningBalance = 0;
         $zohoCollectedMtd = 0;
 
+        $usdBlock = null;
         if ($canSeeFinancials) {
             // Zoho Books figures — sourced from the local zoho_invoices mirror (kept fresh by
             // the zoho:sync command), not a live call. Supplements, doesn't replace, the
@@ -256,6 +270,18 @@ class DashboardController extends Controller
             $quotedOpen = $pipeline['due'];
             $quotedCount = $pipeline['count'];
             $quotedOutstanding = $summary['quoted_outstanding'];
+
+            // USD accounts (export of services) are a gate of their own: native USD, never added into the INR figures above.
+            $usdFigures = $figures->forGroup('usd');
+            $usdSummary = $usdFigures->summary($user);
+            $usdPipeline = $usdFigures->quotedPipeline($user);
+            $usdBlock = [
+                'currency' => 'USD',
+                'outstanding' => $usdSummary['outstanding'], 'quoted_outstanding' => $usdSummary['quoted_outstanding'],
+                'quoted_open' => $usdPipeline['due'], 'quoted_count' => $usdPipeline['count'],
+                'collected_mtd' => $usdFigures->collectedInMonth($user, now()), 'billed' => $usdSummary['billed'], 'received' => $usdSummary['received'],
+                'overdue_invoices' => $usdSummary['overdue_count'], 'invoice_count' => $usdSummary['invoice_count'], 'other_currencies' => $usdFigures->otherCurrencies($user),
+            ];
         }
 
         // Interactive action feed — client/client_admin only. Renewals-first, urgency,
@@ -297,10 +323,12 @@ class DashboardController extends Controller
         $lastMonth  = $now->copy()->subMonth();
 
         $mattersThisMonth = (clone $activeMattersQuery)
+            ->excludingRenewals()
             ->whereMonth('created_at', $thisMonth)
             ->whereYear('created_at', $thisYear)
             ->count();
         $mattersLastMonth = (clone $activeMattersQuery)
+            ->excludingRenewals()
             ->whereMonth('created_at', $lastMonth->month)
             ->whereYear('created_at', $lastMonth->year)
             ->count();
@@ -333,6 +361,8 @@ class DashboardController extends Controller
                 'distinct_matters'      => $distinctMattersCount,
                 'inactive_matters'      => $inactiveMattersCount,
                 'granted_matters'       => $grantedMattersCount,
+                'active_renewals'       => $renewalsCount,
+                'renewals_awaiting_client' => $awaitingRenewals,
                 'clients'               => $clientsCount,
                 'pending_tasks'         => $tasksCount,
                 'wip_balance'           => $wipAmount,
@@ -361,6 +391,7 @@ class DashboardController extends Controller
                 'zoho_total_receivables' => $zohoOutstanding + $zohoOpeningBalance,
                 'zoho_collected_mtd'    => $zohoCollectedMtd,
                 'action_items'          => $actionItems,
+                'usd'                   => $usdBlock,
             ],
             'charts' => [
                 'stage_distribution' => $stagesDist,

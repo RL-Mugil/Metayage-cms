@@ -193,6 +193,8 @@ class ClientHubController extends Controller
             'razorpay_fee_notice' => 'Razorpay typically charges around 2% + GST per transaction for domestic payment methods. Exact rates vary by plan, payment mode, or contract; GST applies to Razorpay\'s fee, not the payment amount.',
         ];
         foreach (['account_name', 'bank_name', 'account_number', 'ifsc', 'swift', 'branch', 'upi_id', 'note'] as $key) $public[$key] = $saved[$key] ?? null;
+        // Wire instructions for USD (export) invoices: set under Financial Suite → USD Accounts → LUT, SAC and bank.
+        $public['usd_bank'] = \App\Support\UsdBilling::settings()['bank'] ?? null;
         return $public;
     }
 

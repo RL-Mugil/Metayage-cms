@@ -14,6 +14,25 @@ class Client extends Model
 {
     use BelongsToFirm, SoftDeletes;
 
+    /** A client code whose 4th character is "Y" (e.g. B32Y) is a foreign client: billed in USD, export of services. */
+    public static function currencyForCode(?string $code): string
+    {
+        return strtoupper(substr((string) $code, 3, 1)) === 'Y' ? 'USD' : 'INR';
+    }
+
+    public function isForeign(): bool
+    {
+        return self::currencyForCode($this->client_code) === 'USD';
+    }
+
+    protected static function booted(): void
+    {
+        // The billing currency always follows the code, so it cannot be set by hand to anything else.
+        static::saving(function (Client $client) {
+            $client->billing_currency = self::currencyForCode($client->client_code);
+        });
+    }
+
     protected $fillable = [
         // Core
         'client_code', 'client_type', 'zoho_contact_id',

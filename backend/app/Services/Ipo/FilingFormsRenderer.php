@@ -16,7 +16,10 @@ namespace App\Services\Ipo;
  */
 class FilingFormsRenderer
 {
-    public const FORMS = ['form3', 'form5', 'form9', 'form18', 'form18a', 'form26', 'form28'];
+    public const FORMS = ['form3', 'form5', 'form9', 'form18', 'form18a', 'form26', 'form28', 'form4', 'form15'];
+
+    /** The only forms a renewal / maintenance matter (REN, RNF) is offered. */
+    public const RENEWAL_FORMS = ['form4', 'form15'];
 
     public const FORM_NAMES = [
         'form3'   => 'Form 3',
@@ -26,6 +29,8 @@ class FilingFormsRenderer
         'form9'   => 'Form 9',
         'form18'  => 'Form 18',
         'form18a' => 'Form 18A',
+        'form4'   => 'Form 4',
+        'form15'  => 'Form 15',
     ];
 
     public const FORM18A_VARIANTS = ['examine', 'pct', 'convert'];
@@ -51,9 +56,73 @@ class FilingFormsRenderer
             'form9'   => $this->form9($doc, $form, $ctx),
             'form18'  => $this->form18($doc, $form, $ctx),
             'form18a' => $this->form18a($doc, $form, $ctx),
+            'form4'   => $this->form4($doc, $form, $ctx),
+            'form15'  => $this->form15($doc, $form, $ctx),
             default   => throw new \InvalidArgumentException("Unknown IPO form {$name}."),
         };
         $doc->save($path);
+    }
+
+    // ── Form 4 ───────────────────────────────────────────────────────────────
+
+    /** Request for extension of time (here: renewal fee, rule 80(1A)). Wording of the form published at ipindia.gov.in. */
+    private function form4(DocxTableWriter $doc, array $form, array $ctx): void
+    {
+        $agent = $form['agents'][0] ?? null;
+        $months = filled($ctx['months'] ?? null) ? (string) (int) $ctx['months'] : null;
+        $provision = filled($ctx['provision'] ?? null) ? (string) $ctx['provision'] : 'rule 80(1A)';
+        $patent = filled($ctx['patent_number'] ?? null) ? (string) $ctx['patent_number'] : ($ctx['application_number'] ?? null);
+        $doc->full($this->title('FORM 4', 'REQUEST FOR EXTENSION OF TIME OR CONDONATION OF DELAY',
+            '[See sections 53(2), and 142 (4); rules 12(5), 13(6), 24B(6), 24C(11), 80(1A), 130, 131(2) and 138]'), true)
+            ->row([
+                ['text' => '1. Name of the applicant', 'span' => 9],
+                ['text' => array_merge(['I/We'], $this->applicantLines($form)), 'span' => 15],
+            ])
+            ->row([
+                ['text' => '2. To be signed by the applicant or his authorized registered patent agent', 'span' => 9],
+                ['text' => ['hereby request for extension of time for '.$this->blank($months).' month(s) under section/rule '.$provision
+                    .' in connection with my/our application/Patent No. '.$this->blank($patent).'.',
+                    'The reasons for making the request are as follows:-', $this->blank($ctx['reasons'] ?? null)], 'span' => 15],
+            ])
+            ->row([
+                ['text' => '3. Name of the natural person who has signed', 'span' => 9],
+                ['text' => $this->signatureBlock($agent, '', true), 'span' => 15],
+            ])
+            ->full($this->addressee($form, 'The Controller of Patents,', 'At'))
+            ->full('Note. - For fee: See First Schedule.');
+    }
+
+    // ── Form 15 ──────────────────────────────────────────────────────────────
+
+    /** Application for restoration of a patent (section 60, rule 84). Wording of the form published at ipindia.gov.in. */
+    private function form15(DocxTableWriter $doc, array $form, array $ctx): void
+    {
+        $agent = $form['agents'][0] ?? null;
+        $patent = filled($ctx['patent_number'] ?? null) ? (string) $ctx['patent_number'] : ($ctx['application_number'] ?? null);
+        $granted = filled($ctx['grant_date'] ?? null) ? (string) $ctx['grant_date'] : null;
+        $year = filled($ctx['renewal_year'] ?? null) ? (string) $ctx['renewal_year'] : null;
+        $doc->full($this->title('FORM 15', 'APPLICATION FOR THE RESTORATION OF PATENT', '[See section 60; rule 84]'), true)
+            ->row([
+                ['text' => '1. Insert the name, address, nationality of the applicant(s).', 'span' => 9],
+                ['text' => array_merge(['I/We'], $this->applicantLines($form), [
+                    'hereby apply for an order of the Controller for the restoration of Patent No. '.$this->blank($patent)
+                        .' dated '.$this->blank($granted).' granted to '.$this->blank($this->namesLine($form)),
+                    'The circumstances which led to the failure to pay the renewal fee for the year '.$this->blank($year)
+                        .' on or before '.$this->blank($ctx['due_on'] ?? null).' are as follows:',
+                    $this->blank($ctx['reasons'] ?? null),
+                    'I/We declare that I/We have not assigned the patent to any other person(s) and that the facts and matters stated herein are true to the best of my/our knowledge information and belief.',
+                    AgentSignature::datedLine(),
+                ]), 'span' => 15],
+            ])
+            ->row([
+                ['text' => '2. To be signed by the applicant(s) or by his authorised registered patent agent.', 'span' => 9],
+                ['text' => ['Signature:', ...(($image = AgentSignature::imageFor($agent)) ? [['image' => $image]] : []), '('.Form1DataBuilder::signatory($agent).')'], 'span' => 15],
+            ])
+            ->row([
+                ['text' => '3. Name of the natural person who has signed.', 'span' => 9],
+                ['text' => $this->addressee($form, 'The Controller of Patents,', 'At'), 'span' => 15],
+            ])
+            ->full('Note: For fee : See First Schedule.');
     }
 
     // ── Form 5 ───────────────────────────────────────────────────────────────

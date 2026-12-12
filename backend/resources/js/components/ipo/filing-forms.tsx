@@ -27,27 +27,38 @@ const FORMS: FormInfo[] = [
     description: "The applicant authorises the agent(s) picked in Form 1. The applicant signs and dates it; it must be stamped." },
   { name: "form28", title: "Form 28: small entity / startup / educational institution", card: "Form 28: small entity / startup / educational institution",
     description: "Declaration of the entity status for reduced fees, with the proof listed." },
+  { name: "form4", title: "Form 4: request for extension of time (renewal fee, rule 80(1A))", card: "Form 4: request for extension of time (rule 80(1A))",
+    description: "Asks the Controller for up to 6 months more to pay a renewal fee that is overdue. The fee is charged per month of extension." },
+  { name: "form15", title: "Form 15: application for restoration of a patent (section 60)", card: "Form 15: restoration of a patent (section 60)",
+    description: "Asks the Controller to restore a patent that ceased for non-payment of a renewal fee, giving the circumstances. The restoration fees are in the First Schedule." },
 ]
+
+/** Forms offered on a renewal / maintenance matter; every other matter gets the filing forms. */
+const RENEWAL_FORM_NAMES: FilingFormName[] = ["form4", "form15"]
 
 /**
  * Forms 3, 5, 9, 18, 18A, 26 and 28 on the case's Forms tab. Like Form 1, Generate opens a dialog that shows the
  * details being used, asks for what the portal cannot know, and downloads the DOCX from there.
  */
-export function FilingForms({ projectId }: { projectId: number }) {
+export function FilingForms({ projectId, renewal }: { projectId: number; renewal?: RenewalFormsGate | null }) {
   const { data, isLoading, error } = useQuery<FilingPrefill>({ queryKey: ["ipo-filing", projectId], queryFn: () => api.getFilingPrefill(projectId), retry: false })
   const [open, setOpen] = useState<FilingFormName | null>(null)
   const info = FORMS.find((form) => form.name === open) ?? null
+  const offered = FORMS.filter((form) => (renewal ? RENEWAL_FORM_NAMES.includes(form.name) : !RENEWAL_FORM_NAMES.includes(form.name)))
 
   if (isLoading) return <div className="flex justify-center py-4"><Loader2 className="h-5 w-5 animate-spin text-gold" /></div>
   if (error || !data) return <p className="text-xs text-destructive">{(error as Error | null)?.message ?? "Could not load the filing forms."}</p>
 
   return (
     <>
-      {FORMS.map((form) => (
-        <FormCard key={form.name} name={form.card} description={form.description} status={<Status missing={data.missing[form.name]} />}>
-          <Button size="sm" onClick={() => setOpen(form.name)}><FileDown className="mr-2 h-4 w-4" />Generate</Button>
-        </FormCard>
-      ))}
+      {offered.map((form) => {
+        const gate = renewal ? renewalGate(form.name, renewal) : null
+        return (
+          <FormCard key={form.name} name={form.card} description={form.description} status={gate ? <span className="flex items-center gap-1 text-muted-foreground">{gate.reason}</span> : <Status missing={data.missing[form.name]} />}>
+            <Button size="sm" disabled={!!gate && !gate.open} onClick={() => setOpen(form.name)}><FileDown className="mr-2 h-4 w-4" />Generate</Button>
+          </FormCard>
+        )
+      })}
       <Dialog open={open !== null} onOpenChange={(next) => { if (!next) setOpen(null) }}>
         <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
           {info && open && (
@@ -63,6 +74,20 @@ export function FilingForms({ projectId }: { projectId: number }) {
       </Dialog>
     </>
   )
+}
+
+/** What the renewal tab knows about the next unpaid renewal: gates Form 4 (after the due date) and Form 15 (after the extension period). */
+export interface RenewalFormsGate { due_date: string | null; days: number | null; extension_ends_on: string | null; ceased: boolean; label: string | null }
+
+function renewalGate(form: FilingFormName, r: RenewalFormsGate): { open: boolean; reason: string } {
+  if (form === "form4") {
+    return r.days !== null && r.days < 0 && !r.ceased
+      ? { open: true, reason: `${r.label ?? "Renewal"} overdue: extension possible until ${r.extension_ends_on ?? "the end of the 6 months"}` }
+      : { open: false, reason: r.ceased ? "The 6-month extension has ended" : "Available once a renewal fee is overdue" }
+  }
+  return r.ceased
+    ? { open: true, reason: `The patent has ceased for ${r.label ?? "a renewal fee"}: restoration can be requested` }
+    : { open: false, reason: "Available once the 6-month extension has ended" }
 }
 
 function Status({ missing }: { missing: string[] }) {
@@ -146,6 +171,8 @@ function FilingFormDialog({ projectId, form, data, onClose }: { projectId: numbe
       {form === "form18a" && <Form18AFields data={data} options={options} patch={patch} />}
       {form === "form26" && <Form26Fields options={options} patch={patch} />}
       {form === "form28" && <Form28Fields data={data} options={options} patch={patch} />}
+      {form === "form4" && <Form4Fields options={options} patch={patch} />}
+      {form === "form15" && <Form15Fields data={data} options={options} patch={patch} />}
 
       <div className="sticky bottom-0 flex items-center justify-end gap-2 border-t border-border bg-background py-3">
         <Button variant="outline" disabled={generate.isPending} onClick={onClose}>Close</Button>
@@ -233,6 +260,31 @@ function Form26Fields({ options, patch }: FieldsProps) {
       <Check checked={!!options.strike_revocation} onChange={(strike_revocation) => patch({ strike_revocation })} label="Strike out: I/We hereby revoke all previous authorisation" />
       <Check checked={!!options.strike_assent} onChange={(strike_assent) => patch({ strike_assent })} label="Strike out: I/We hereby assent to the action already taken" />
       <p className="text-xs text-muted-foreground">The date and signature are left blank for the applicant. The form must be stamped under the Indian Stamp Act, 1899.</p>
+    </Section>
+  )
+}
+
+function Form4Fields({ options, patch }: FieldsProps) {
+  return (
+    <Section title="Extension requested">
+      <TextField label="Months of extension (1 to 6)" type="number" value={String(options.months ?? "")} onChange={(months) => patch({ months: months ? Number(months) : null })} />
+      <TextField label="Section / rule" value={options.provision ?? "rule 80(1A)"} onChange={(provision) => patch({ provision })} />
+      <TextField label="Patent number (blank: the application number)" value={options.patent_number ?? ""} onChange={(patent_number) => patch({ patent_number })} />
+      <TextField label="Reasons for the request" value={options.reasons ?? ""} onChange={(reasons) => patch({ reasons })} />
+      <p className="text-xs text-muted-foreground">The fee is charged per month of extension (First Schedule, item 4). Date and signature are left to complete in Word.</p>
+    </Section>
+  )
+}
+
+function Form15Fields({ data, options, patch }: DataFieldsProps) {
+  return (
+    <Section title="Restoration">
+      <TextField label="Patent number" value={options.patent_number ?? data.grant_number ?? ""} onChange={(patent_number) => patch({ patent_number })} />
+      <TextField label="Date of grant (dd/mm/yyyy)" value={options.grant_date ?? data.grant_date ?? ""} onChange={(grant_date) => patch({ grant_date })} />
+      <TextField label="Renewal fee not paid: for the year" value={options.renewal_year ?? ""} onChange={(renewal_year) => patch({ renewal_year })} />
+      <TextField label="Due on or before (dd/mm/yyyy)" value={options.due_on ?? ""} onChange={(due_on) => patch({ due_on })} />
+      <TextField label="Circumstances that led to the failure to pay" value={options.reasons ?? ""} onChange={(reasons) => patch({ reasons })} />
+      <p className="text-xs text-muted-foreground">Filing fee and the additional restoration fee are in the First Schedule (items 21 and 22).</p>
     </Section>
   )
 }

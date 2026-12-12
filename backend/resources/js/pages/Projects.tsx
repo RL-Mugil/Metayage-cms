@@ -1,3 +1,6 @@
+import { useVocabulary } from "@/lib/vocabulary";
+import { StageListEditor } from "@/components/stages/stage-list-editor";
+import { DocketReconcileDialog } from "@/components/projects/docket-reconcile-dialog";
 import { ServiceChangeNotice } from "@/components/projects/service-change-notice";
 import { Head, Link, router, usePage } from "@inertiajs/react";
 import { useEffect, useState, useMemo, useRef, useCallback } from "react";
@@ -10,15 +13,17 @@ import {
   ChevronLeft, ChevronRight, ArrowUpDown, ArrowUp, ArrowDown,
   Upload, FileSpreadsheet, CheckCircle, FileText, Scroll,
   ExternalLink, Calendar, Clock, ReceiptText, BookOpen,
-  ArrowUpCircle, Link2, GitMerge,
+  ArrowUpCircle, Link2, GitMerge, CalendarDays,
 } from "lucide-react";
 import AppLayout from "@/layouts/AppLayout";
 import { PageHeader } from "@/components/page-header";
+import { PaymentStateChip } from "@/components/case/renewal-deadlines-panel";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api, downloadCSV } from "@/lib/api-client";
+import { UsdDocumentForm } from "@/components/finance/usd-document-form";
 import type { ProjectTab } from "@/types";
 import { statusColor } from "@/lib/utils";
 import { AnalystRoleFilter, useAnalystRoleFilter } from "@/components/analyst-role-filter";
@@ -291,278 +296,6 @@ const SERVICE_LABELS: Record<string, string> = {
   WDR: "WDR — Withdrawal",
 };
 
-// Mirrors DocketRules::renewalStageNames()/renewalStageName() on the backend — keep in sync.
-// "Not renewed" plus one "Renewed till Nth year" entry per renewal year (3-20). Used for both
-// the RNF and REN keys below since real project data uses "REN" while "RNF" is the code
-// dictionary's name for the same thing (see RenewalActionController's REN/RNF dual-lookup).
-function ordinalSuffix(n: number): string {
-  if (n % 100 >= 11 && n % 100 <= 13) return "th";
-  switch (n % 10) {
-    case 1: return "st";
-    case 2: return "nd";
-    case 3: return "rd";
-    default: return "th";
-  }
-}
-function renewalStageNames(): string[] {
-  const stages = ["Not renewed"];
-  for (let year = 3; year <= 20; year++) stages.push(`Renewed till ${year}${ordinalSuffix(year)} year`);
-  return stages;
-}
-
-// Mirrors backend config/trademark_lifecycle.php.
-const TM_FILING_STAGES = [
-  "Instruction & mark details received", "Clearance search & class selection",
-  "TM-A & TM-48 (POA) prepared", "Client approval", "TM-A filed – application no. recorded",
-  "Formalities check / Vienna codification", "Examination", "Accepted & advertised in TM Journal",
-  "Opposition window (4 months)", "Registered – certificate issued",
-];
-const TRADEMARK_STAGES: Record<string, string[]> = {
-  TMF: TM_FILING_STAGES,
-  TMC: TM_FILING_STAGES,
-  TMS: ["Instruction received", "IP India public search", "Conflicting marks analysed", "Search report drafted", "Internal review", "Report sent to client", "Closed"],
-  TMD: ["Instruction received", "Mark & class analysis", "Advice drafted", "Internal review", "Advice sent to client", "Closed"],
-  TME: ["Examination report docketed (1-month deadline)", "Objections analysed (S.9 / S.11)", "Reply & user evidence drafted", "Internal review", "Client approval", "Reply filed", "Awaiting Registrar decision"],
-  TMJ: ["Journal parameters set", "Journal reviewed", "Conflicting marks flagged", "Report to client", "Closed"],
-  TMO: ["Conflicting mark identified (4-month deadline)", "Grounds analysed", "Notice of opposition (TM-O) drafted", "Client approval", "TM-O filed", "Counter-statement received", "Evidence (Rule 45)", "Hearing", "Decision"],
-  TMOR: ["Notice of opposition received (2-month deadline)", "Grounds analysed", "Counter-statement drafted", "Client approval", "Counter-statement filed", "Evidence (Rules 46–47)", "Hearing", "Decision"],
-  TMH: ["Hearing notice docketed", "Strategy & evidence prepared", "Written submissions drafted", "Internal review", "Client preparation", "Hearing attended", "Awaiting order"],
-  TMG: ["Registration monitored", "Certificate downloaded & verified", "Sent to client", "Renewal date docketed", "Closed"],
-  TMRN: ["Renewal instruction confirmed", "Due date verified (10-year term)", "Client authority & fees confirmed", "TM-R filed", "Renewal recorded", "Next renewal docketed", "Closed"],
-  TMA: ["Assignment instruction", "Deed drafted & stamped", "Client execution", "TM-P filed", "Register updated", "Closed"],
-  TMWT: ["Watch set up", "Periodic journal review", "Conflicts reported", "Client instructions", "Closed"],
-  TMINF: ["Infringement identified", "Evidence gathered", "Cease-and-desist drafted", "Client approval", "Notice served", "Response monitored", "Escalated / closed"],
-  TMMD: ["Base application verified", "MM2 prepared", "Client approval", "Filed via IP India (office of origin)", "Certified & sent to WIPO", "International registration", "Designated-office decisions monitored", "Closed"],
-};
-
-const STAGES_BY_SERVICE: Record<string, string[]> = {
-  ...TRADEMARK_STAGES,
-  PAS: [
-    "Matter Created", "Inventor / Technology Disclosure Requested", "Disclosure Received",
-    "Search Parameters Defined", "Prior Art Search In Progress", "Search Report Drafted",
-    "Search Report Reviewed Internally", "Search Report Shared with Client",
-  ],
-  SRH: [
-    "Matter Created", "Inventor / Technology Disclosure Requested", "Disclosure Received",
-    "Search Parameters Defined", "Prior Art Search In Progress", "Search Report Drafted",
-    "Search Report Reviewed Internally", "Search Report Shared with Client",
-  ],
-  PAT: [
-    "Matter Created", "Inventor / Technology Disclosure Requested", "Disclosure Received",
-    "Search Parameters Defined", "Prior Art Search In Progress", "Search Report Drafted",
-    "Search Report Reviewed Internally", "Search Report Shared with Client",
-  ],
-  FTO: [
-    "Matter Created", "Inventor / Technology Disclosure Requested", "Disclosure Received",
-    "Search Parameters Defined", "Prior Art Search In Progress", "Search Report Drafted",
-    "Search Report Reviewed Internally", "Search Report Shared with Client",
-  ],
-  PRV: [
-    "Matter Created", "Inventor Disclosure Requested", "Inventor Disclosure Received",
-    "Prior Art Search (Optional)", "Draft Started", "Draft Completed", "Internal Review",
-    "Corrections Incorporated", "Partner Review", "Client Review", "Client Approved",
-    "Forms Prepared (Form 1, 2, 3)", "Government Fees Calculated", "Filed with IPO",
-    "Application Number Received", "Completed — CPT Deadline Set (12 months)",
-  ],
-  CPT: [
-    "Matter Created", "Inventor Disclosure Reviewed", "Claims Drafted", "Claims Shared with Client",
-    "Claims Approved by Client", "Specification Drafting Started", "Draft Completed",
-    "Internal Review", "Corrections Incorporated", "Partner Review", "Draft Shared with Client",
-    "Client Feedback Received", "Revised Draft Completed", "Forms Prepared (Form 1, 2, 3)",
-    "Government Fees Paid", "Filed with IPO", "Completed — Awaiting Publication",
-  ],
-  CPD: [
-    "Matter Created", "Inventor Disclosure Requested", "Inventor Disclosure Received",
-    "Claims Drafted", "Claims Shared with Client", "Claims Approved by Client",
-    "Specification Drafting Started", "Draft Completed", "Internal Review",
-    "Corrections Incorporated", "Partner Review", "Draft Shared with Client",
-    "Client Feedback Received", "Revised Draft Completed", "Forms Prepared (Form 1, 2, 3)",
-    "Government Fees Paid", "Filed with IPO — Awaiting Publication",
-  ],
-  CVP: [
-    "Matter Created", "Priority Application Documents Received", "Priority Date Verified",
-    "12-Month Deadline Confirmed", "Claims Drafted (adapted for Indian law)", "Specification Drafted",
-    "Internal Review", "Partner Review", "Client Approval",
-    "Forms Prepared (Form 1, 2, 3, 4 — Priority)",
-    "Filed with IPO (within 12 months of priority)", "Completed — Awaiting Publication",
-  ],
-  CPE: [
-    "Matter Created", "Inventor Disclosure Reviewed", "Claims Drafted", "Claims Shared with Client",
-    "Claims Approved by Client", "Specification Drafting Started", "Draft Completed",
-    "Internal Review", "Corrections Incorporated", "Partner Review", "Draft Shared with Client",
-    "Client Feedback Received", "Revised Draft Completed", "Forms Prepared (Form 1, 2, 3)",
-    "Government Fees Paid", "Filed with IPO", "Completed — Awaiting Publication",
-  ],
-  PCT: [
-    "Matter Created", "Priority Date Verified", "International Application Drafted",
-    "Receiving Office Selected (RO/IN or others)", "International Fees Calculated",
-    "Application Filed at Receiving Office", "Filing Receipt / IB Reference Received",
-    "International Search Report (ISR) Received", "Written Opinion Received",
-    "Chapter II Examination (Optional)", "Client Review of ISR / Written Opinion",
-    "National Phase Entry Deadline Set (India: 31 months from priority)",
-    "International Publication Confirmed (18 months)", "Completed — National Phase Entry Pending",
-  ],
-  NAP: [
-    "Matter Created", "PCT Application Documents Received",
-    "31-Month National Phase Deadline Verified", "National Phase Entry Decision Confirmed",
-    "Translation Prepared (if required)", "National Phase Entry Application Drafted",
-    "Claims Adapted for Indian Law", "Internal Review", "Partner Review",
-    "Forms Prepared (Form 1, 2, 3 — National Phase)", "Government Fees Paid",
-    "Filed with IPO (within 31 months)", "Application Number Received",
-    "Completed — Awaiting Publication",
-  ],
-  NPE: [
-    "Matter Created", "PCT Application Documents Received",
-    "31-Month National Phase Deadline Verified", "National Phase Entry Decision Confirmed",
-    "Translation Prepared (if required)", "National Phase Entry Application Drafted",
-    "Claims Adapted for Indian Law", "Internal Review", "Partner Review",
-    "Forms Prepared (Form 1, 2, 3 — National Phase)", "Government Fees Paid",
-    "Filed with IPO (within 31 months)", "Application Number Received",
-    "Completed — Awaiting Publication",
-  ],
-  NAF: [
-    "Matter Created", "PCT Application Documents Received",
-    "31-Month National Phase Deadline Verified", "National Phase Entry Decision Confirmed",
-    "Translation Prepared (if required)", "National Phase Entry Application Drafted",
-    "Claims Adapted for Indian Law", "Internal Review", "Partner Review",
-    "Forms Prepared (Form 1, 2, 3 — National Phase)", "Government Fees Paid",
-    "Filed with IPO (within 31 months)", "Application Number Received",
-    "Completed — Awaiting Publication",
-  ],
-  NPA: [
-    "Matter Created", "PCT Application Documents Received",
-    "31-Month National Phase Deadline Verified", "National Phase Entry Decision Confirmed",
-    "Translation Prepared (if required)", "National Phase Entry Application Drafted",
-    "Claims Adapted for Indian Law", "Internal Review", "Partner Review",
-    "Forms Prepared (Form 1, 2, 3 — National Phase)", "Government Fees Paid",
-    "Filed with IPO (within 31 months)", "Application Number Received",
-    "Completed — Awaiting Publication",
-  ],
-  DVA: [
-    "Matter Created", "Parent Application Identified", "Claims to Divide Identified",
-    "Controller Objection / Invitation Noted", "Divisional Claims Drafted", "Specification Prepared",
-    "Internal Review", "Partner Review", "Client Approval", "Forms Prepared (Form 1, 2)",
-    "Government Fees Paid", "Filed with IPO — Linked to Parent", "Completed — Awaiting Publication",
-  ],
-  PAD: [
-    "Matter Created", "Parent Patent Identified", "Improvement / Addition Defined",
-    "Addition Claims Drafted", "Claims Reviewed Internally", "Partner Review", "Client Approval",
-    "Forms Prepared (Form 1, 2 — Addition)", "Government Fees Paid", "Filed with IPO",
-    "Application Number Received", "Completed — Awaiting Publication",
-  ],
-  "9EP": [
-    "Application Filed and Priority Date Recorded",
-    "Publication Date Calculated (18 months from earliest priority — S.11A)",
-    "Early Publication Requested (Form 9 — optional)",
-    "Published in Official Journal", "Publication Number Confirmed",
-    "Completed — Ready for Examination Request",
-  ],
-  "98A": [
-    "Application Filed and Priority Date Recorded",
-    "Publication Date Calculated (18 months from earliest priority — S.11A)",
-    "Early Publication Requested (Form 9 — optional)",
-    "Published in Official Journal", "Publication Number Confirmed",
-    "Completed — Ready for Examination Request",
-  ],
-  "18F": [
-    "Application Published (18F Trigger)",
-    "RFE Deadline Docketed (31 months from earliest priority; 48 months if filed before 15.03.2024)",
-    "Examination Request Decision Made", "Form 18 Prepared", "Government Fee Calculated",
-    "RFE Filed with IPO", "Completed — Awaiting First Examination Report",
-  ],
-  "18A": [
-    "Application Published (18A Trigger)",
-    "RFE Deadline Docketed (31 months from earliest priority; 48 months if filed before 15.03.2024)",
-    "Grounds for Acceleration Verified (Rule 24C eligibility)", "Examination Request Decision Made",
-    "Form 18A Prepared", "Government Fee Calculated", "RFE Filed with IPO",
-    "Completed — Awaiting First Examination Report (Expedited)",
-  ],
-  FER: [
-    "Examination Report Received",
-    "Response Deadline Docketed (6 months from FER; +3 months via Form 4 — Rule 24B)",
-    "Objections Analyzed", "Response Strategy Formulated",
-    "Claims Amended / Arguments Drafted", "Internal Review", "Partner Review",
-    "Client Communicated", "Response Filed (Form 3 / 13)", "Completed — Awaiting Controller Decision",
-  ],
-  SER: [
-    "Examination Report Received",
-    "Response Deadline Docketed (6 months from FER; +3 months via Form 4 — Rule 24B)",
-    "Objections Analyzed", "Response Strategy Formulated",
-    "Claims Amended / Arguments Drafted", "Internal Review", "Partner Review",
-    "Client Communicated", "Response Filed (Form 3 / 13)", "Completed — Awaiting Controller Decision",
-  ],
-  TER: [
-    "Examination Report Received",
-    "Response Deadline Docketed (6 months from FER; +3 months via Form 4 — Rule 24B)",
-    "Objections Analyzed", "Response Strategy Formulated",
-    "Claims Amended / Arguments Drafted", "Internal Review", "Partner Review",
-    "Client Communicated", "Response Filed (Form 3 / 13)", "Completed — Awaiting Controller Decision",
-  ],
-  HRG: [
-    "Hearing Notice Received", "Hearing Date Set (max 2 adjournments of 30 days each — Rule 129A)",
-    "Arguments Prepared", "Prior Art / Documents Compiled", "Internal Review", "Partner Review",
-    "Hearing Attended", "Written Submissions Filed (within 15 days of hearing — Rule 28(7))",
-    "Awaiting Hearing Order",
-  ],
-  GRT: [
-    "Grant Order Received", "Patent Certificate Issued", "Patent Number Recorded",
-    "Accumulated Renewal Fees Docketed (due 3 months from grant recordal — Rule 80(3))",
-    "Renewal Schedule Set (Years 3–20)", "Form 27 Schedule Set (once every 3 financial years)",
-    "Completed — Patent Active",
-  ],
-  RNF: renewalStageNames(),
-  REN: renewalStageNames(),
-  RPO: [
-    "Patent Lapse Identified (renewal fee missed — S.53)",
-    "Restoration Window Verified (18 months from lapse — S.60)",
-    "Restoration Petition Prepared (Form 15)", "Evidence of Unintentional Lapse Compiled",
-    "Restoration Petition Filed", "Controller Decision Received",
-    "Completed — Patent Restored or Ceased",
-  ],
-  ABN: [
-    "Abandonment Trigger Identified (missed response deadline — S.21(1))",
-    "Rule 138 Extension Window Evaluated (up to 6 months)", "Client Advised of Options",
-    "Extension Petition Filed / Matter Closed", "Completed — Restored to Prosecution or Abandoned",
-  ],
-  PGO: [
-    "Pre-Grant Opposition Received / Filed (S.25(1))", "Representation Analyzed",
-    "Reply Statement Drafted (within 2 months of notice — Rule 55(4))", "Evidence Prepared",
-    "Reply Filed with IPO", "Hearing Scheduled (if requested)", "Hearing Attended",
-    "Controller Order Received", "Completed — Application Proceeds or Refused",
-  ],
-  WDR: [
-    "Withdrawal Decision by Client",
-    "Pre-Publication Check (withdraw before publication to preserve secrecy — S.11B(4))",
-    "Withdrawal Request Prepared", "Withdrawal Request Filed", "Withdrawal Recorded by IPO",
-    "Completed — Application Withdrawn",
-  ],
-  OPP: [
-    "Post-Grant Opposition Filed / Received (S.25(2) — within 12 months of grant publication)",
-    "Opposition Petition Analyzed", "Reply Statement Drafted",
-    "Evidence Affidavit Prepared", "Evidence of Opponent Received", "Evidence Reply Prepared",
-    "Hearing Scheduled", "Hearing Arguments Prepared", "Hearing Attended",
-    "Order Received", "Completed — Patent Maintained or Revoked",
-  ],
-  "27F": [
-    "Form 27 Due Date Identified (once every 3 financial years)", "Working Statement Prepared",
-    "Client Approval", "Form 27 Filed",
-  ],
-  ROA: [
-    "Refusal Order Received", "Review Petition Evaluated (S.77(1)(f) — within 1 month)",
-    "Appeal Decision Made (High Court — S.117A)", "Completed — Review/Appeal Filed or Matter Closed",
-  ],
-  ERH: [
-    "Appeal Decision Made", "Appeal Filed at High Court (S.117A)", "Grounds of Appeal Prepared",
-    "Counter-Statement by Respondent Received", "Reply Filed", "Oral Arguments Scheduled",
-    "Hearing Attended", "Judgment / Order Received", "Completed — Decision",
-  ],
-  "24F": [
-    "Revocation Petition Received", "Reply Statement Prepared", "Evidence Filed",
-    "Counter-Evidence Received", "Hearing Scheduled", "Hearing Attended",
-    "Order Received", "Completed — Patent Maintained or Revoked",
-  ],
-};
-
 // Stage values that require a supporting document upload — regardless of service code,
 // since these exact names recur across many of the lists above. Matched by exact name for
 // the draft/claims/arguments stages, and by a "Forms" substring for the many
@@ -570,32 +303,20 @@ const STAGES_BY_SERVICE: Record<string, string[]> = {
 const STAGE_DOCUMENT_REQUIRED_EXACT = new Set([
   "Claims Drafted", "Draft Completed", "Claims Amended / Arguments Drafted", "Arguments Prepared",
 ]);
-function stageDocumentCategory(stageName: string): string | null {
+function stageDocumentCategory(stageName: string, stageDocs?: Record<string, string> | null): string | null {
+  // The server sends the document each stage of this case needs (set per stage in the stage editor; includes the standard
+  // name-based default). The name rule below is only for rows that arrive without it.
+  if (stageDocs && !Array.isArray(stageDocs)) return stageDocs[stageName] ?? null;
   if (STAGE_DOCUMENT_REQUIRED_EXACT.has(stageName)) return "Draft Document";
   if (stageName.includes("Forms")) return "Forms";
   return null;
 }
 
-const PIPELINE_STAGES_LEGACY = [
-  "Invention Disclosure", "Patent Search", "Search Report", "Provisional or Complete Application",
-  "Provisional Filing", "Patent Drafting", "Applicant/Inventor Review", "Filing with Patent Office",
-  "First Examination Report", "FER Response Preparation", "FER Response Filing",
-  "Hearing with Examiner", "Hearing Response Preparation", "Hearing Response Filing",
-];
-
-function stagesForProject(p: { service_code?: string | null; docket_number?: string | null; stages?: any[]; stage_names?: string[] }): string[] {
-  // The case's own stage list (its office's template, e.g. USPTO stages for a US case) comes first.
+function stagesForProject(p: { stages?: any[]; stage_names?: string[] }): string[] {
+  // The case's own stage list: its office and service workflow from Settings → Rules & Workflows.
   if (p.stage_names && p.stage_names.length > 0) return p.stage_names;
-  // service_code takes precedence; fall back to extracting from docket_number (chars 9+)
-  const svc = (p.service_code ?? p.docket_number?.slice(9) ?? "").toUpperCase();
-  return STAGES_BY_SERVICE[svc] ?? p.stages?.map((s: any) => s.stage_name) ?? PIPELINE_STAGES_LEGACY;
+  return p.stages?.map((s: any) => s.stage_name) ?? [];
 }
-
-// Keep alias so rest of file compiles without changes
-const PIPELINE_STAGES = [
-  ...Object.values(STAGES_BY_SERVICE).flat().filter((v, i, a) => a.indexOf(v) === i),
-  ...PIPELINE_STAGES_LEGACY,
-];
 
 // ── Shared UI ─────────────────────────────────────────────────────────────────
 
@@ -851,7 +572,20 @@ interface KpiDef {
 const KPI_COLORS: Record<string, string> = {
   total: "#d4a017", open: "#3b82f6", in_progress: "#6366f1", on_hold: "#eab308",
   overdue: "#ef4444", granted: "#22c55e", completed: "#10b981", closed: "#94a3b8",
+  due_30: "#f97316", due_90: "#f59e0b", awaiting_client: "#3b82f6",
 };
+
+// Renewal tracking: the deadline is the next unpaid renewal fee, so the cards count renewals by it.
+const RENEWAL_KPI_DEFS: KpiDef[] = [
+  { label: "Total Renewals", key: "total",     color: "text-gold",             filterParams: {} },
+  { label: "Overdue",        key: "overdue",   color: "text-destructive",      filterParams: { overdue: "1" } },
+  { label: "Due in 30 days", key: "due_30",    color: "text-orange-500",       filterParams: { due_within: "30" } },
+  { label: "Due in 90 days", key: "due_90",    color: "text-amber-500",        filterParams: { due_within: "90" } },
+  { label: "Awaiting client", key: "awaiting_client", color: "text-blue-500",   filterParams: { payment_state: "quote_sent,invoiced" } },
+  { label: "Open",           key: "open",      color: "text-blue-500",         filterParams: { status: "Open" } },
+  { label: "Completed",      key: "completed", color: "text-emerald-600",      filterParams: { status: "Completed" } },
+  { label: "Closed",         key: "closed",    color: "text-muted-foreground", filterParams: { status: "Closed" } },
+];
 
 const KPI_DEFS: KpiDef[] = [
   { label: "Total Cases",  key: "total",       color: "text-gold",           filterParams: {} },
@@ -864,7 +598,7 @@ const KPI_DEFS: KpiDef[] = [
   { label: "Closed",       key: "closed",      color: "text-muted-foreground", filterParams: { status: "Closed" } },
 ];
 
-function ProjectKpiModal({ kpi, tab, onClose, onOpenDetail }: { kpi: KpiDef; tab?: string; onClose: () => void; onOpenDetail?: (id: number) => void }) {
+function ProjectKpiModal({ kpi, tab, section, onClose, onOpenDetail }: { kpi: KpiDef; tab?: string; section?: 'projects' | 'renewals'; onClose: () => void; onOpenDetail?: (id: number) => void }) {
   const [result, setResult]   = useState<{ data: any[]; total: number }>({ data: [], total: 0 });
   const [search, setSearch]   = useState("");
   const [loading, setLoading] = useState(false);
@@ -885,6 +619,7 @@ function ProjectKpiModal({ kpi, tab, onClose, onOpenDetail }: { kpi: KpiDef; tab
           ...kpi.filterParams,
         });
         if (tab) params.set("tab", tab);
+        if (section) params.set("section", section);
         if (q) params.set("search", q);
         const res: any = await api.getProjectsPaged(params);
         setResult({ data: Array.isArray(res) ? res : (res?.data ?? []), total: res?.total ?? 0 });
@@ -1016,10 +751,14 @@ function ProjectKpiModal({ kpi, tab, onClose, onOpenDetail }: { kpi: KpiDef; tab
 
 // ── Main ──────────────────────────────────────────────────────────────────────
 
-export default function Projects() {
+// `section` splits the same workflow into two lists: ordinary cases and renewals (REN/RNF).
+export default function Projects({ section = 'projects' }: { section?: 'projects' | 'renewals' } = {}) {
+  const isRenewals = section === 'renewals';
   const { props: pageProps } = usePage() as any;
+  const vocab = useVocabulary();
   const currentUserRole = pageProps.auth?.user?.role ?? "";
   const isAnalyst = ["associate", "galvanizer", "partner", "director"].includes(currentUserRole);
+  const canEditStages = ["super_admin", "partner"].includes(currentUserRole);
   const canBulkImport = !["client", "client_admin"].includes(currentUserRole);
 
   // System settings from server (feature flags + configurable dropdowns)
@@ -1039,6 +778,7 @@ export default function Projects() {
 
   // DocketTrak import modal
   const [showDocketImport, setShowDocketImport] = useState(false);
+  const [showReconcile, setShowReconcile] = useState(false);
   const [docketFile, setDocketFile] = useState<File | null>(null);
   const [docketPreviewing, setDocketPreviewing] = useState(false);
   const [docketImporting, setDocketImporting] = useState(false);
@@ -1062,6 +802,7 @@ export default function Projects() {
   const [importSelectedSheet, setImportSelectedSheet] = useState<string | null>(null);
   const [inspecting, setInspecting] = useState(false);
   const [users, setUsers]        = useState<any[]>([]);
+  const [usdForm, setUsdForm]    = useState<{ clientId: number; projectId: number; type: "invoice" | "quote" } | null>(null);
   const [loading, setLoading]    = useState(true);
   const [search, setSearch]      = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -1096,6 +837,7 @@ export default function Projects() {
   const [deleting, setDeleting]  = useState(false);
   const [delErr, setDelErr]      = useState("");
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [bulkPaidDate, setBulkPaidDate] = useState("");
   const [bulkAction, setBulkAction]   = useState("");
 
   const [detailId, setDetailId] = useState<number | null>(null);
@@ -1124,6 +866,7 @@ export default function Projects() {
   // For REN/RNF projects, picking "Renewed till Nth year" from the stage picker routes here
   // instead of a plain updateProjectStage — it needs a real payment date and drives the
   // renewal schedule (see DocketController::storeRenewalPaid).
+  const [stageEditor, setStageEditor] = useState<number | null>(null);
   const [renewalPaidPrompt, setRenewalPaidPrompt] = useState<{ projectId: number; year: number } | null>(null);
   const [renewalPaidDate, setRenewalPaidDate] = useState("");
   const [renewalPaidSaving, setRenewalPaidSaving] = useState(false);
@@ -1224,10 +967,11 @@ export default function Projects() {
     setLoading(true);
     // Only apply role_filter for Patent Analysts; all other roles get unrestricted data.
     const rf_param = isAnalyst && rf !== 'all' ? rf : undefined;
-    api.getProjectStats(rf_param, activeTab).then(setStats).catch(() => {});
+    api.getProjectStats(rf_param, activeTab, section).then(setStats).catch(() => {});
     const params = new URLSearchParams({ per_page: String(perPage), page: String(page) });
     if (rf_param) params.set('role_filter', rf_param);
     if (activeTab) params.set('tab', activeTab);
+    params.set('section', section);
     if (filterStatus !== 'All') params.set('status', filterStatus);
     if (debouncedSearch) params.set('search', debouncedSearch);
     params.set('sort_by', sortBy);
@@ -1292,9 +1036,15 @@ export default function Projects() {
       <button title="Click to change status" onClick={(e) => { e.stopPropagation(); setStatusMenu({ projectId: p.id, rect: (e.currentTarget as HTMLElement).getBoundingClientRect() }); }}>
         <Badge variant={statusColor(displayStatus(p))} className="text-[10px] whitespace-nowrap cursor-pointer hover:opacity-80 transition-opacity">{displayStatus(p)}</Badge>
       </button>) },
-    { key: "stage", header: "Workflow Stage", render: (p) => {
+    { key: "stage", header: isRenewals ? "Renewal Progress" : "Workflow Stage", render: (p) => {
+      if (isRenewals) {
+        // Renewal tracking: years paid, not the workflow stage (granted cases sit "locked" there).
+        return p.renewals_total
+          ? <span className="text-xs whitespace-nowrap"><Badge variant="secondary" className="text-[10px]">{p.renewals_paid} of {p.renewals_total} paid</Badge></span>
+          : <span className="text-xs text-muted-foreground">No schedule</span>;
+      }
       const stage = activeStage(p);
-      const isLocked = ["Granted", "Refused", "Abandoned"].includes(p.status);
+      const isLocked = vocab.isOutcome(p.status);
       if (isClientUser || isLocked) {
         return <span className={`text-xs ${isLocked ? "text-muted-foreground/40 select-none" : ""}`}>{isLocked ? "—" : <Badge variant="secondary" className="text-[10px] whitespace-nowrap">{stage}</Badge>}</span>;
       }
@@ -1303,7 +1053,18 @@ export default function Projects() {
           <Badge variant="secondary" className="text-[10px] whitespace-nowrap cursor-pointer hover:bg-gold/20 hover:text-gold transition-colors">{stage}</Badge>
         </button>);
     } },
-    { key: "hard_deadline", header: "Deadline", sortKey: "hard_deadline", className: "text-xs font-mono whitespace-nowrap", render: (p) => (
+    ...(isRenewals ? [{
+      key: "payment_state", header: "Payment",
+      render: (p: any) => p.payment_state ? <PaymentStateChip state={p.payment_state} label={p.payment_state_label} /> : <span className="text-xs text-muted-foreground">—</span>,
+    } satisfies Column<any>] : []),
+    { key: "hard_deadline", header: isRenewals ? "Next Renewal Due" : "Deadline", sortKey: "hard_deadline", className: "text-xs font-mono whitespace-nowrap", render: (p) => isRenewals ? (
+      p.next_renewal_due ? (
+        <div>
+          <span className={p.next_renewal_days < 0 ? "text-destructive font-semibold" : p.next_renewal_days <= 30 ? "text-orange-500 font-semibold" : "text-muted-foreground"}>{fmtDate(p.next_renewal_due)}</span>
+          <div className="font-sans text-[10px] text-muted-foreground">{p.next_renewal_label}{p.next_renewal_days < 0 ? ` · ${Math.abs(p.next_renewal_days)}d overdue` : ` · in ${p.next_renewal_days}d`}</div>
+        </div>
+      ) : <span className="text-muted-foreground">—</span>
+    ) : (
       <span className={p.hard_deadline && new Date(p.hard_deadline) < new Date() ? "text-destructive font-semibold" : "text-muted-foreground"}>{fmtDate(p.hard_deadline)}</span>) },
     ...(isClientUser ? [{
       key: "inventors", header: "Inventor", hideBelow: "lg", className: "text-xs text-muted-foreground whitespace-nowrap",
@@ -1319,15 +1080,13 @@ export default function Projects() {
         <div className="flex gap-1">
           <Button size="sm" variant="outline" className="h-7 w-7 p-0 text-blue-500 border-blue-500/30 hover:bg-blue-500/10" title="Raise Invoice"
             onClick={() => {
-              const isIndian = p.client?.gst_type !== "Export" && (p.client?.nationality ?? "india").toLowerCase() === "india";
-              if (isIndian) router.visit(`/financial?india=invoice&project_id=${p.id}`);
-              else alert("International (USD) invoicing for foreign clients is not yet available. Please raise manually in Financial Suite.");
+              if (isUsdCase(p)) { raiseUsd(p, "invoice"); return; }
+              router.visit(`/financial?india=invoice&project_id=${p.id}`);
             }}><FileText className="h-3 w-3" /></Button>
           <Button size="sm" variant="outline" className="h-7 w-7 p-0 text-violet-500 border-violet-500/30 hover:bg-violet-500/10" title="Raise Quotation"
             onClick={() => {
-              const isIndian = p.client?.gst_type !== "Export" && (p.client?.nationality ?? "india").toLowerCase() === "india";
-              if (isIndian) router.visit(`/financial?india=quote&project_id=${p.id}`);
-              else alert("International (USD) quotations for foreign clients are not yet available.");
+              if (isUsdCase(p)) { raiseUsd(p, "quote"); return; }
+              router.visit(`/financial?india=quote&project_id=${p.id}`);
             }}><Scroll className="h-3 w-3" /></Button>
           <Button size="sm" variant="outline" className="h-7 w-7 p-0" title="Edit" onClick={() => openEdit(p)}><Pencil className="h-3 w-3" /></Button>
           <Button size="sm" variant="outline" title="Delete" className="h-7 w-7 p-0 text-destructive border-destructive/30 hover:bg-destructive/10"
@@ -1387,7 +1146,7 @@ export default function Projects() {
       : BLANK_TRADEMARK);
   }
 
-  function openCreate() { setForm(BLANK); resetTrademark(); setCaseInventors([]); setEditProj(null); setSaveErr(""); setShowModal(true); }
+  function openCreate() { setForm(isRenewals ? { ...BLANK, service_code: "REN" } : BLANK); resetTrademark(); setCaseInventors([]); setEditProj(null); setSaveErr(""); setShowModal(true); }
 
   async function openEdit(p: any) {
     // IPO-status fields live on the linked PatentApplication, not on the
@@ -1481,7 +1240,7 @@ export default function Projects() {
     // badge dropdown already uses — instead of silently recording "now" as the
     // event date (previously the only way this got asked was via that dropdown;
     // toggling status here, e.g. via the "Patent Granted" checkbox, skipped it).
-    if (editProj && ["Granted", "Refused", "Abandoned"].includes(form.status) && form.status !== editProj.status) {
+    if (editProj && vocab.isOutcome(form.status) && form.status !== editProj.status) {
       const { record_mode, project_code, docket_number, ...updatePayload } = payload;
       setShowModal(false);
       setStatusEventPrompt({ projectId: editProj.id, status: form.status, fullPayload: updatePayload });
@@ -1610,8 +1369,12 @@ export default function Projects() {
     finally { setChainLinking(false); }
   }
 
-  const statuses     = ["All", "Open", "In Progress", "On Hold", "Closed", "Completed"];
+  const statuses     = isRenewals ? ["All", "Open", "Closed", "Completed"] : ["All", "Open", "In Progress", "On Hold", "Closed", "Completed"];
   const userName     = (id: any) => users.find((u) => u.id === id)?.name ?? "—";
+  // A USD (foreign) account has Y as the 4th character of its client code.
+  const isUsdCase = (p: any) => String(p.client?.client_code ?? p.docket_number ?? "").charAt(3).toUpperCase() === "Y"
+  // One tap opens the same USD form as the Financial Suite, already filled from the case, client, last quote and rate. Nothing is saved until you do.
+  const raiseUsd = (p: any, type: "invoice" | "quote") => setUsdForm({ clientId: Number(p.client_id ?? p.client?.id), projectId: p.id, type })
   const managerName       = (p: any) => p.manager?.name        ?? userName(p.assigned_manager_id);
   const partnerName       = (p: any) => p.partner?.name        ?? userName(p.assigned_partner_id);
   const patentEngineerName = (p: any) => p.patent_engineer?.name ?? userName(p.patent_engineer_id);
@@ -1644,9 +1407,13 @@ export default function Projects() {
 
   return (
     <AppLayout>
-      <Head title="Cases" />
-      <FitPage eyebrow="Practice" title="Cases"
-        summary={`${serverTotal} case${serverTotal === 1 ? "" : "s"}${activeTab || filterStatus !== "All" || debouncedSearch ? " matching current view" : " in portfolio"}`}
+      {usdForm && (
+        <UsdDocumentForm presetClientId={usdForm.clientId} presetProjectId={usdForm.projectId} presetType={usdForm.type} onClose={() => setUsdForm(null)}
+          onSaved={(d) => { setUsdForm(null); router.visit(`/financial?tab=usd&usd=${d.id}&uin=${encodeURIComponent(d.invoice_uin ?? "")}`) }} />
+      )}
+      <Head title={isRenewals ? "Renewals" : "Cases"} />
+      <FitPage eyebrow="Practice" title={isRenewals ? "Renewals" : "Cases"}
+        summary={`${serverTotal} ${isRenewals ? "renewal" : "case"}${serverTotal === 1 ? "" : "s"}${activeTab || filterStatus !== "All" || debouncedSearch ? " matching current view" : " in portfolio"}`}
         actions={
           <>
             <AnalystRoleFilter value={roleFilter} onChange={(v) => { setRoleFilter(v); }} />
@@ -1657,12 +1424,13 @@ export default function Projects() {
                 const params = new URLSearchParams();
                 if (rf_param) params.set('role_filter', rf_param);
                 if (activeTab) params.set('tab', activeTab);
+                params.set('section', section);
                 if (filterStatus !== 'All') params.set('status', filterStatus);
                 if (debouncedSearch) params.set('search', debouncedSearch);
                 // Reruns the current tab/status/search filters unpaginated server-side, so
                 // the export always covers every match, not just the visible page.
                 const rows = await api.getProjectsExport(params);
-                downloadCSV(`cases-${new Date().toISOString().slice(0, 10)}.csv`,
+                downloadCSV(`${isRenewals ? "renewals" : "cases"}-${new Date().toISOString().slice(0, 10)}.csv`,
                   rows.map((p: any) => {
                     const day = (v: unknown) => (v ? String(v).slice(0, 10) : "");
                     const who = (v: unknown) => (v && v !== "—" ? String(v) : "");
@@ -1677,6 +1445,7 @@ export default function Projects() {
                       "Filing Date (YYYY-MM-DD)": day(p.filing_date),
                       "Target Filing Date (YYYY-MM-DD)": day(p.target_filing_date),
                       "Hard Deadline (YYYY-MM-DD)": day(p.hard_deadline),
+                      ...(isRenewals ? { "Next Renewal": p.next_renewal_label ?? "", "Renewals Paid": p.renewals_total ? `${p.renewals_paid}/${p.renewals_total}` : "" } : {}),
                       "IDF Received Date (YYYY-MM-DD)": day(p.idf_received_date),
                       "Advance Payment Date (YYYY-MM-DD)": day(p.advance_payment_date),
                       "Partial Payment Date (YYYY-MM-DD)": day(p.partial_payment_date),
@@ -1703,6 +1472,12 @@ export default function Projects() {
               {exporting ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Download className="h-4 w-4 mr-2" />}
               Export CSV
             </Button>
+            {isRenewals && (
+              <>
+                <Button variant="outline" asChild><a href="/api/renewals/export?format=csv&days=180"><Download className="h-4 w-4 mr-2" />Due dates CSV</a></Button>
+                <Button variant="outline" asChild><a href="/api/renewals/export?format=ics&days=180"><CalendarDays className="h-4 w-4 mr-2" />Calendar (ICS)</a></Button>
+              </>
+            )}
             {canBulkImport && (
               <Button variant="outline" onClick={() => {
                 setShowImport(true); setImportClientId(""); setImportClientSearch("");
@@ -1713,12 +1488,17 @@ export default function Projects() {
               </Button>
             )}
             {["super_admin", "partner"].includes(currentUserRole) && (
+              <>
               <Button variant="outline" onClick={() => {
                 setShowDocketImport(true); setDocketFile(null); setDocketImportPreview(null);
                 setDocketResult(null); setDocketError(""); setDocketSkipTransferred(true);
               }}>
                 <FileSpreadsheet className="h-4 w-4 mr-2" />DocketTrak Import
               </Button>
+              <Button variant="outline" onClick={() => setShowReconcile(true)}>
+                <FileSpreadsheet className="h-4 w-4 mr-2" />Update from DocketTrak
+              </Button>
+              </>
             )}
             {canLinkPred && (
               <Button variant="outline" onClick={openChainWizard} disabled={chainLoading}>
@@ -1729,7 +1509,7 @@ export default function Projects() {
             )}
             {!isClientUser && (
               <Button className="bg-gold hover:bg-gold/90 text-black" onClick={openCreate}>
-                <Plus className="h-4 w-4 mr-2" />New Case
+                <Plus className="h-4 w-4 mr-2" />{isRenewals ? "New Renewal" : "New Case"}
               </Button>
             )}
           </>
@@ -1984,6 +1764,8 @@ export default function Projects() {
           </div>
         </div>
       )}
+
+      {showReconcile && <DocketReconcileDialog onClose={() => setShowReconcile(false)} onDone={() => { setShowReconcile(false); loadProjects(roleFilter); }} />}
 
       {/* ── DocketTrak Import Modal ──────────────────────────────────────────── */}
       {showDocketImport && (
@@ -2341,7 +2123,7 @@ export default function Projects() {
                         if (s === "Granted") sf("patent_granted", true);
                         else if (form.patent_granted) sf("patent_granted", false);
                       }} className={fInp}>
-                        {(form.patent_office_code === "US" ? US_PATENT_STATUSES : STATUSES).map((s) => <option key={s}>{s}</option>)}
+                        {(form.patent_office_code === "US" ? US_PATENT_STATUSES : vocab.statuses).map((s) => <option key={s}>{s}</option>)}
                       </select>
                     </div>
                   )}
@@ -2627,7 +2409,9 @@ export default function Projects() {
                         setRenewalPaidErr("");
                         return;
                       }
-                      if (isRenewal) return; // "Not renewed" — no backend action to revert a payment.
+                      // "Not renewed" has no backend action (a payment cannot be reverted here); any other stage an admin
+                      // added to a renewal workflow moves the case like on any other service.
+                      if (isRenewal && /^Not renewed/i.test(s)) return;
                       try {
                         await api.updateProjectStage(pid, s);
                       } catch (err: any) {
@@ -2653,7 +2437,7 @@ export default function Projects() {
                       }));
                       // Draft/claims/arguments and "Forms" stages need a supporting document —
                       // regardless of service code (see stageDocumentCategory).
-                      const docCategory = stageDocumentCategory(s);
+                      const docCategory = stageDocumentCategory(s, (currentProject as any)?.stage_docs);
                       if (docCategory) {
                         setUploadPrompt({ projectId: pid, category: docCategory, contextLabel: s, accept: ".pdf,.vsd,.vsdx,.docx" });
                         setUploadFile(null);
@@ -2667,9 +2451,33 @@ export default function Projects() {
                 );
               })}
             </div>
+            {canEditStages && (
+              <button
+                className="w-full text-left px-3 py-2 text-[12px] font-medium text-blue-700 border-t border-border hover:bg-blue-50"
+                onMouseDown={(e) => { e.preventDefault(); const pid = stageMenu.projectId; setStageMenu(null); setStageEditor(pid); }}
+              >
+                ✎ Add or change stages…
+              </button>
+            )}
           </div>
         </>,
         document.body
+      )}
+
+      {stageEditor !== null && (
+        <StageListEditor
+          projectId={stageEditor}
+          onClose={() => setStageEditor(null)}
+          onChanged={(names) => {
+            const pid = stageEditor;
+            loadProjects(roleFilter);
+            setProjects((prev) => prev.map((p) => p.id !== pid ? p : {
+              ...p,
+              stage_names: names,
+              stages: names.map((name: string, i: number) => ({ ...((p.stages ?? []).find((st: any) => st.stage_name === name) ?? { status: "Pending" }), stage_name: name, sequence_order: i })),
+            }));
+          }}
+        />
       )}
 
       {/* ── Renewal Fee Paid Prompt ──────────────────────────────────────────
@@ -2837,7 +2645,7 @@ export default function Projects() {
               Set Status
             </div>
             <div className="overflow-y-auto" style={{ maxHeight: 188 }}>
-              {STATUSES.map((s) => {
+              {vocab.statuses.map((s) => {
                 const currentProject = projects.find((p) => p.id === statusMenu.projectId);
                 const isCurrent = currentProject?.status === s;
                 return (
@@ -2851,7 +2659,7 @@ export default function Projects() {
                       // Granted/Refused/Abandoned ask for the real event date (and, for
                       // Granted/Refused, an order document) before saving — see the
                       // statusEventPrompt modal.
-                      if (["Granted", "Refused", "Abandoned"].includes(s)) {
+                      if (vocab.isOutcome(s)) {
                         setStatusEventPrompt({ projectId: pid, status: s });
                         setStatusEventDate(new Date().toISOString().slice(0, 10));
                         setStatusEventErr("");
@@ -3176,21 +2984,21 @@ export default function Projects() {
       )}
 
       {/* ── KPI Cards ─────────────────────────────────────────────────────── */}
-      <KpiStrip items={KPI_DEFS.map((kpi) => ({ key: kpi.key, label: kpi.label, value: Number(stats[kpi.key] ?? 0), color: KPI_COLORS[kpi.key] ?? "#d4a017", onClick: () => setKpiModal(kpi) }))} />
+      <KpiStrip items={(isRenewals ? RENEWAL_KPI_DEFS : KPI_DEFS).map((kpi) => ({ key: kpi.key, label: kpi.label, value: Number(stats[kpi.key] ?? 0), color: KPI_COLORS[kpi.key] ?? "#d4a017", onClick: () => setKpiModal(kpi) }))} />
 
-      {kpiModal && <ProjectKpiModal kpi={kpiModal} tab={activeTab} onClose={() => setKpiModal(null)} onOpenDetail={openDetail} />}
+      {kpiModal && <ProjectKpiModal kpi={kpiModal} tab={activeTab} section={section} onClose={() => setKpiModal(null)} onOpenDetail={openDetail} />}
 
       {/* ── Table ─────────────────────────────────────────────────────────── */}
       <div className="flex min-h-0 flex-1 flex-col gap-3">
         {/* One compact horizontal filter rail: service tabs, search and status. */}
         <div className="no-scrollbar flex shrink-0 items-center gap-2 overflow-x-auto pb-0.5">
           <div className="flex shrink-0 items-center gap-1.5">
-          <button onClick={() => { setActiveTab(""); setPage(1); }}
+          {!isRenewals && <button onClick={() => { setActiveTab(""); setPage(1); }}
             className={`px-3 h-8 text-xs rounded-md border transition-colors
               ${activeTab === "" ? "bg-gold text-black border-gold font-semibold" : "border-border text-muted-foreground hover:text-foreground"}`}>
             All
-          </button>
-          {projectTabs.map((t) => (
+          </button>}
+          {!isRenewals && projectTabs.map((t) => (
             <button key={t.key} onClick={() => { setActiveTab(t.key); setPage(1); }}
               className={`px-3 h-8 text-xs rounded-md border transition-colors
                 ${activeTab === t.key ? "bg-gold text-black border-gold font-semibold" : "border-border text-muted-foreground hover:text-foreground"}`}>
@@ -3225,7 +3033,7 @@ export default function Projects() {
           }}
           rowKey={(p) => p.id} rowClassName={(p) => (selectedIds.includes(p.id) ? "bg-gold/5" : undefined)}
           empty={serverTotal === 0 && !activeTab && filterStatus === "All" && !debouncedSearch ? "No cases yet. Create your first case above." : "No cases match your search."}
-          columns={projectColumns} />
+          columns={isRenewals ? projectColumns.filter((c) => c.key !== "status" && c.key !== "engineer") : projectColumns} />
       </div>
       </div>
       </FitPage>
@@ -3355,23 +3163,35 @@ export default function Projects() {
           <select className="h-8 rounded-md border border-border bg-background px-2 text-xs focus:outline-none focus:ring-1 focus:ring-gold"
             value={bulkAction} onChange={(e) => setBulkAction(e.target.value)}>
             <option value="">Choose action…</option>
-            <option value="change_status:Active">Set Active</option>
-            <option value="change_status:On Hold">Set On Hold</option>
-            <option value="change_status:Completed">Set Completed</option>
-            <option value="change_stage:Drafting">Move → Drafting</option>
-            <option value="change_stage:Filing">Move → Filing</option>
-            <option value="change_stage:Examination">Move → Examination</option>
+            {isRenewals && <option value="renewal_paid">Mark next renewal paid</option>}
+            <option value="status:In Progress">Set In Progress</option>
+            <option value="status:On Hold">Set On Hold</option>
+            <option value="status:Completed">Set Completed</option>
+            <option value="status:Closed">Set Closed</option>
             <option value="notify">Notify Managers</option>
             <option value="delete">Delete</option>
           </select>
+          {bulkAction === "renewal_paid" && (
+            <input type="date" className="h-8 rounded-md border border-border bg-background px-2 text-xs" value={bulkPaidDate} max={new Date().toISOString().slice(0, 10)}
+              onChange={(e) => setBulkPaidDate(e.target.value)} aria-label="Payment date" />
+          )}
           <Button size="sm" className="h-8 bg-gold hover:bg-gold/90 text-black text-xs"
-            disabled={!bulkAction}
+            disabled={!bulkAction || (bulkAction === "renewal_paid" && !bulkPaidDate)}
             onClick={async () => {
               if (!bulkAction) return;
+              if (bulkAction === "renewal_paid") {
+                const items = projects.filter((p) => selectedIds.includes(p.id) && p.next_renewal_id).map((p) => ({ id: p.next_renewal_id as number, paid_date: bulkPaidDate }));
+                if (items.length === 0) { alert("None of the selected renewals has an unpaid fee."); return; }
+                if (!confirm(`Record ${items.length} renewal fee(s) as paid on ${bulkPaidDate}?`)) return;
+                try {
+                  await api.bulkMarkRenewalsPaid(items);
+                  setSelectedIds([]); setBulkAction(""); loadProjects(roleFilter);
+                } catch (e: any) { alert(e.message ?? "Bulk payment failed. Nothing was saved."); }
+                return;
+              }
               const [action, value] = bulkAction.split(":");
               const body: any = { entity: "projects", ids: selectedIds, action };
-              if (action === "change_status") body.status = value;
-              if (action === "change_stage") body.stage = value;
+              if (action === "status") body.params = { status: value };
               if (action === "delete" && !confirm(`Delete ${selectedIds.length} case(s)? This cannot be undone.`)) return;
               try {
                 await api.bulkExecute(body);

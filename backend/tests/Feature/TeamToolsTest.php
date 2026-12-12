@@ -54,6 +54,7 @@ class TeamToolsTest extends TestCase
         $this->assertNull($team['leaderboard']);
 
         DB::table('system_settings')->insert(['key' => 'leaderboard_enabled', 'value' => '1']);
+        \Illuminate\Support\Facades\Cache::increment('dashboard_v');   // a direct insert skips the write hook that refreshes the 60-second read cache
         $this->assertIsArray($this->getJson('/api/dashboard/team')->json('leaderboard'));
 
         $cases = $this->getJson("/api/dashboard/team/{$this->engineer->id}/cases")->assertOk()->json();

@@ -52,6 +52,11 @@ export default function Login() {
           </div>
 
           <div className="rounded-2xl border border-zinc-800 bg-zinc-950/80 backdrop-blur-xl p-8 shadow-2xl">
+            {typeof window !== "undefined" && new URLSearchParams(window.location.search).get("reason") === "idle" && (
+              <p role="status" className="mb-4 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-600">
+                You were signed out after a period of inactivity. Please sign in again.
+              </p>
+            )}
             <form id="login-form" onSubmit={handleSubmit} className="space-y-4">
               {errors.email && (
                 <div className="rounded-lg bg-destructive/15 border border-destructive/30 p-3 text-xs text-destructive">

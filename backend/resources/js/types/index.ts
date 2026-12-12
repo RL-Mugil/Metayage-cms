@@ -530,15 +530,26 @@ export interface PatentInvoiceIn {
   type: PatentInvoiceType
   status: PatentInvoiceStatus
   /** "zoho": imported from Zoho Books (amounts, dates and status are changed in Zoho). */
-  source?: "portal" | "zoho"
+  source?: "portal" | "zoho" | "usd_import"
   zoho_number?: string | null
   zoho_status?: string | null
   balance_due?: number | string | null
+  payment_status?: string | null
+  waived_amount?: number | string | null
   due_date?: string | null
   amount_split_pending?: boolean
   project_id: number | null
   client_id: number | null
   created_by_id?: number | null
+  // InvoiceTrakUSD form fields
+  entered_by_id?: number | null
+  client_manager_id?: number | null
+  circle?: 'A' | 'B' | 'O' | null
+  payment_terms?: string | null
+  payment_days?: number | null
+  service_code_2?: string | null
+  service_code_3?: string | null
+  rate_stale?: boolean
   // UIN
   docket_number: string
   invoice_uin?: string | null
@@ -582,6 +593,19 @@ export interface PatentInvoiceIn {
   referral_fees?: number | null
   net_revenue?: number | null
   currency: string
+  /** Export of services (USD) under LUT */
+  supply_type?: 'domestic' | 'export_lut'
+  exchange_rate?: number | string | null
+  rate_date?: string | null
+  rate_source?: string | null
+  rate_overridden?: boolean
+  forex_charge_pct?: number | string | null
+  forex_charge_amount?: number | string | null
+  lut_number?: string | null
+  lut_date?: string | null
+  place_of_supply?: string | null
+  sac_code?: string | null
+  total_bcy?: number | string | null
   created_at: string
   updated_at: string
   project?: Pick<Project, 'id' | 'project_code' | 'docket_number'>

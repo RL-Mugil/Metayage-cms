@@ -13,11 +13,11 @@ class DeadlineRuleDefinition extends Model
         'rule_code', 'version', 'jurisdiction', 'right_type', 'event_type', 'title',
         'legal_basis', 'anchor_field', 'offset_unit', 'offset_value', 'outer_offset_value',
         'effective_from', 'effective_to', 'status', 'approved_by', 'approved_at',
-        'source_type', 'parent_rule_id', 'created_by',
+        'source_type', 'parent_rule_id', 'created_by', 'service_code', 'adjust_rule', 'outer_offset_unit', 'risk_level', 'notes', 'suppress_builtin',
     ];
 
     protected $casts = [
-        'effective_from' => 'date', 'effective_to' => 'date', 'approved_at' => 'datetime',
+        'suppress_builtin' => 'boolean', 'effective_from' => 'date', 'effective_to' => 'date', 'approved_at' => 'datetime',
     ];
 
     public function approver()

@@ -48,6 +48,54 @@ export function FirmSwitches() {
 }
 
 /**
+ * Idle sign-out (super admin only): minutes without activity before a browser session is signed out. 0 = never.
+ * The server enforces it; open tabs pick up a new value on their next page load.
+ */
+export function IdleSignoutCard() {
+  const [minutes, setMinutes] = useState<number | null>(null)
+  const [draft, setDraft] = useState("")
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => { api.getSwitches().then((v) => { const m = v.idle_timeout_minutes ?? 5; setMinutes(m); setDraft(String(m)) }).catch(() => undefined) }, [])
+
+  const save = async () => {
+    const value = Math.floor(Number(draft))
+    if (!Number.isFinite(value) || value < 0 || value > 480) { toast.error("Enter 0 to 480 minutes"); return }
+    setSaving(true)
+    try {
+      const next = await api.updateSwitches({ idle_timeout_minutes: value })
+      setMinutes(next.idle_timeout_minutes ?? value)
+      toast.success(value === 0 ? "Idle sign-out turned off" : `Idle sign-out set to ${value} minutes`)
+    } catch (e) {
+      toast.error((e as Error).message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Card className="mt-6 border-border">
+      <CardHeader><CardTitle className="font-display text-base">Idle sign-out (super admin)</CardTitle></CardHeader>
+      <CardContent className="space-y-3">
+        <div className="flex items-center gap-2 text-sm font-medium">
+          <span className={`h-2 w-2 rounded-full ${minutes === 0 ? "bg-red-500" : "bg-emerald-500"}`} />
+          {minutes === null ? "Checking…" : minutes === 0 ? "Off: people stay signed in until they sign out" : `On: signed out after ${minutes} minutes without activity`}
+        </div>
+        <p className="max-w-xl text-xs text-muted-foreground">
+          Applies to everyone using the portal in a browser. Keep it on (5 minutes recommended) for security; turn it off only for a short, supervised task such as capturing screenshots. 0 turns it off, the maximum is 480.
+        </p>
+        <div className="flex items-center gap-2">
+          <input type="number" min={0} max={480} value={draft} onChange={(e) => setDraft(e.target.value)} aria-label="Idle minutes"
+            className="h-9 w-24 rounded-md border border-border bg-background px-3 text-sm" />
+          <span className="text-xs text-muted-foreground">minutes</span>
+          <Button size="sm" onClick={save} disabled={saving || minutes === null || draft === String(minutes)}>Save</Button>
+        </div>
+      </CardContent>
+    </Card>
+  )
+}
+
+/**
  * Stop / resume reading from Zoho Books (super admin only). While stopped, nothing is pulled from Zoho
  * (scheduled and manual sync, polling, deleted-in-Zoho checks); a quote created in the portal still goes
  * to Zoho Quotes as a draft, and CSV imports still work.

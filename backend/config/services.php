@@ -61,6 +61,11 @@ return [
 
     // Operational alert emails (errors, failed jobs, Zoho reconcile) go to this one address only. System admins and
     // directors still get the in-app notification but are never emailed automatically.
+    // Self-hosted GlitchTip (ops/glitchtip). Blank = do not forward. Format: http://<public-key>@127.0.0.1:8100/<project-id>
+    'glitchtip' => [
+        'dsn' => env('GLITCHTIP_DSN', ''),
+    ],
+
     'ops_alerts' => [
         'email' => env('OPS_ALERT_EMAIL', 'mugilvannan@myipstrategy.com'),
     ],

@@ -250,10 +250,26 @@ class DataAccess
         return ($user->isGalvanizer() ? 'circle-' : 'cases-').$user->id;
     }
 
+    /** Client messages queue: partners, directors and managers see all; paralegals and anyone set as a client's manager see their own clients'. */
+    public static function canViewClientTips(User $user): bool
+    {
+        if (in_array($user->role, ['super_admin', 'partner', 'director', 'manager', 'paralegal'], true)) {
+            return true;
+        }
+
+        return in_array($user->role, User::FIRM_STAFF_ROLES, true) && \App\Models\Client::where('account_manager_id', $user->id)->exists();
+    }
+
+    public static function seesAllClientTips(User $user): bool
+    {
+        return in_array($user->role, ['super_admin', 'partner', 'director', 'manager'], true);
+    }
+
     /** @return array<string, bool> */
     public static function forFrontend(User $user): array
     {
         return [
+            'client_tips' => self::canViewClientTips($user),
             'all_cases' => self::seesAllCases($user),
             'all_clients' => self::seesAllClients($user),
             'all_finance' => self::seesAllFinance($user),

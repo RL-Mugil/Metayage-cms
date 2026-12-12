@@ -287,7 +287,7 @@ class ClientController extends Controller
     public function show(Request $request, $id)
     {
         $user = $request->user();
-        $client = Client::with('contacts', 'accountManager', 'projects')->findOrFail($id);
+        $client = Client::with(['contacts', 'accountManager', 'projects' => fn ($q) => $q->excludingRenewals()])->findOrFail($id);
 
         if ($user->isClientRole() && ! $client->isVisibleToUser($user)) {
             return response()->json(['message' => 'Unauthorized Access'], 403);

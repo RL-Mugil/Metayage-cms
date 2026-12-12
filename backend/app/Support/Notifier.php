@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Jobs\SendMobilePushNotificationJob;
+use App\Services\NotificationDelivery;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -82,18 +83,55 @@ class Notifier
             return;
         }
 
-        $now  = now();
-        $rows = $ids->map(fn ($uid) => [
-            'user_id'     => (int) $uid,
-            'type'        => $type,
-            'title'       => $title,
-            'description' => $description,
-            'meta'        => json_encode($meta ?: (object) []),
-            'action_url'  => $actionUrl,
-            'read_at'     => null,
-            'created_at'  => $now,
-            'updated_at'  => $now,
-        ])->all();
+        $now = now();
+        $category = self::categoryFor($type, $title, $actionUrl);
+        $urgent = ! empty($meta['urgent']);
+
+        // One query for everyone's saved choices. If it fails, fall back to plain in-app delivery.
+        try {
+            $people = \App\Models\User::whereIn('id', $ids->map(fn ($i) => (int) $i)->all())
+                ->get(['id', 'email', 'status', 'timezone', 'notification_prefs'])->keyBy('id');
+        } catch (\Throwable $e) {
+            report($e);
+            $people = collect();
+        }
+
+        $rows = [];
+        $alertNow = [];
+        $emailNow = [];
+        foreach ($ids as $uid) {
+            $uid = (int) $uid;
+            $person = $people->get($uid);
+            $plan = $person
+                ? NotificationDelivery::plan($person->only(['email', 'status', 'timezone', 'notification_prefs']), $category, $urgent)
+                : ['read' => false, 'alert' => true, 'email' => false, 'defer_until' => null];
+
+            $deferUntil = $plan['defer_until'];
+            $pending = $deferUntil ? ($plan['alert'] && $plan['email'] ? 'both' : ($plan['email'] ? 'email' : 'alert')) : null;
+
+            $rows[] = [
+                'user_id'          => $uid,
+                'type'             => $type,
+                'title'            => $title,
+                'description'      => $description,
+                'meta'             => json_encode($meta ?: (object) []),
+                'action_url'       => $actionUrl,
+                'read_at'          => $plan['read'] ? $now : null,
+                'created_at'       => $now,
+                'updated_at'       => $now,
+                'deliver_after'    => $deferUntil,
+                'pending_delivery' => $pending,
+            ];
+
+            if (! $deferUntil) {
+                if ($plan['alert']) {
+                    $alertNow[] = $uid;
+                }
+                if ($plan['email'] && $person) {
+                    $emailNow[] = $person;
+                }
+            }
+        }
 
         try {
             DB::table('ip_notifications')->insert($rows);
@@ -102,28 +140,45 @@ class Notifier
             report($e);
         }
 
-        // Real-time push via Reverb WebSocket — one event per recipient.
-        // Wrapped in try/catch so a Reverb failure never breaks the calling transaction.
-        foreach ($ids as $uid) {
+        self::alert($alertNow, $type, $title, $description, $actionUrl, $meta);
+        foreach ($emailNow as $person) {
+            self::emailCopy($person, $title, $description, $actionUrl);
+        }
+    }
+
+    /** Live (Reverb) and phone push for the given people. Failures never reach the caller. */
+    public static function alert(array $userIds, string $type, string $title, string $description, ?string $actionUrl, array $meta = []): void
+    {
+        if (! $userIds) {
+            return;
+        }
+        foreach ($userIds as $uid) {
             try {
-                event(new \App\Events\NotificationBroadcast(
-                    type: $type,
-                    title: $title,
-                    body: $description,
-                    userId: (int) $uid,
-                ));
+                event(new \App\Events\NotificationBroadcast(type: $type, title: $title, body: $description, userId: (int) $uid));
             } catch (\Throwable $e) {
                 report($e);
             }
         }
 
-        SendMobilePushNotificationJob::dispatch(
-            $ids->map(fn ($id) => (int) $id)->all(),
-            $title,
-            $description,
-            $actionUrl,
-            $type,
-            $meta,
-        );
+        SendMobilePushNotificationJob::dispatch(array_map('intval', $userIds), $title, $description, $actionUrl, $type, $meta);
+    }
+
+    /** An email copy, sent once the surrounding transaction (if any) commits. */
+    public static function emailCopy(\App\Models\User $user, string $title, string $description, ?string $actionUrl): void
+    {
+        if (! $user->email || $user->status !== 'Active') {
+            return;
+        }
+        DB::afterCommit(function () use ($user, $title, $description, $actionUrl) {
+            try {
+                \Illuminate\Support\Facades\Mail::to($user->email)->send(new \App\Mail\NotificationCopyMail(
+                    $title,
+                    $description,
+                    $actionUrl ? rtrim((string) config('app.url'), '/').$actionUrl : null,
+                ));
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('Notification email failed', ['user_id' => $user->id, 'error' => $e->getMessage()]);
+            }
+        });
     }
 }

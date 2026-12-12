@@ -88,6 +88,7 @@ class StageDates
 
             $this->resetLater($project, (int) $target->sequence_order);
         });
+        app(ProjectStatusSync::class)->sync($project, $userId, $source);
     }
 
     /** Every open stage done (case Granted / Completed, or a source engagement closed). */
@@ -101,6 +102,7 @@ class StageDates
                 $this->autoFill($project, $stage, 'completed', $date, $source, $userId);
             }
         }
+        app(ProjectStatusSync::class)->sync($project, $userId, $source);
     }
 
     /** A docket event proves a stage (and every earlier open one) done on the event date. */
@@ -118,6 +120,7 @@ class StageDates
             $next->update(['status' => 'In Progress']);
             $this->autoFill($project, $next->fresh(), 'started', $date, $source, null);
         }
+        app(ProjectStatusSync::class)->sync($project, null, $source);
     }
 
     /** "Record workflow event": a stage started or completed on a date, entered by hand. */
@@ -246,7 +249,7 @@ class StageDates
                 $q->orWhere('patent_application_id', $app->id);
             }
         })->orderBy('event_date')->get();
-        $labels = \App\Support\DocketRules::EVENT_TYPES;
+        $labels = \App\Support\DocketRules::allEventTypes();
         $out = [];
         $add = function (ProjectStage $stage, string $event, $date, string $reason) use (&$out) {
             $column = $event === 'started' ? 'actual_start_at' : 'actual_end_at';

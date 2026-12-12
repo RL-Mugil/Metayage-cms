@@ -8,6 +8,7 @@ import { KpiStrip } from "@/components/modern/kpi-strip"
 import { TableCard } from "@/components/modern/table-card"
 import { Donut3D, inrShort } from "@/components/three/chart-3d"
 import { api, type PaymentDetails, type ServiceInfo } from "@/lib/api-client"
+import { UpiPayQr } from "@/components/client/upi-pay-qr"
 import { ServiceLine } from "@/components/service-line"
 import { Chart3DToggle, Collapsible3D, use3DChart } from "@/components/modern/collapsible-3d"
 
@@ -24,12 +25,13 @@ declare global {
 export interface ClientBilling {
   client_id: number
   client_code: string
+  currency?: "INR" | "USD"
   summary: { billed: number; received: number; tds: number; balance: number; quoted: number; total_receivable: number; unpaid_invoices: number; unpaid_count: number; overdue: number; advance: number }
   unpaid: { id: number; number: string; docket: string | null; title: string | null; date: string | null; due_date: string | null; days_overdue: number; amount: number; balance: number; currency: string; balance_inr: number; status: string; service?: ServiceInfo | null }[]
   proformas: { id: number; number: string; date: string | null; status: string; amount: number; net_due: number; title: string | null; docket?: string | null; service?: ServiceInfo | null }[]
 }
 
-const money = (v: number, c = "INR") => `${c === "INR" ? "₹" : `${c} `}${Number(v).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`
+const money = (v: number, c = "INR") => c === "USD" ? `$${Number(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : `${c === "INR" ? "₹" : `${c} `}${Number(v).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`
 
 export function useClientBilling(enabled = true) {
   const [data, setData] = useState<ClientBilling | null>(null)
@@ -61,11 +63,12 @@ export function ClientBillingPanel() {
   if (!data) return <div className="flex h-32 items-center justify-center"><Loader2 className="h-5 w-5 animate-spin text-gold" /></div>
   const s = data.summary
   const net = Number(s.total_receivable)
+  const fmt = data.currency === "USD" ? "usd" as const : "inr" as const
 
   const rows = (() => {
     const source = [
       ...(payFilter === "proformas" ? [] : data.unpaid.map((i) => ({ kind: "invoice" as const, id: i.id, document: i.number, docket: i.docket, title: i.title, due: i.due_date, overdue: i.days_overdue, amount: i.amount, balance: i.balance, currency: i.currency, status: i.status, service: i.service ?? null }))),
-      ...(payFilter === "invoices" ? [] : data.proformas.map((q) => ({ kind: "proforma" as const, id: q.id, document: q.number, docket: q.docket ?? null, title: q.title, due: q.date, overdue: 0, amount: q.amount, balance: q.net_due, currency: "INR", status: q.status, service: q.service ?? null }))),
+      ...(payFilter === "invoices" ? [] : data.proformas.map((q) => ({ kind: "proforma" as const, id: q.id, document: q.number, docket: q.docket ?? null, title: q.title, due: q.date, overdue: 0, amount: q.amount, balance: q.net_due, currency: data.currency ?? "INR", status: q.status, service: q.service ?? null }))),
     ].filter((row) => payFilter !== "overdue" || row.overdue > 0)
       .filter((row) => {
         const q = search.trim().toLowerCase()
@@ -94,19 +97,19 @@ export function ClientBillingPanel() {
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
       <KpiStrip items={[
-        { key: "payable", label: net < -0.009 ? "Balance credit with us" : "Total payable", value: Math.abs(net), format: "inr", color: net < -0.009 ? "#16a34a" : "#dc2626", onClick: () => changeFilter("all"), active: payFilter === "all" },
-        { key: "invoices", label: `Unpaid invoices (${s.unpaid_count})`, value: s.unpaid_invoices, format: "inr", color: "#3b82f6", onClick: () => changeFilter("invoices"), active: payFilter === "invoices" },
-        { key: "proformas", label: `Proformas to pay (${data.proformas.length})`, value: s.quoted, format: "inr", color: "#8b5cf6", onClick: () => changeFilter("proformas"), active: payFilter === "proformas" },
-        { key: "overdue", label: "Overdue", value: s.overdue, format: "inr", color: "#f97316", onClick: () => changeFilter("overdue"), active: payFilter === "overdue" },
-        { key: "credit", label: "Balance credit", value: Math.max(0, -Number(s.balance)), format: "inr", color: "#16a34a" },
-        { key: "paid", label: "Paid to date", value: s.received, format: "inr", color: "#22c55e" },
+        { key: "payable", label: net < -0.009 ? "Balance credit with us" : "Total payable", value: Math.abs(net), format: fmt, color: net < -0.009 ? "#16a34a" : "#dc2626", onClick: () => changeFilter("all"), active: payFilter === "all" },
+        { key: "invoices", label: `Unpaid invoices (${s.unpaid_count})`, value: s.unpaid_invoices, format: fmt, color: "#3b82f6", onClick: () => changeFilter("invoices"), active: payFilter === "invoices" },
+        { key: "proformas", label: `Proformas to pay (${data.proformas.length})`, value: s.quoted, format: fmt, color: "#8b5cf6", onClick: () => changeFilter("proformas"), active: payFilter === "proformas" },
+        { key: "overdue", label: "Overdue", value: s.overdue, format: fmt, color: "#f97316", onClick: () => changeFilter("overdue"), active: payFilter === "overdue" },
+        { key: "credit", label: "Balance credit", value: Math.max(0, -Number(s.balance)), format: fmt, color: "#16a34a" },
+        { key: "paid", label: "Paid to date", value: s.received, format: fmt, color: "#22c55e" },
       ]} />
 
       <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[260px_minmax(0,1fr)]">
         <div className="glass card-3d min-h-0 rounded-2xl p-4">
           <div className="mb-2 flex items-center justify-between gap-2"><p className="text-xs font-semibold">What you owe</p><Chart3DToggle className="h-8 w-8" label="3D chart" open={chartOpen} onToggle={toggleChart} /></div>
           <Collapsible3D open={chartOpen}>
-            <Donut3D label={net < -0.009 ? "Balance credit" : "Total payable"} total={Math.abs(net)} format={inrShort} size={150}
+            <Donut3D label={net < -0.009 ? "Balance credit" : "Total payable"} total={Math.abs(net)} format={data.currency === "USD" ? ((v: number) => `$${Math.round(v).toLocaleString("en-US")}`) : inrShort} size={150}
               data={[{ code: "inv", name: "Unpaid invoices", value: s.unpaid_invoices, color: "#3b82f6" }, { code: "pro", name: "Proformas", value: s.quoted, color: "#8b5cf6" }]} />
           </Collapsible3D>
           {!chartOpen && <dl className="space-y-1.5 text-xs"><div className="flex justify-between"><dt className="text-muted-foreground">Total payable</dt><dd className="font-mono font-semibold">{money(Math.abs(net))}</dd></div><div className="flex justify-between"><dt className="text-muted-foreground">Unpaid invoices</dt><dd className="font-mono">{money(s.unpaid_invoices)}</dd></div><div className="flex justify-between"><dt className="text-muted-foreground">Proformas</dt><dd className="font-mono">{money(s.quoted)}</dd></div></dl>}
@@ -168,11 +171,14 @@ function ClientPaymentDialog({ row, details, onClose, onDone }: { row: { id: num
       checkout.open()
     } catch (e) { toast.error((e as Error).message); setPaying(false) }
   }
-  const values: [string, string | null][] = [["Account name", details?.account_name ?? null], ["Bank", details?.bank_name ?? null], ["Account number", details?.account_number ?? null], ["IFSC", details?.ifsc ?? null], ["UPI ID", details?.upi_id ?? null]]
+  const usdBank = details?.usd_bank
+  const values: [string, string | null][] = row.currency === "USD"
+    ? [["Account name", usdBank?.account_name ?? null], ["Bank", usdBank?.bank_name ?? null], ["Account number", usdBank?.account_number ?? null], ["SWIFT / BIC", usdBank?.swift ?? null], ["IBAN", usdBank?.iban ?? null], ["Branch", usdBank?.branch ?? null], ["Bank address", usdBank?.address ?? null], ["Reference to quote", row.document]]
+    : [["Account name", details?.account_name ?? null], ["Bank", details?.bank_name ?? null], ["Account number", details?.account_number ?? null], ["IFSC", details?.ifsc ?? null], ["UPI ID", details?.upi_id ?? null]]
   const razorpayAvailable = row.currency === "INR" && Boolean(details?.razorpay_enabled && details.razorpay_configured)
-  if (true) return <Dialog open onOpenChange={(open) => !open && onClose()}><DialogContent className="max-w-md"><DialogHeader><DialogTitle>Pay {row.document} · {row.currency === "INR" ? "₹" : row.currency + " "}{row.balance.toLocaleString("en-IN")}</DialogTitle></DialogHeader><div className="space-y-3 text-sm">
+  if (true) return <Dialog open onOpenChange={(open) => !open && onClose()}><DialogContent className="max-w-md"><DialogHeader><DialogTitle>Pay {row.document} · {money(row.balance, row.currency)}</DialogTitle></DialogHeader><div className="space-y-3 text-sm">
     <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1"><button className={"rounded-md px-3 py-2 text-xs " + (method === "upi" ? "bg-background font-semibold shadow" : "")} onClick={() => setMethod("upi")}><QrCode className="mr-1 inline h-3.5 w-3.5" />UPI / bank transfer</button><button disabled={!razorpayAvailable} className={"rounded-md px-3 py-2 text-xs disabled:opacity-40 " + (method === "razorpay" ? "bg-background font-semibold shadow" : "")} onClick={() => setMethod("razorpay")}>Pay with Razorpay</button></div>
-    {method === "upi" ? <><div className="rounded-md border border-border">{values.filter(([, value]) => value).map(([label, value]) => <div key={label} className="flex items-center justify-between border-t border-border px-3 py-2 first:border-0"><span className="text-xs text-muted-foreground">{label}</span><button className="flex items-center gap-1 font-mono text-xs hover:text-gold" onClick={() => copy(value!)}>{value}<Copy className="h-3 w-3" /></button></div>)}</div>{details?.upi_qr_url && <div className="flex justify-center rounded-md border border-border p-3"><img src={details.upi_qr_url} alt="UPI QR code" className="h-44 w-44 object-contain" /></div>}<p className="text-xs text-muted-foreground">After paying, upload the receipt or bank screenshot so we can confirm it.</p><input ref={fileRef} type="file" accept=".pdf,.png,.jpg,.jpeg" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void upload(file) }} /><Button className="w-full bg-gold text-black hover:bg-gold/90" disabled={uploading} onClick={() => fileRef.current?.click()}>{uploading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Upload className="mr-2 h-4 w-4" />}Upload payment proof</Button></> : <><div className="rounded-md border border-red-200 bg-red-50 p-3 text-xs leading-5 text-red-700"><AlertTriangle className="mr-1 inline h-4 w-4" />Razorpay typically charges around 2% + GST per transaction for domestic payment methods. GST applies to Razorpay's fee, not the payment amount. Exact rates may vary by plan, payment mode, or contract.</div><p className="text-xs text-muted-foreground">You will be redirected to Razorpay secure checkout. The invoice is updated only after the payment is verified.</p><Button className="w-full bg-gold text-black hover:bg-gold/90" disabled={paying} onClick={() => void payWithRazorpay()}>{paying ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}{paying ? "Opening checkout..." : "Pay securely with Razorpay"}</Button></>}
+    {method === "upi" ? <><div className="rounded-md border border-border">{values.filter(([, value]) => value).map(([label, value]) => <div key={label} className="flex items-center justify-between border-t border-border px-3 py-2 first:border-0"><span className="text-xs text-muted-foreground">{label}</span><button className="flex items-center gap-1 font-mono text-xs hover:text-gold" onClick={() => copy(value!)}>{value}<Copy className="h-3 w-3" /></button></div>)}</div>{details?.upi_id && row.currency === "INR" ? <UpiPayQr upiId={details.upi_id} payeeName={details.account_name} balance={row.balance} reference={row.document} /> : details?.upi_qr_url && <div className="flex justify-center rounded-md border border-border p-3"><img src={details.upi_qr_url} alt="UPI QR code" className="h-44 w-44 object-contain" /></div>}<p className="text-xs text-muted-foreground">{row.currency === "USD" ? "Pay by international wire (SWIFT) in US dollars; bank charges on your side are yours to bear so the full amount reaches us. Then upload the remittance advice so we can confirm it." : "After paying, upload the receipt or bank screenshot so we can confirm it."}</p><input ref={fileRef} type="file" accept=".pdf,.png,.jpg,.jpeg" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void upload(file) }} /><Button className="w-full bg-gold text-black hover:bg-gold/90" disabled={uploading} onClick={() => fileRef.current?.click()}>{uploading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Upload className="mr-2 h-4 w-4" />}Upload payment proof</Button></> : <><div className="rounded-md border border-red-200 bg-red-50 p-3 text-xs leading-5 text-red-700"><AlertTriangle className="mr-1 inline h-4 w-4" />Razorpay typically charges around 2% + GST per transaction for domestic payment methods. GST applies to Razorpay's fee, not the payment amount. Exact rates may vary by plan, payment mode, or contract.</div><p className="text-xs text-muted-foreground">You will be redirected to Razorpay secure checkout. The invoice is updated only after the payment is verified.</p><Button className="w-full bg-gold text-black hover:bg-gold/90" disabled={paying} onClick={() => void payWithRazorpay()}>{paying ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}{paying ? "Opening checkout..." : "Pay securely with Razorpay"}</Button></>}
   </div></DialogContent></Dialog>
   return <Dialog open onOpenChange={(open) => !open && onClose()}><DialogContent className="max-w-md"><DialogHeader><DialogTitle>Pay {row.document} · {row.currency === "INR" ? "₹" : `${row.currency} `}{row.balance.toLocaleString("en-IN")}</DialogTitle></DialogHeader><div className="space-y-3 text-sm"><div className="rounded-md border border-border">{values.filter(([, value]) => value).map(([label, value]) => <div key={label} className="flex items-center justify-between border-t border-border px-3 py-2 first:border-0"><span className="text-xs text-muted-foreground">{label}</span><button className="flex items-center gap-1 font-mono text-xs hover:text-gold" onClick={() => copy(value!)}>{value}<Copy className="h-3 w-3" /></button></div>)}</div><p className="text-xs text-muted-foreground">After paying, upload the receipt or bank screenshot so we can confirm it.</p><input ref={fileRef} type="file" accept=".pdf,.png,.jpg,.jpeg" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void upload(file) }} /><Button className="w-full bg-gold text-black hover:bg-gold/90" disabled={uploading} onClick={() => fileRef.current?.click()}>{uploading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Upload className="mr-2 h-4 w-4" />}Upload payment proof</Button></div></DialogContent></Dialog>
 }

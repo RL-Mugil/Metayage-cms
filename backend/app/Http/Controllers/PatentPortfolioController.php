@@ -19,7 +19,7 @@ class PatentPortfolioController extends Controller
         }
         [$clientId, $analystIds] = $scope;
         $active = $this->baseQuery($clientId, $analystIds)
-            ->whereNotIn('status', ['Granted', 'Refused', 'Abandoned', 'Closed', 'Completed', 'Archived']);
+            ->whereNotIn('status', \App\Support\CaseStatuses::finished());
         $projects = (clone $active)->with('client:id,legal_name,company_name')->limit(2000)
             ->get(['id', 'docket_number', 'project_name', 'client_id', 'status', 'service_code', 'patent_office_code', 'hard_deadline', 'priority_date']);
         $health = $insights->healthMany($projects);
@@ -101,7 +101,7 @@ class PatentPortfolioController extends Controller
     /** Patent-type cases within the scope. */
     private function baseQuery($clientId, ?array $analystIds)
     {
-        return Project::where(function ($q) {
+        return Project::excludingRenewals()->where(function ($q) {
                 $q->where('project_type', 'like', '%Patent%')
                   ->orWhere('project_type', 'Design')
                   ->orWhere('project_type', 'Trade Secret');

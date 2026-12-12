@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api-client";
 import { fmtTime } from "@/lib/date-utils";
+import { EpoPanel } from "@/components/integrations/epo-panel";
 
 interface Integration {
   id: string;
@@ -159,13 +160,29 @@ const BRAND_LOGOS: Record<string, () => JSX.Element> = {
   teams:    LogoMicrosoftTeams,
   docusign: LogoDocuSign,
   uspto:    LogoUSPTO,
-  epo:      LogoEPO,
+  epo_ops:  LogoEPO,
   zoho:     LogoZohoBooks,
   qb:       LogoQuickBooks,
 };
 
+// Logos that ship as image files (public/images/integrations). Anthropic's mark is dark, so it sits on the white tile like the others.
+const IMAGE_LOGOS: Record<string, string> = {
+  anthropic: "/images/integrations/anthropic.svg",
+  claude_mcp: "/images/integrations/claude.svg",
+  groq: "/images/integrations/groq.png",
+  api_setu: "/images/integrations/api-setu.png",
+  digilocker: "/images/integrations/digilocker.png",
+};
+
 function IntegrationLogo({ slug, initials, color }: { slug: string; initials: string; color: string }) {
   const Logo = BRAND_LOGOS[slug];
+  if (!Logo && IMAGE_LOGOS[slug]) {
+    return (
+      <div className="h-12 w-12 rounded-xl bg-white border border-border flex items-center justify-center flex-shrink-0 shadow-sm">
+        <img src={IMAGE_LOGOS[slug]} alt="" className="h-7 w-7 object-contain" />
+      </div>
+    );
+  }
   if (Logo) {
     return (
       <div className="h-12 w-12 rounded-xl bg-white border border-border flex items-center justify-center flex-shrink-0 shadow-sm">
@@ -508,6 +525,10 @@ export default function Integrations() {
                         </div>
                         {keySaved.zoho && <span className="text-xs text-green-600">Credentials saved securely.</span>}
                       </div>
+                    ) : intg.id === "epo_ops" ? (
+                      <EpoPanel hasKey={!!intg.hasKey}
+                        onSaved={() => { setList((prev) => prev.map((item) => item.id === "epo_ops" ? { ...item, hasKey: true } : item)); setBanner({ kind: "ok", text: "EPO credentials saved." }); }}
+                        onError={(text) => setBanner({ kind: "err", text })} />
                     ) : intg.id === "api_setu" || intg.id === "entitylocker" ? (
                       <div className="space-y-2">
                         <label className="text-xs font-medium text-muted-foreground">

@@ -18,7 +18,7 @@ use Illuminate\Support\Collection;
  */
 class ActionItemService
 {
-    public const TERMINAL_STATUSES = ['Granted', 'Refused', 'Abandoned', 'Closed', 'Completed', 'Archived'];
+    public const TERMINAL_STATUSES = ['Granted', 'Refused', 'Abandoned', 'Closed', 'Completed', 'Archived']; // built-in; use CaseStatuses::finished() for the full list
 
     /**
      * Action items for an already-scoped (client/analyst/circle/etc.) Project
@@ -30,7 +30,7 @@ class ActionItemService
     public function forBase(Builder $base, ?int $limit = 100): Collection
     {
         $query = (clone $base)
-            ->whereNotIn('status', self::TERMINAL_STATUSES)
+            ->whereNotIn('status', \App\Support\CaseStatuses::finished())
             ->with(['stages' => fn ($q) => $q->where('status', 'In Progress')->orderBy('sequence_order')])
             // Urgency tier first, then a deterministic tiebreak (nearest deadline first,
             // undated last, then id) — without this, rows within the same urgency tier
@@ -135,6 +135,13 @@ class ActionItemService
             default => 'Awaiting next action',
         };
 
+        // Wording and owner set on the stage itself (Add or change stages → options) win over the name-based defaults,
+        // so a stage an admin renamed or added still reads correctly. Urgent cases keep their urgency wording.
+        $gate = is_array($stage?->gate_criteria) ? $stage->gate_criteria : [];
+        if (! empty($gate['pending_action']) && ! in_array($p->urgency, ['Critical', 'High'], true)) {
+            $pendingAction = (string) $gate['pending_action'];
+        }
+
         // Derived independently of $pendingAction — NOT `$pendingAction === 'Renewal due'`.
         // That chain's urgency arms (lines above) short-circuit before any stage check
         // runs, so a Critical/High-urgency renewal would otherwise report is_renewal as
@@ -145,8 +152,11 @@ class ActionItemService
         // Nth year") no longer contain the word "Renewal", so the RNF/REN service-code
         // check is now the only reliable signal here, not the str_contains fallback.
         $isRenewal = str_contains($stageName, 'Renewal') || in_array($svcCode, ['RNF', 'REN'], true);
-        $owner = $this->ownerFor($stageName, $svcCode, $isRenewal);
+        $owner = in_array($gate['owner'] ?? null, ['client', 'internal'], true) ? $gate['owner'] : $this->ownerFor($stageName, $svcCode, $isRenewal);
         $service = \App\Support\ServiceExplainer::for($svcCode, $p->patent_office_code) ?? \App\Support\ServiceExplainer::fromDocket($p->docket_number);
+
+        // A renewal's deadline is its next unpaid renewal fee, never the matter's own deadline.
+        $renewal = $isRenewal ? $this->nextRenewal($p) : null;
 
         return [
             'id' => $p->id,
@@ -158,10 +168,13 @@ class ActionItemService
             'current_stage' => $stage?->stage_name ?? null,
             'service_code' => $p->service_code ?? null,
             'urgency' => $p->urgency,
-            'hard_deadline' => $p->hard_deadline,
+            'hard_deadline' => $isRenewal ? $renewal?->due_date?->toDateString() : $p->hard_deadline,
             'patent_office_code' => $p->patent_office_code,
             'pending_action' => $pendingAction,
             'is_renewal' => $isRenewal,
+            'renewal_label' => $renewal?->display_label,
+            'payment_state' => $renewal ? \App\Support\RenewalPaymentState::for($renewal) : null,
+            'payment_state_label' => $renewal ? \App\Support\RenewalPaymentState::label(\App\Support\RenewalPaymentState::for($renewal)) : null,
             'owner' => $owner,
             // Who has to act next, in the words each side reads: 'you' (the client) or 'us' (the firm).
             'waiting_on' => $owner === 'client' ? 'you' : 'us',
@@ -186,19 +199,52 @@ class ActionItemService
         $svcCode = strtoupper($p->service_code ?? substr($p->docket_number ?? '', -3));
         $stageName = $stage?->stage_name ?? '';
         $isRenewal = str_contains($stageName, 'Renewal') || in_array($svcCode, ['RNF', 'REN'], true);
+        $gate = is_array($stage?->gate_criteria) ? $stage->gate_criteria : [];
+        if (in_array($gate['owner'] ?? null, ['client', 'internal'], true)) {
+            return $gate['owner'];
+        }
 
         return $this->ownerFor($stageName, $svcCode, $isRenewal);
+    }
+
+    /** @var array<int, \App\Models\RenewalSchedule|null> next unpaid renewal per application, for this request */
+    private array $nextRenewals = [];
+
+    /** The renewal case's next unpaid renewal fee with its quote / invoice and the client's instruction. */
+    private function nextRenewal(Project $p): ?\App\Models\RenewalSchedule
+    {
+        $appId = $p->patent_application_id;
+        if (! $appId) {
+            return null;
+        }
+        if (! array_key_exists($appId, $this->nextRenewals)) {
+            $this->nextRenewals[$appId] = \App\Models\RenewalSchedule::where('patent_application_id', $appId)->where('status', 'Unpaid')
+                ->with(['invoice', 'decision'])->orderBy('due_date')->orderBy('id')->first();
+        }
+
+        return $this->nextRenewals[$appId];
     }
 
     /** One plain sentence a client understands: where the case is and who acts next. */
     public function plainStatus(Project $p, string $stageName, string $pendingAction, bool $isRenewal, ?string $owner, ?string $service = null): string
     {
-        $due = $p->hard_deadline ? ' (due '.\Carbon\Carbon::parse($p->hard_deadline)->format('j M Y').')' : '';
         $action = lcfirst(trim($pendingAction));
         $for = $service ? ' for '.lcfirst($service) : '';
         if ($isRenewal) {
-            return "The renewal fee is due{$due}. Approve it to keep the patent in force.";
+            $renewal = $this->nextRenewal($p);
+            $rDue = $renewal?->due_date ? ' (due '.$renewal->due_date->format('j M Y').')' : '';
+            $state = $renewal ? \App\Support\RenewalPaymentState::for($renewal) : 'not_raised';
+
+            return match ($state) {
+                'quote_sent' => "The renewal fee quote{$rDue} is with you. Approve it to keep the patent in force.",
+                'client_approved' => "You approved the renewal{$rDue}. We are raising the invoice.",
+                'invoiced' => "The renewal invoice{$rDue} is waiting for your payment.",
+                'payment_received' => "Your payment is received{$rDue}. We are paying the fee to the patent office.",
+                'lapse' => "You asked us to let this renewal lapse{$rDue}.",
+                default => $renewal ? "The renewal fee is due{$rDue}. Approve it to keep the patent in force." : 'No renewal fee is scheduled yet.',
+            };
         }
+        $due = $p->hard_deadline ? ' (due '.\Carbon\Carbon::parse($p->hard_deadline)->format('j M Y').')' : '';
         if ($owner === 'client') {
             return "Waiting for you{$for}: {$action}{$due}. We continue as soon as we hear from you.";
         }

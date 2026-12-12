@@ -6,7 +6,7 @@ import {
   LayoutDashboard, Users, Briefcase, GitBranch, ListChecks,
   BellRing, UserCircle2, FolderLock, MessagesSquare, CheckCircle2,
   Bell, BarChart3, FileBarChart2, Wallet, Sparkles, Building2, Star, Layers,
-  CalendarDays, Plug, Settings, IdCard, Scale, LogOut, TableProperties, ShieldCheck, Award, LayoutGrid, Trash2, CreditCard, Banknote, Receipt,
+  CalendarDays, Plug, Settings, IdCard, Scale, LogOut, TableProperties, ShieldCheck, Award, LayoutGrid, Trash2, CreditCard, Banknote, Receipt, Bug, RefreshCw,
 } from "lucide-react";
 import {
   Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarGroupLabel,
@@ -26,6 +26,7 @@ const clientGroups = (perms: string[]) => {
     ] },
     { label: "My Cases", items: [
       { to: "/projects", title: "My Cases", icon: Briefcase, perm: "cases" },
+      { to: "/renewals", title: "My Renewals", icon: RefreshCw, perm: "cases" },
       { to: "/tasks", title: "Tasks", icon: ListChecks, perm: "tasks" },
       { to: "/kanban", title: "Kanban Board", icon: LayoutGrid, perm: "tasks" },
       { to: "/calendar", title: "Calendar", icon: CalendarDays, perm: "tasks" },
@@ -112,6 +113,7 @@ const groups = [
     items: [
       { to: "/clients", title: "Clients", icon: Users },
       { to: "/projects", title: "Projects", icon: Briefcase },
+      { to: "/renewals", title: "Renewals", icon: RefreshCw },
       { to: "/project-tracker", title: "Project Tracker", icon: TableProperties },
       { to: "/tasks", title: "Tasks", icon: ListChecks },
       { to: "/kanban", title: "Kanban Board", icon: Layers },
@@ -144,6 +146,7 @@ const groups = [
       { to: "/payments-received", title: "Payments Received", icon: Banknote, finance: true },
       { to: "/tds", title: "TDS Tracker", icon: Receipt, finance: true },
       { to: "/costs", title: "Matter Costs", icon: Receipt, finance: true },
+      { to: "/analytics/collections-forecast", title: "Collections Forecast", icon: Banknote, finance: true },
       { to: "/profitability", title: "Profitability", icon: BarChart3, finance: true },
       { to: "/analytics", title: "Financial Analytics", icon: BarChart3, finance: true },
       { to: "/reports", title: "Reports", icon: FileBarChart2 },
@@ -155,8 +158,14 @@ const groups = [
       { to: "/bulk", title: "Bulk Operations", icon: Layers },
       { to: "/compliance", title: "Compliance", icon: ShieldCheck },
       { to: "/audit-logs", title: "Audit Log", icon: ShieldCheck, roles: ["super_admin", "partner"] },
+      { to: "/analytics/turnaround", title: "Office Turnaround", icon: BarChart3, roles: ["super_admin", "partner", "director", "manager"] },
+      { to: "/analytics/capacity", title: "Team Capacity", icon: Layers, roles: ["super_admin", "partner", "director", "manager"] },
+      { to: "/rules-workflows", title: "Rules & Workflow", icon: ListChecks, roles: ["super_admin", "partner", "director", "manager", "hr", "finance", "associate", "paralegal", "galvanizer"] },
+      { to: "/skills", title: "Skills", icon: Star, roles: ["super_admin", "partner", "director", "manager", "hr", "finance", "associate", "paralegal", "galvanizer"] },
+      { to: "/analytics/client-health", title: "Client Health", icon: Star, roles: ["super_admin", "partner", "director", "manager"] },
+      { to: "/client-tips", title: "Client Messages", icon: Layers, clientTips: true },
+      { to: "/error-log", title: "Error Log", icon: Bug, roles: ["super_admin"] },
       { to: "/beta-readiness", title: "Beta Readiness", icon: ShieldCheck, roles: ["super_admin"] },
-      { to: "/server-workspace", title: "Server Workspace", icon: FolderLock, roles: ["super_admin"] },
       { to: "/recycle-bin", title: "Recycle Bin", icon: Trash2, roles: ["super_admin", "partner", "manager"] },
       { to: "/integrations", title: "Integrations", icon: Plug, roles: ["super_admin", "partner", "manager", "hr", "associate", "finance", "galvanizer"] },
       { to: "/staff-users", title: "Staff Users", icon: Users, adminOnly: true },
@@ -254,6 +263,8 @@ export function AppSidebar() {
                     if (it.roles && !it.roles.includes(user?.role)) return false;
                     // Finance pages: only for logins with finance access (all finance, circle, or their CM / SCM cases).
                     if (it.finance && user?.access && !user.access.finance) return false;
+                    // Client messages: partners, directors, managers, paralegals and anyone who manages a client.
+                    if (it.clientTips && !user?.access?.client_tips) return false;
                     return true;
                   }).map((it) => (
                     <SidebarMenuItem key={it.to}>

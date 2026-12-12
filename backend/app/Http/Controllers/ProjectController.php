@@ -32,11 +32,101 @@ class ProjectController extends Controller
     private const CHAIN_ROLES = ['super_admin', 'partner', 'director', 'manager'];
 
     /** Finished cases: a past hard deadline on these is history, not an overdue item. */
-    private const FINISHED_STATUSES = ['Closed', 'Completed', 'Granted', 'Refused', 'Abandoned', 'Archived'];
+    private const FINISHED_STATUSES = \App\Support\CaseStatuses::FINISHED;
 
     public function inertiaIndex(Request $request)
     {
         return Inertia::render('Projects');
+    }
+
+    public function inertiaRenewals(Request $request)
+    {
+        return Inertia::render('Renewals');
+    }
+
+    /**
+     * Split the Projects list from the Renewals list. `section=projects` drops
+     * REN/RNF rows, `section=renewals` keeps only them. No section = unfiltered, so
+     * pickers elsewhere (invoices, tasks) can still reach renewal engagements.
+     */
+    private function applySection($query, ?string $section): void
+    {
+        $section = strtolower(trim((string) $section));
+        if ($section === 'renewals') {
+            $query->renewals();
+        } elseif ($section === 'projects') {
+            $query->excludingRenewals();
+        }
+    }
+
+    /**
+     * Next unpaid renewal fee per application (with its quote / invoice and the client's instruction),
+     * keyed by application id, for the given renewal projects.
+     *
+     * @return \Illuminate\Support\Collection<int, \App\Models\RenewalSchedule>
+     */
+    private function nextRenewalRows($projectsQuery)
+    {
+        $appIds = (clone $projectsQuery)->whereNotNull('patent_application_id')->pluck('patent_application_id')->unique()->values();
+
+        return $appIds->isEmpty() ? collect() : \App\Models\RenewalSchedule::whereIn('patent_application_id', $appIds)->where('status', 'Unpaid')
+            ->with(['invoice', 'decision'])->orderBy('due_date')->orderBy('id')->get()->unique('patent_application_id')->keyBy('patent_application_id');
+    }
+
+    /** SQL for a renewal project's next unpaid renewal due date (its own deadline, not the matter's). */
+    private const NEXT_RENEWAL_DUE_SQL = "(SELECT MIN(rs.due_date) FROM renewal_schedules rs WHERE rs.patent_application_id = projects.patent_application_id AND rs.status = 'Unpaid')";
+
+    /** Renewal lists: overdue / due within N days, measured on the next unpaid renewal. */
+    private function applyRenewalDueFilter($query, ?int $overdueBefore, ?int $withinDays): void
+    {
+        $today = now()->toDateString();
+        $query->whereNotIn('projects.status', ['Closed', 'Abandoned', 'Refused', 'Completed']);
+        if ($overdueBefore !== null) {
+            $query->whereRaw(self::NEXT_RENEWAL_DUE_SQL.' < ?', [$today]);
+        }
+        if ($withinDays !== null) {
+            $query->whereRaw(self::NEXT_RENEWAL_DUE_SQL.' BETWEEN ? AND ?', [$today, now()->addDays($withinDays)->toDateString()]);
+        }
+    }
+
+    /**
+     * On renewal rows the "deadline" is the next unpaid renewal, never the matter's own hard
+     * deadline: override hard_deadline on the response (not saved) and add the renewal detail.
+     *
+     * @param  iterable<Project>  $projects
+     */
+    private function attachRenewalDue(iterable $projects): void
+    {
+        $projects = collect($projects)->filter(fn (Project $p) => $p->isRenewal());
+        if ($projects->isEmpty()) {
+            return;
+        }
+        $ids = $projects->pluck('patent_application_id')->filter()->unique()->values()->all();
+        $next = $ids ? \App\Models\RenewalSchedule::whereIn('patent_application_id', $ids)->where('status', 'Unpaid')->with(['invoice', 'decision'])
+            ->orderBy('due_date')->orderBy('id')->get()
+            ->unique('patent_application_id')->keyBy('patent_application_id') : collect();
+        $counts = $ids ? DB::table('renewal_schedules')->whereIn('patent_application_id', $ids)->groupBy('patent_application_id')
+            ->selectRaw("patent_application_id, COUNT(*) AS total, SUM(CASE WHEN status = 'Paid' THEN 1 ELSE 0 END) AS paid")
+            ->get()->keyBy('patent_application_id') : collect();
+        $today = now()->startOfDay();
+
+        foreach ($projects as $project) {
+            $row = $next->get($project->patent_application_id);
+            $due = $row?->due_date;
+            $c = $counts->get($project->patent_application_id);
+            $project->setAttribute('hard_deadline', $due?->toDateString());
+            $project->setAttribute('next_renewal_id', $row?->id);
+            $project->setAttribute('next_renewal_due', $due?->toDateString());
+            $project->setAttribute('next_renewal_year', $row?->renewal_year);
+            $project->setAttribute('next_renewal_label', $row?->display_label);
+            $project->setAttribute('next_renewal_manual', (bool) $row?->due_date_locked);
+            $state = $row ? \App\Support\RenewalPaymentState::for($row) : null;
+            $project->setAttribute('payment_state', $state);
+            $project->setAttribute('payment_state_label', $state ? \App\Support\RenewalPaymentState::label($state) : null);
+            $project->setAttribute('next_renewal_days', $due ? (int) $today->diffInDays($due, false) : null);
+            $project->setAttribute('renewals_paid', (int) ($c->paid ?? 0));
+            $project->setAttribute('renewals_total', (int) ($c->total ?? 0));
+        }
     }
 
     public function inertiaShow(Request $request, $id)
@@ -73,11 +163,39 @@ class ProjectController extends Controller
             $this->applyTabFilter($base, $tab);
         }
 
+        $section = strtolower((string) $request->input('section', ''));
+        $this->applySection($base, $section);
+
         $today = now()->toDateString();
         $rf = $request->input('role_filter', 'all');
 
-        $cacheKey = "project_stats_{$user->id}_{$user->role}_{$rf}_{$tab}_v" . Cache::get('dashboard_v', 0);
-        $stats = Cache::remember($cacheKey, 300, function () use ($base, $today) {
+        $cacheKey = "project_stats_{$user->id}_{$user->role}_{$rf}_{$tab}_{$section}_v" . Cache::get('dashboard_v', 0);
+        $isRenewalSection = $section === 'renewals';
+        $stats = Cache::remember($cacheKey, 300, function () use ($base, $today, $isRenewalSection) {
+            if ($isRenewalSection) {
+                // Renewal tracking: deadlines are the next unpaid renewal fee, not the matter deadline.
+                $due = self::NEXT_RENEWAL_DUE_SQL;
+                $live = "status NOT IN ('Closed','Abandoned','Refused','Completed')";
+                $in30 = now()->addDays(30)->toDateString();
+                $in90 = now()->addDays(90)->toDateString();
+                $awaiting = $this->nextRenewalRows($base)->filter(fn ($r) => in_array(\App\Support\RenewalPaymentState::for($r), \App\Support\RenewalPaymentState::AWAITING_CLIENT, true))->count();
+                $row = (clone $base)->selectRaw("
+                    COUNT(*) as total,
+                    SUM(CASE WHEN status = 'Open' THEN 1 ELSE 0 END) as open,
+                    SUM(CASE WHEN status = 'Completed' THEN 1 ELSE 0 END) as completed,
+                    SUM(CASE WHEN status = 'Closed' THEN 1 ELSE 0 END) as closed,
+                    SUM(CASE WHEN {$live} AND {$due} < ? THEN 1 ELSE 0 END) as overdue,
+                    SUM(CASE WHEN {$live} AND {$due} BETWEEN ? AND ? THEN 1 ELSE 0 END) as due_30,
+                    SUM(CASE WHEN {$live} AND {$due} BETWEEN ? AND ? THEN 1 ELSE 0 END) as due_90
+                ", [$today, $today, $in30, $today, $in90])->first();
+
+                return [
+                    'total' => (int) ($row?->total ?? 0), 'open' => (int) ($row?->open ?? 0),
+                    'completed' => (int) ($row?->completed ?? 0), 'closed' => (int) ($row?->closed ?? 0),
+                    'overdue' => (int) ($row?->overdue ?? 0), 'due_30' => (int) ($row?->due_30 ?? 0),
+                    'due_90' => (int) ($row?->due_90 ?? 0), 'awaiting_client' => $awaiting,
+                ];
+            }
             $row = (clone $base)->selectRaw("
                 COUNT(*) as total,
                 SUM(CASE WHEN status = 'Open' THEN 1 ELSE 0 END) as open,
@@ -86,7 +204,7 @@ class ProjectController extends Controller
                 SUM(CASE WHEN status = 'Completed' THEN 1 ELSE 0 END) as completed,
                 SUM(CASE WHEN status = 'Closed' THEN 1 ELSE 0 END) as closed,
                 SUM(CASE WHEN patent_granted = true OR status = 'Granted' THEN 1 ELSE 0 END) as granted,
-                SUM(CASE WHEN hard_deadline IS NOT NULL AND hard_deadline < ? AND status NOT IN ('Closed', 'Completed', 'Granted', 'Refused', 'Abandoned', 'Archived') THEN 1 ELSE 0 END) as overdue
+                SUM(CASE WHEN hard_deadline IS NOT NULL AND hard_deadline < ? AND status NOT IN (".implode(',', array_map(fn ($s) => \Illuminate\Support\Facades\DB::getPdo()->quote($s), \App\Support\CaseStatuses::finished())).") THEN 1 ELSE 0 END) as overdue
             ", [$today])->first();
             return [
                 'total'       => (int) ($row?->total ?? 0),
@@ -168,11 +286,24 @@ class ProjectController extends Controller
             $query->whereNotIn('status', $excluded);
         }
 
-        if ($request->boolean('overdue')) {
+        $isRenewalSection = strtolower((string) $request->input('section')) === 'renewals';
+        if ($isRenewalSection && $request->filled('payment_state')) {
+            $wanted = array_map('trim', explode(',', (string) $request->input('payment_state')));
+            $rows = $this->nextRenewalRows(clone $query);
+            $appIds = $rows->filter(fn ($r) => in_array(\App\Support\RenewalPaymentState::for($r), $wanted, true))->keys()->all();
+            $query->whereIn('projects.patent_application_id', $appIds ?: [0]);
+        }
+        if ($isRenewalSection && ($request->boolean('overdue') || $request->filled('due_within'))) {
+            $this->applyRenewalDueFilter(
+                $query,
+                $request->boolean('overdue') ? 1 : null,
+                $request->filled('due_within') ? (int) $request->input('due_within') : null,
+            );
+        } elseif ($request->boolean('overdue')) {
             $today = now()->toDateString();
             $query->whereNotNull('hard_deadline')
                 ->where('hard_deadline', '<', $today)
-                ->whereNotIn('status', self::FINISHED_STATUSES);
+                ->whereNotIn('status', \App\Support\CaseStatuses::finished());
         }
 
         if ($request->filled('patent_granted')) {
@@ -216,15 +347,22 @@ class ProjectController extends Controller
             $this->applyTabFilter($query, (string) $request->input('tab'));
         }
 
+        $this->applySection($query, $request->input('section'));
+
         $sortBy = in_array($request->sort_by, ['project_name', 'docket_number', 'status', 'hard_deadline', 'filing_date', 'patent_office_code', 'circle'])
             ? $request->sort_by : 'hard_deadline';
         $sortDir = $request->sort_dir === 'desc' ? 'desc' : 'asc';
-        $query->orderBy($sortBy, $sortDir);
+        if ($isRenewalSection && $sortBy === 'hard_deadline') {
+            $query->orderByRaw(self::NEXT_RENEWAL_DUE_SQL." {$sortDir} NULLS LAST");
+        } else {
+            $query->orderBy($sortBy, $sortDir);
+        }
 
         // CSV export: same filters as the normal listing, but unpaginated (capped) so the
         // exported file always reflects every match, not just the currently-viewed page.
         if ($request->boolean('export')) {
             $rows = (clone $query)->limit(20000)->get();
+            $this->attachRenewalDue($rows);
             if ($user->isClientRole() || $user->isInventor()) {
                 $rows->each(fn (Project $project) => $this->redactClientAssignmentData($project));
             }
@@ -232,16 +370,19 @@ class ProjectController extends Controller
         }
 
         $page = PaginationHelper::paginate($query, $request);
+        $this->attachRenewalDue($page['data']);
 
         // Each case's own stage list, in order — the list's "Set workflow stage" picker offers
         // these (a US case's USPTO stages, not India's list for the same service code).
         $ids = collect($page['data'])->pluck('id')->all();
         $names = $ids
             ? DB::table('project_stages')->whereIn('project_id', $ids)->orderBy('sequence_order')->orderBy('id')
-                ->get(['project_id', 'stage_name'])->groupBy('project_id')
+                ->get(['project_id', 'stage_name', 'gate_criteria'])->groupBy('project_id')
             : collect();
         foreach ($page['data'] as $project) {
             $project->setAttribute('stage_names', ($names->get($project->id) ?? collect())->pluck('stage_name')->values()->all());
+            // Stages that need a supporting document when the case reaches them (set per stage; the old name rule is the default).
+            $project->setAttribute('stage_docs', ($names->get($project->id) ?? collect())->mapWithKeys(fn ($s) => [$s->stage_name => \App\Support\StageRules::documentCategory($s->stage_name, $s->gate_criteria ? json_decode($s->gate_criteria, true) : null)])->filter()->all());
             if ($user->isClientRole() || $user->isInventor()) {
                 $this->redactClientAssignmentData($project);
             }
@@ -525,7 +666,7 @@ class ProjectController extends Controller
 
             // Auto-extract service_code from manually-entered docket (format: 4+3+2+3 = 12 chars)
             if (empty($validated['service_code']) && strlen($canonicalId) >= 12) {
-                $validated['service_code'] = strtoupper(substr($canonicalId, 9, 3));
+                $validated['service_code'] = strtoupper(substr($canonicalId, 9, 5));
             }
         } else {
             if ($manualProjectCode !== '' && $manualDocket !== '' && $manualProjectCode !== $manualDocket) {
@@ -558,7 +699,7 @@ class ProjectController extends Controller
 
                 // Auto-extract service_code from manually-typed docket (format: 4+3+2+3 = 12 chars)
                 if (empty($validated['service_code']) && strlen($manualCanonicalId) >= 12) {
-                    $validated['service_code'] = strtoupper(substr($manualCanonicalId, 9, 3));
+                    $validated['service_code'] = strtoupper(substr($manualCanonicalId, 9, 5));
                 }
             } else {
                 $client = Client::findOrFail($validated['client_id']);
@@ -758,7 +899,7 @@ class ProjectController extends Controller
         // Granted/Completed → mark all stages Completed (case is fully done).
         // Refused/Abandoned/Closed/Archived → clear the "In Progress" stage to Pending so
         // the workflow history is preserved and can be resumed if status is reopened.
-        $terminalStatuses = ['Granted', 'Refused', 'Abandoned', 'Closed', 'Completed', 'Archived'];
+        $terminalStatuses = \App\Support\CaseStatuses::finished();
         if (array_key_exists('status', $validated) && in_array($validated['status'], $terminalStatuses, true)) {
             if (in_array($validated['status'], ['Granted', 'Completed'], true)) {
                 // Full completion: every stage done. Only the stage in progress gets today as
@@ -841,7 +982,7 @@ class ProjectController extends Controller
 
         // Status-only update (no pipeline stage change): update the project's top-level status field.
         if ($request->filled('status') && !$request->filled('stage_name')) {
-            $request->validate(['status' => 'required|string|in:Draft,Open,Active,In Progress,On Hold,Closed,Completed']);
+            $request->validate(['status' => ['required', 'string', \Illuminate\Validation\Rule::in(array_merge(\App\Support\CaseStatuses::selectable(), ['Draft', 'Active', 'Archived']))]]);
             $project->update(['status' => $request->status]);
 
             AuditLog::create([
@@ -861,7 +1002,7 @@ class ProjectController extends Controller
         }
 
         // Block stage changes when the case is in a terminal status (Closed/Completed allow workflow editing)
-        $terminalStatuses = ['Granted', 'Refused', 'Abandoned'];
+        $terminalStatuses = \App\Support\CaseStatuses::OUTCOME;
         if (in_array($project->status, $terminalStatuses, true)) {
             return response()->json([
                 'message' => "Case is {$project->status} — no workflow stage is applicable. Change the project status first to resume the pipeline.",
@@ -877,10 +1018,16 @@ class ProjectController extends Controller
         $stageName = $request->stage_name;
         $targetStage = ProjectStage::where('project_id', $project->id)->where('stage_name', $stageName)->first();
 
-        // Stage not found — existing project has legacy stages; re-seed based on service_code.
         if (!$targetStage) {
+            // A case that has stages is never re-seeded: that would delete dates and progress. The list the user saw is out of date.
+            if ($project->stages()->exists()) {
+                return response()->json(['message' => "“{$stageName}” is not in this case's stage list any more. Refresh the page and pick the stage again."], 422);
+            }
             $this->reseedStages($project);
-            $targetStage = ProjectStage::where('project_id', $project->id)->where('stage_name', $stageName)->firstOrFail();
+            $targetStage = ProjectStage::where('project_id', $project->id)->where('stage_name', $stageName)->first();
+            if (!$targetStage) {
+                return response()->json(['message' => "“{$stageName}” is not a stage of this case's workflow."], 422);
+            }
         }
 
         if ($blocker = app(TrademarkMatterService::class)->filingBlocker($project, $targetStage)) {
@@ -924,320 +1071,6 @@ class ProjectController extends Controller
         ]);
     }
 
-    // Public proxy so other controllers can call stagesForServiceCode without coupling
-    public function stagesForCode(string $svc): array
-    {
-        return $this->stagesForServiceCode($svc);
-    }
-
-    public function stagesForServiceCode(string $svc): array
-    {
-        $trademarkTemplates = config('trademark_lifecycle.templates');
-        if (isset($trademarkTemplates[$svc])) {
-            return $trademarkTemplates[$svc][1];
-        }
-
-        return match (true) {
-            in_array($svc, ['PAS', 'SRH', 'PAT', 'FTO']) => [
-                "Matter Created",
-                "Inventor / Technology Disclosure Requested",
-                "Disclosure Received",
-                "Search Parameters Defined",
-                "Prior Art Search In Progress",
-                "Search Report Drafted",
-                "Search Report Reviewed Internally",
-                "Search Report Shared with Client",
-            ],
-            $svc === 'PRV' => [
-                "Matter Created",
-                "Inventor Disclosure Requested",
-                "Inventor Disclosure Received",
-                "Prior Art Search (Optional)",
-                "Draft Started",
-                "Draft Completed",
-                "Internal Review",
-                "Corrections Incorporated",
-                "Partner Review",
-                "Client Review",
-                "Client Approved",
-                "Forms Prepared (Form 1, 2, 3)",
-                "Government Fees Calculated",
-                "Filed with IPO",
-                "Application Number Received",
-                "Completed — CPT Deadline Set (12 months)",
-            ],
-            in_array($svc, ['CPT', 'CPE']) => [
-                "Matter Created",
-                "Inventor Disclosure Reviewed",
-                "Claims Drafted",
-                "Claims Shared with Client",
-                "Claims Approved by Client",
-                "Specification Drafting Started",
-                "Draft Completed",
-                "Internal Review",
-                "Corrections Incorporated",
-                "Partner Review",
-                "Draft Shared with Client",
-                "Client Feedback Received",
-                "Revised Draft Completed",
-                "Forms Prepared (Form 1, 2, 3)",
-                "Government Fees Paid",
-                "Filed with IPO",
-                "Completed — Awaiting Publication",
-            ],
-            $svc === 'CPD' => [
-                "Matter Created",
-                "Inventor Disclosure Requested",
-                "Inventor Disclosure Received",
-                "Claims Drafted",
-                "Claims Shared with Client",
-                "Claims Approved by Client",
-                "Specification Drafting Started",
-                "Draft Completed",
-                "Internal Review",
-                "Corrections Incorporated",
-                "Partner Review",
-                "Draft Shared with Client",
-                "Client Feedback Received",
-                "Revised Draft Completed",
-                "Forms Prepared (Form 1, 2, 3)",
-                "Government Fees Paid",
-                "Filed with IPO — Awaiting Publication",
-            ],
-            $svc === 'CVP' => [
-                "Matter Created",
-                "Priority Application Documents Received",
-                "Priority Date Verified",
-                "12-Month Deadline Confirmed",
-                "Claims Drafted (adapted for Indian law)",
-                "Specification Drafted",
-                "Internal Review",
-                "Partner Review",
-                "Client Approval",
-                "Forms Prepared (Form 1, 2, 3, 4 — Priority)",
-                "Filed with IPO (within 12 months of priority)",
-                "Completed — Awaiting Publication",
-            ],
-            $svc === 'PCT' => [
-                "Matter Created",
-                "Priority Date Verified",
-                "International Application Drafted",
-                "Receiving Office Selected (RO/IN or others)",
-                "International Fees Calculated",
-                "Application Filed at Receiving Office",
-                "Filing Receipt / IB Reference Received",
-                "International Search Report (ISR) Received",
-                "Written Opinion Received",
-                "Chapter II Examination (Optional)",
-                "Client Review of ISR / Written Opinion",
-                "National Phase Entry Deadline Set (India: 31 months from priority)",
-                "International Publication Confirmed (18 months)",
-                "Completed — National Phase Entry Pending",
-            ],
-            in_array($svc, ['NAP', 'NPE', 'NAF', 'NPA']) => [
-                "Matter Created",
-                "PCT Application Documents Received",
-                "31-Month National Phase Deadline Verified",
-                "National Phase Entry Decision Confirmed",
-                "Translation Prepared (if required)",
-                "National Phase Entry Application Drafted",
-                "Claims Adapted for Indian Law",
-                "Internal Review",
-                "Partner Review",
-                "Forms Prepared (Form 1, 2, 3 — National Phase)",
-                "Government Fees Paid",
-                "Filed with IPO (within 31 months)",
-                "Application Number Received",
-                "Completed — Awaiting Publication",
-            ],
-            $svc === 'DVA' => [
-                "Matter Created",
-                "Parent Application Identified",
-                "Claims to Divide Identified",
-                "Controller Objection / Invitation Noted",
-                "Divisional Claims Drafted",
-                "Specification Prepared",
-                "Internal Review",
-                "Partner Review",
-                "Client Approval",
-                "Forms Prepared (Form 1, 2)",
-                "Government Fees Paid",
-                "Filed with IPO — Linked to Parent",
-                "Completed — Awaiting Publication",
-            ],
-            $svc === 'PAD' => [
-                "Matter Created",
-                "Parent Patent Identified",
-                "Improvement / Addition Defined",
-                "Addition Claims Drafted",
-                "Claims Reviewed Internally",
-                "Partner Review",
-                "Client Approval",
-                "Forms Prepared (Form 1, 2 — Addition)",
-                "Government Fees Paid",
-                "Filed with IPO",
-                "Application Number Received",
-                "Completed — Awaiting Publication",
-            ],
-            in_array($svc, ['9EP', '98A']) => [
-                "Application Filed and Priority Date Recorded",
-                "Publication Date Calculated (18 months from earliest priority — S.11A)",
-                "Early Publication Requested (Form 9 — optional)",
-                "Published in Official Journal",
-                "Publication Number Confirmed",
-                "Completed — Ready for Examination Request",
-            ],
-            $svc === '18F' => [
-                "Application Published (18F Trigger)",
-                "RFE Deadline Docketed (31 months from earliest priority; 48 months if filed before 15.03.2024)",
-                "Examination Request Decision Made",
-                "Form 18 Prepared",
-                "Government Fee Calculated",
-                "RFE Filed with IPO",
-                "Completed — Awaiting First Examination Report",
-            ],
-            $svc === '18A' => [
-                "Application Published (18A Trigger)",
-                "RFE Deadline Docketed (31 months from earliest priority; 48 months if filed before 15.03.2024)",
-                "Grounds for Acceleration Verified (Rule 24C eligibility)",
-                "Examination Request Decision Made",
-                "Form 18A Prepared",
-                "Government Fee Calculated",
-                "RFE Filed with IPO",
-                "Completed — Awaiting First Examination Report (Expedited)",
-            ],
-            in_array($svc, ['FER', 'SER', 'TER']) => [
-                "Examination Report Received",
-                "Response Deadline Docketed (6 months from FER; +3 months via Form 4 — Rule 24B)",
-                "Objections Analyzed",
-                "Response Strategy Formulated",
-                "Claims Amended / Arguments Drafted",
-                "Internal Review",
-                "Partner Review",
-                "Client Communicated",
-                "Response Filed (Form 3 / 13)",
-                "Completed — Awaiting Controller Decision",
-            ],
-            $svc === 'HRG' => [
-                "Hearing Notice Received",
-                "Hearing Date Set (max 2 adjournments of 30 days each — Rule 129A)",
-                "Arguments Prepared",
-                "Prior Art / Documents Compiled",
-                "Internal Review",
-                "Partner Review",
-                "Hearing Attended",
-                "Written Submissions Filed (within 15 days of hearing — Rule 28(7))",
-                "Awaiting Hearing Order",
-            ],
-            $svc === 'GRT' => [
-                "Grant Order Received",
-                "Patent Certificate Issued",
-                "Patent Number Recorded",
-                "Accumulated Renewal Fees Docketed (due 3 months from grant recordal — Rule 80(3))",
-                "Renewal Schedule Set (Years 3–20)",
-                "Form 27 Schedule Set (once every 3 financial years)",
-                "Completed — Patent Active",
-            ],
-            // Real project data uses 'REN' for renewal engagements; 'RNF' is the code
-            // dictionary's name for the same thing (see RenewalActionController's
-            // REN/RNF dual-lookup) — both must resolve to the same stage list, kept in
-            // sync with the frontend's STAGES_BY_SERVICE and the renewal-paid docketing
-            // action (which advances these stages directly, not via a plain label write).
-            in_array($svc, ['RNF', 'REN'], true) => \App\Support\DocketRules::renewalStageNames(),
-            $svc === 'RPO' => [
-                "Patent Lapse Identified (renewal fee missed — S.53)",
-                "Restoration Window Verified (18 months from lapse — S.60)",
-                "Restoration Petition Prepared (Form 15)",
-                "Evidence of Unintentional Lapse Compiled",
-                "Restoration Petition Filed",
-                "Controller Decision Received",
-                "Completed — Patent Restored or Ceased",
-            ],
-            $svc === 'ABN' => [
-                "Abandonment Trigger Identified (missed response deadline — S.21(1))",
-                "Rule 138 Extension Window Evaluated (up to 6 months)",
-                "Client Advised of Options",
-                "Extension Petition Filed / Matter Closed",
-                "Completed — Restored to Prosecution or Abandoned",
-            ],
-            $svc === 'PGO' => [
-                "Pre-Grant Opposition Received / Filed (S.25(1))",
-                "Representation Analyzed",
-                "Reply Statement Drafted (within 2 months of notice — Rule 55(4))",
-                "Evidence Prepared",
-                "Reply Filed with IPO",
-                "Hearing Scheduled (if requested)",
-                "Hearing Attended",
-                "Controller Order Received",
-                "Completed — Application Proceeds or Refused",
-            ],
-            $svc === 'WDR' => [
-                "Withdrawal Decision by Client",
-                "Pre-Publication Check (withdraw before publication to preserve secrecy — S.11B(4))",
-                "Withdrawal Request Prepared",
-                "Withdrawal Request Filed",
-                "Withdrawal Recorded by IPO",
-                "Completed — Application Withdrawn",
-            ],
-            $svc === 'OPP' => [
-                "Post-Grant Opposition Filed / Received (S.25(2) — within 12 months of grant publication)",
-                "Opposition Petition Analyzed",
-                "Reply Statement Drafted",
-                "Evidence Affidavit Prepared",
-                "Evidence of Opponent Received",
-                "Evidence Reply Prepared",
-                "Hearing Scheduled",
-                "Hearing Arguments Prepared",
-                "Hearing Attended",
-                "Order Received",
-                "Completed — Patent Maintained or Revoked",
-            ],
-            $svc === '27F' => [
-                "Form 27 Due Date Identified (once every 3 financial years)",
-                "Working Statement Prepared",
-                "Client Approval",
-                "Form 27 Filed",
-            ],
-            $svc === 'ROA' => [
-                "Refusal Order Received",
-                "Review Petition Evaluated (S.77(1)(f) — within 1 month)",
-                "Appeal Decision Made (High Court — S.117A)",
-                "Completed — Review/Appeal Filed or Matter Closed",
-            ],
-            $svc === 'ERH' => [
-                "Appeal Decision Made",
-                "Appeal Filed at High Court (S.117A)",
-                "Grounds of Appeal Prepared",
-                "Counter-Statement by Respondent Received",
-                "Reply Filed",
-                "Oral Arguments Scheduled",
-                "Hearing Attended",
-                "Judgment / Order Received",
-                "Completed — Decision",
-            ],
-            $svc === '24F' => [
-                "Revocation Petition Received",
-                "Reply Statement Prepared",
-                "Evidence Filed",
-                "Counter-Evidence Received",
-                "Hearing Scheduled",
-                "Hearing Attended",
-                "Order Received",
-                "Completed — Patent Maintained or Revoked",
-            ],
-            default => [
-                "Matter Created",
-                "Documentation Received",
-                "Work In Progress",
-                "Internal Review",
-                "Partner Review",
-                "Client Approval",
-                "Filing / Submission",
-                "Completed",
-            ],
-        };
-    }
-
     /**
      * Work status (matter) → legal status (application) sync.
      * Granted/Refused also auto-record docket events so statutory
@@ -1274,33 +1107,17 @@ class ProjectController extends Controller
         }
     }
 
+    /**
+     * A case with no stages at all gets the workflow of its office and service from Rules & Workflows (never a built-in list).
+     * A case that already has stages is left exactly as it is.
+     */
     private function reseedStages(Project $project): void
     {
-        $svc = strtoupper($project->service_code ?? '');
-        $stageNames = $this->stagesForServiceCode($svc);
-
-        // Find the currently active stage name before wiping, to preserve progress.
-        $currentActive = $project->stages()->where('status', 'In Progress')->value('stage_name');
-        $completedNames = $project->stages()->where('status', 'Completed')->pluck('stage_name')->toArray();
-
-        $project->stages()->delete();
-
-        foreach ($stageNames as $index => $stageName) {
-            $status = 'Pending';
-            if ($stageName === $currentActive) {
-                $status = 'In Progress';
-            } elseif (in_array($stageName, $completedNames)) {
-                $status = 'Completed';
-            }
-            ProjectStage::create([
-                'project_id'     => $project->id,
-                'stage_name'     => $stageName,
-                'status'         => $status,
-                'sequence_order' => $index,
-                'duration_days'  => 15,
-                'due_date'       => Carbon::now()->addDays(($index + 1) * 15),
-            ]);
+        if ($project->stages()->exists()) {
+            return;
         }
+        $service = app(\App\Services\JurisdictionLifecycleService::class);
+        $service->apply($project, $service->resolve((string) ($project->patent_office_code ?: 'IN'), strtoupper((string) $project->service_code) ?: '*'));
     }
 
     // ── Service order for chain sorting ──────────────────────────────────────
@@ -1500,8 +1317,8 @@ class ProjectController extends Controller
             $svc = strtoupper($p->service_code ?? '');
             $docket = $p->docket_number ?? '';
             // Only handle 3-char service codes appended to the docket
-            if (strlen($svc) === 3 && str_ends_with(strtoupper($docket), $svc)) {
-                $prefix = substr($docket, 0, -3);
+            if (strlen($svc) >= 2 && strlen($svc) <= 5 && str_ends_with(strtoupper($docket), $svc)) {
+                $prefix = substr($docket, 0, -strlen($svc));
                 $key = "{$p->client_id}::{$prefix}";
                 $groups[$key][] = $p;
             }

@@ -69,8 +69,11 @@ const AGES = [
 ] as const;
 
 const ageColor = (days?: number) => !days || days <= 0 ? "#3b82f6" : days <= 30 ? "#f59e0b" : days <= 60 ? "#f97316" : days <= 90 ? "#ef4444" : "#991b1b";
-const money = (amount: string | number, currency: string) => `${currency === "INR" ? "₹" : `${currency} `}${Number(amount).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
-const MODES = ["Bank transfer", "UPI", "Cheque", "Cash", "Card", "Other"];
+const money = (amount: string | number, currency: string) => currency === "USD"
+  ? `$${Number(amount).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+  : `${currency === "INR" ? "₹" : `${currency} `}${Number(amount).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+const usdShort = (v: number) => `$${Math.round(v).toLocaleString("en-US")}`;
+const MODES = ["Bank transfer", "Wire (SWIFT)", "UPI", "Cheque", "Cash", "Card", "Other"];
 
 export default function PendingPayments() {
   const { props } = usePage() as any;
@@ -89,6 +92,8 @@ export default function PendingPayments() {
       byDoc: { invoices: {}, quotes: {} }, counts: { invoices: 0, quotes: 0 }, ageing: [] });
   // Unpaid invoices, unpaid quotes (sent, not yet invoiced) or both.
   const [doc, setDoc] = useState<Doc>(() => (["invoices", "quotes"].includes(params0.get("doc") ?? "") ? params0.get("doc") as Doc : "both"));
+  // INR and USD accounts are gated apart: separate totals, ageing, counts and lists. A client login only ever has one.
+  const [group, setGroup] = useState<"inr" | "usd">(() => (params0.get("currency") === "usd" ? "usd" : "inr"));
   const [showChart, setShowChart] = useState(false);
   const [search, setSearch] = useState(params0.get("search") ?? "");
   const [query, setQuery] = useState((params0.get("search") ?? "").trim());
@@ -113,6 +118,7 @@ export default function PendingPayments() {
   const load = () => {
     setLoading(true);
     const p = new URLSearchParams({ page: String(page), per_page: String(perPage), doc });
+    if (isStaff) p.set("currency_group", group);
     if (query) p.set("search", query);
     // "Overdue" from links: any age past due.
     if (age) p.set("age", age);
@@ -131,16 +137,16 @@ export default function PendingPayments() {
       .finally(() => setLoading(false));
   };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { load(); }, [page, query, age, clientId, waiversOnly, from, to, dateField, perPage, doc]);
-  useEffect(() => { setPage(1); }, [age, clientId, waiversOnly, from, to, dateField, perPage, doc]);
+  useEffect(() => { load(); }, [page, query, age, clientId, waiversOnly, from, to, dateField, perPage, doc, group]);
+  useEffect(() => { setPage(1); }, [age, clientId, waiversOnly, from, to, dateField, perPage, doc, group]);
 
   const act = async (id: number, fn: () => Promise<unknown>, ok: string) => {
     setBusy(id);
     try { await fn(); toast.success(ok); load(); } catch (e: any) { toast.error(e?.message ?? "Failed."); } finally { setBusy(null); }
   };
 
-  const totalLabel = Object.entries(extra.totals).map(([c, a]) => money(a, c)).join(" + ") || "₹0";
-  const sumLabel = (t: Record<string, number>) => Object.entries(t).filter(([, a]) => a > 0).map(([c, a]) => money(a, c)).join(" + ") || "₹0";
+  const totalLabel = Object.entries(extra.totals).map(([c, a]) => money(a, c)).join(" + ") || (group === "usd" ? "$0.00" : "₹0");
+  const sumLabel = (t: Record<string, number>) => Object.entries(t).filter(([, a]) => a > 0).map(([c, a]) => money(a, c)).join(" + ") || (group === "usd" ? "$0.00" : "₹0");
   const DOCS_ORDER: Doc[] = ["invoices", "quotes", "both"];
   const DOCS: { key: Doc; label: string; count: number; total: string; color: string }[] = [
     { key: "both", label: "Invoices + quotes", count: extra.counts.invoices + extra.counts.quotes, total: totalLabel, color: "#f59e0b" },
@@ -161,6 +167,14 @@ export default function PendingPayments() {
             <Download className="mr-1.5 h-4 w-4" /> Payment Collection report
           </Button>
         )}>
+        {isStaff && (
+          <div className="mb-2 inline-flex shrink-0 overflow-hidden rounded-lg border border-border bg-muted/40 p-0.5 text-xs font-semibold" role="tablist" aria-label="Currency">
+            {([["inr", "INR accounts"], ["usd", "USD accounts"]] as const).map(([key, label]) => (
+              <button key={key} type="button" role="tab" aria-selected={group === key} onClick={() => { setGroup(key); setView("invoices"); setAge(""); setClientId(""); }}
+                className={`rounded-md px-3 py-1 transition ${group === key ? "bg-background shadow-3d ring-1 ring-gold/40" : "text-muted-foreground hover:text-foreground"}`}>{label}</button>
+            ))}
+          </div>
+        )}
         {/* Four tabs: unpaid invoices, unpaid quotes, both, and reminders (staff). Counts follow the filters. */}
         <div className="no-scrollbar mb-2 flex shrink-0 flex-nowrap items-stretch gap-2 overflow-x-auto" style={{ perspective: 900 }}>
           {DOCS_ORDER.map((key) => {
@@ -192,9 +206,9 @@ export default function PendingPayments() {
         <div className="flex min-h-0 flex-1 flex-col gap-2.5">
           {isStaff && showChart && (
             <div className="shrink-0">
-              <Bars3D height={165} format={inrShort} activeLabel={extra.ageing.find((b) => b.key === age)?.band ?? null}
+              <Bars3D height={165} format={group === "usd" ? usdShort : inrShort} activeLabel={extra.ageing.find((b) => b.key === age)?.band ?? null}
                 data={extra.ageing.map((b) => ({ label: b.band, values: { invoices: b.invoices, quotes: b.quotes } }))}
-                series={[{ key: "invoices", label: "Unpaid invoices (INR)", color: "#3b82f6" }, { key: "quotes", label: "Unpaid quotes (INR)", color: "#8b5cf6" }]}
+                series={[{ key: "invoices", label: `Unpaid invoices (${group === "usd" ? "USD" : "INR"})`, color: "#3b82f6" }, { key: "quotes", label: `Unpaid quotes (${group === "usd" ? "USD" : "INR"})`, color: "#8b5cf6" }]}
                 onSelect={(label, key) => {
                   const band = extra.ageing.find((b) => b.band === label);
                   if (band) setAge(band.key === age ? "" : band.key);
@@ -210,7 +224,7 @@ export default function PendingPayments() {
               { label: "Overdue", value: <AnimatedNumber value={extra.overdue} className="text-red-600" />, color: "#ef4444" },
               ...(isStaff ? [
                 { label: "Waivers to approve", value: <AnimatedNumber value={extra.waivers} />, color: "#8b5cf6", onClick: () => setWaiversOnly((v) => !v), active: waiversOnly },
-                { label: "Waived this year", value: money(extra.waived, "INR"), color: "#a855f7" },
+                { label: "Waived this year", value: money(extra.waived, group === "usd" ? "USD" : "INR"), color: "#a855f7" },
                 { label: "Not yet in Zoho", value: <AnimatedNumber value={extra.writeback} />, color: "#64748b" },
               ] : []),
             ].map((c) => (
@@ -418,11 +432,17 @@ function MarkPaidDialog({ row, onClose, onDone }: { row: Row; onClose: () => voi
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [mode, setMode] = useState("Bank transfer");
   const [reference, setReference] = useState("");
+  const isUsd = row.currency === "USD";
+  const [receiptRate, setReceiptRate] = useState("");
+  const [fircNumber, setFircNumber] = useState("");
+  const [fircDate, setFircDate] = useState("");
+  const [bankCharges, setBankCharges] = useState("");
   const [saving, setSaving] = useState(false);
   const save = async () => {
     setSaving(true);
     try {
-      await api.markInvoicePaid(row.id, { amount: Number(amount), date, mode, reference: reference || undefined });
+      await api.markInvoicePaid(row.id, { amount: Number(amount), date, mode, reference: reference || undefined,
+        ...(isUsd ? { receipt_rate: receiptRate ? Number(receiptRate) : undefined, firc_number: fircNumber || undefined, firc_date: fircDate || undefined, bank_charges: bankCharges ? Number(bankCharges) : undefined } : {}) });
       toast.success(row.source === "zoho" ? "Marked paid — recording it in Zoho Books" : "Marked paid");
       onDone();
     } catch (e: any) { toast.error(e?.message ?? "Failed."); } finally { setSaving(false); }
@@ -436,7 +456,16 @@ function MarkPaidDialog({ row, onClose, onDone }: { row: Row; onClose: () => voi
             <input type="number" min={0.01} max={balance} step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-border bg-background px-2 text-sm" /></label>
           <label>Date received<input type="date" max={new Date().toISOString().slice(0, 10)} value={date} onChange={(e) => setDate(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-border bg-background px-2 text-sm" /></label>
           <label>Mode<select value={mode} onChange={(e) => setMode(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-border bg-background px-2 text-sm">{MODES.map((m) => <option key={m}>{m}</option>)}</select></label>
-          <label className="col-span-2">Reference (UTR / cheque no.)<input value={reference} onChange={(e) => setReference(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-border bg-background px-2 text-sm" /></label>
+          <label className="col-span-2">Reference (UTR / SWIFT / cheque no.)<input value={reference} onChange={(e) => setReference(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-border bg-background px-2 text-sm" /></label>
+          {isUsd && (
+            <>
+              <label>Rate the bank credited (INR per USD)<input type="number" step="0.0001" value={receiptRate} onChange={(e) => setReceiptRate(e.target.value)} placeholder="invoice rate if blank" className="mt-1 h-9 w-full rounded-md border border-border bg-background px-2 text-sm" /></label>
+              <label>Bank charges deducted (USD)<input type="number" step="0.01" min={0} value={bankCharges} onChange={(e) => setBankCharges(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-border bg-background px-2 text-sm" /></label>
+              <label>FIRC / BRC number<input value={fircNumber} onChange={(e) => setFircNumber(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-border bg-background px-2 text-sm" /></label>
+              <label>FIRC / BRC date<input type="date" value={fircDate} onChange={(e) => setFircDate(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-border bg-background px-2 text-sm" /></label>
+              <p className="col-span-2 rounded-md bg-blue-500/10 px-3 py-2 text-[11px] text-blue-700">Export proceeds: the FIRC / bank realisation certificate proves the foreign exchange was received. It can be added later if it has not arrived.</p>
+            </>
+          )}
         </div>
         {row.source === "zoho" && <p className="rounded-md bg-blue-500/10 px-3 py-2 text-[11px] text-blue-700">This payment will also be recorded in Zoho Books against the invoice.</p>}
         <div className="flex justify-end gap-2">

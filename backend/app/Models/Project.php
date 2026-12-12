@@ -55,6 +55,30 @@ class Project extends Model
         'tracker_status_synced_at' => 'datetime',
     ];
 
+    /**
+     * A renewal is an ordinary project row whose service code is REN (real data) or
+     * RNF (code dictionary / auto-created engagements). Always check both.
+     */
+    public const RENEWAL_CODES = ['REN', 'RNF'];
+
+    public function scopeRenewals(Builder $query): Builder
+    {
+        return $query->whereIn(\Illuminate\Support\Facades\DB::raw('UPPER(projects.service_code)'), self::RENEWAL_CODES);
+    }
+
+    /** Everything except renewals; rows with no service code stay in. */
+    public function scopeExcludingRenewals(Builder $query): Builder
+    {
+        return $query->where(fn (Builder $q) => $q
+            ->whereNull('projects.service_code')
+            ->orWhereNotIn(\Illuminate\Support\Facades\DB::raw('UPPER(projects.service_code)'), self::RENEWAL_CODES));
+    }
+
+    public function isRenewal(): bool
+    {
+        return in_array(strtoupper((string) $this->service_code), self::RENEWAL_CODES, true);
+    }
+
     public function client(): BelongsTo
     {
         return $this->belongsTo(Client::class);

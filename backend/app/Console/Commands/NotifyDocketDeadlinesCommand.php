@@ -33,7 +33,7 @@ class NotifyDocketDeadlinesCommand extends Command
         // client's resolved threshold set, since thresholds are no longer
         // uniform across all clients.
         $deadlines = DocketDeadline::with(['project:id,docket_number,project_name,client_id,assigned_manager_id,secondary_manager_id,patent_engineer_id'])
-            ->where('status', 'Open')
+            ->current()->where('status', 'Open')
             ->whereDate('due_date', '<=', now()->addDays(365)->toDateString())
             ->whereDate('due_date', '>=', now()->toDateString())
             ->get();
@@ -66,14 +66,14 @@ class NotifyDocketDeadlinesCommand extends Command
                     . ($d->legal_basis ? "({$d->legal_basis}) " : '')
                     . "Due {$d->due_date->format('d-m-Y')}"),
                 $d->project_id ? "/projects/{$d->project_id}" : null,
-                ['deadline_id' => $d->id, 'days_remaining' => $days]
+                ['deadline_id' => $d->id, 'days_remaining' => $days, 'urgent' => true]
             );
             $sent++;
         }
 
         // Overdue — daily red alert until completed or waived
         $overdue = DocketDeadline::with(['project:id,docket_number,project_name,assigned_manager_id,secondary_manager_id,patent_engineer_id'])
-            ->where('status', 'Open')
+            ->current()->where('status', 'Open')
             ->whereDate('due_date', '<', now()->toDateString())
             ->get();
 
@@ -98,7 +98,7 @@ class NotifyDocketDeadlinesCommand extends Command
                     . "Was due {$d->due_date->format('d-m-Y')}"
                     . ($d->extended_due_date ? " — outer limit {$d->extended_due_date->format('d-m-Y')}" : '')),
                 $d->project_id ? "/projects/{$d->project_id}" : null,
-                ['deadline_id' => $d->id, 'days_overdue' => $daysOver]
+                ['deadline_id' => $d->id, 'days_overdue' => $daysOver, 'urgent' => true]
             );
             $sent++;
         }

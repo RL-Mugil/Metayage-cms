@@ -50,7 +50,7 @@ class RenewalOutlook
             ->where('status', 'Unpaid')
             ->whereIn('patent_application_id', $applicationIds)
             ->whereRaw('due_date = (SELECT MIN(r2.due_date) FROM renewal_schedules r2 WHERE r2.patent_application_id = renewal_schedules.patent_application_id AND r2.status = ?)', ['Unpaid'])
-            ->with(['application:id,application_number,jurisdiction,client_id', 'application.client:id,company_name,legal_name,client_code',
+            ->with(['invoice', 'decision', 'application:id,application_number,jurisdiction,client_id', 'application.client:id,company_name,legal_name,client_code',
                 'application.projects:id,patent_application_id,docket_number,project_name,patent_office_code,service_code,client_id'])
             ->orderBy('due_date')->orderBy('id')
             ->limit($limit)
@@ -78,6 +78,9 @@ class RenewalOutlook
                 'due_date' => $row->due_date?->toDateString(),
                 'hard_deadline' => $row->due_date?->toDateString(),   // older clients of this payload
                 'days' => $days,                                       // negative = overdue
+                'payment_state' => \App\Support\RenewalPaymentState::for($row),
+                'payment_state_label' => \App\Support\RenewalPaymentState::label(\App\Support\RenewalPaymentState::for($row)),
+                'due_date_manual' => (bool) $row->due_date_locked,
                 'estimate' => self::estimate((string) ($project?->patent_office_code ?? $row->application?->jurisdiction ?? 'IN'), (int) $row->renewal_year, $row->isUsMaintenance()),
                 'window_opens_on' => $row->window_opens_on?->toDateString(),
                 'grace_ends_on' => $row->grace_ends_on?->toDateString(),

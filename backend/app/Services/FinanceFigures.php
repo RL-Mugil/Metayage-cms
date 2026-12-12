@@ -22,6 +22,71 @@ class FinanceFigures
     private const TOTAL_INR = 'COALESCE(total_bcy, invoice_amount)';
     private const BALANCE_INR = "COALESCE(balance_due * COALESCE(exchange_rate, 1), CASE WHEN payment_status = 'Confirmed' THEN 0 ELSE invoice_amount END)";
 
+    /**
+     * INR accounts vs USD accounts. The default is INR (every other currency is converted at its own rate, as before).
+     * `forGroup('usd')` gives the same figures for the USD (export of services) accounts in native USD, with no conversion,
+     * so a USD invoice never inflates an INR figure and the two are always shown separately.
+     */
+    private string $group = 'inr';
+
+    /** USD Accounts holds every foreign-currency document; the headline figures are USD only, the rest is reported per currency. */
+    private bool $otherCurrencies = false;
+
+    public function forGroup(string $group): static
+    {
+        $copy = clone $this;
+        $copy->group = $group === 'usd' ? 'usd' : 'inr';
+
+        return $copy;
+    }
+
+    private function usd(): bool
+    {
+        return $this->group === 'usd';
+    }
+
+    private function totalSql(): string
+    {
+        return $this->usd() ? 'invoice_amount' : self::TOTAL_INR;
+    }
+
+    private function balanceSql(): string
+    {
+        return $this->usd() ? "COALESCE(balance_due, CASE WHEN payment_status = 'Confirmed' THEN 0 ELSE invoice_amount END)" : self::BALANCE_INR;
+    }
+
+    private function rateSql(): string
+    {
+        return $this->usd() ? '1' : 'COALESCE(NULLIF(exchange_rate, 0), 1)';
+    }
+
+    private function paidCol(): string
+    {
+        return $this->usd() ? 'amount' : 'amount_bcy';
+    }
+
+    private function rateOf(object $row): float
+    {
+        return $this->usd() ? 1.0 : ((float) ($row->exchange_rate ?? 1) ?: 1.0);
+    }
+
+    private function totalOf(object $row): float
+    {
+        return $this->usd() ? (float) $row->invoice_amount : (float) ($row->total_bcy ?? (float) $row->invoice_amount * $this->rateOf($row));
+    }
+
+    /** Keep only this group's documents on a register query. */
+    private function inGroup(Builder $q): Builder
+    {
+        if ($this->usd() && $this->otherCurrencies) {
+            return $q->whereNotNull('patent_invoices_in.currency')->whereNotIn('patent_invoices_in.currency', ['USD', 'INR']);
+        }
+
+        return $this->usd()
+            ? $q->where('patent_invoices_in.currency', 'USD')
+            : $q->where(fn ($w) => $w->where('patent_invoices_in.currency', 'INR')->orWhereNull('patent_invoices_in.currency'));
+    }
+
     /** Billed register invoices (not drafts, not cancelled), scoped to what the user may see. */
     public function registerInvoices(User $user, ?int $clientId = null): Builder
     {
@@ -38,7 +103,7 @@ class FinanceFigures
      */
     public function registerInvoiceBalance(PatentInvoiceIn $invoice): float
     {
-        $rate = (float) ($invoice->exchange_rate ?: 1);
+        $rate = $this->usd() ? 1.0 : (float) ($invoice->exchange_rate ?: 1);
         $balance = $invoice->balance_due !== null
             ? (float) $invoice->balance_due * $rate
             : ($invoice->payment_status === 'Confirmed' ? 0.0 : (float) ($invoice->invoice_amount ?? 0));
@@ -49,7 +114,7 @@ class FinanceFigures
     /** Register invoices (any status) the user may see. */
     private function scopedRegister(User $user, ?int $clientId = null): Builder
     {
-        $query = PatentInvoiceIn::query()->where('type', 'invoice');
+        $query = $this->inGroup(PatentInvoiceIn::query()->where('type', 'invoice'));
         // A client filter narrows the user's own scope; it never widens it.
         if ($clientId !== null) {
             $query->where('client_id', $clientId);
@@ -67,6 +132,9 @@ class FinanceFigures
     private function legacyInvoices(User $user, ?int $clientId = null): Builder
     {
         $query = Invoice::query()->where('status', '!=', 'Draft');
+        if ($this->usd()) {
+            $query->whereRaw('1 = 0');   // the older general invoices table is INR accounts only
+        }
         // A client filter narrows the user's own scope; it never widens it.
         if ($clientId !== null) {
             $query->where('client_id', $clientId);
@@ -88,11 +156,11 @@ class FinanceFigures
     {
         $today = now()->toDateString();
         $register = $this->registerInvoices($user, $clientId)->selectRaw('
-            COALESCE(SUM('.self::TOTAL_INR.'), 0) AS billed,
-            COALESCE(SUM('.self::BALANCE_INR.'), 0) AS outstanding,
-            COALESCE(SUM(COALESCE(waived_amount, 0) * COALESCE(NULLIF(exchange_rate, 0), 1)), 0) AS waived,
-            SUM(CASE WHEN due_date < ? AND '.self::BALANCE_INR.' > 0 THEN 1 ELSE 0 END) AS overdue_count,
-            SUM(CASE WHEN '.self::BALANCE_INR.' <= 0 THEN 1 ELSE 0 END) AS paid_count,
+            COALESCE(SUM('.$this->totalSql().'), 0) AS billed,
+            COALESCE(SUM('.$this->balanceSql().'), 0) AS outstanding,
+            COALESCE(SUM(COALESCE(waived_amount, 0) * '.$this->rateSql().'), 0) AS waived,
+            SUM(CASE WHEN due_date < ? AND '.$this->balanceSql().' > 0 THEN 1 ELSE 0 END) AS overdue_count,
+            SUM(CASE WHEN '.$this->balanceSql().' <= 0 THEN 1 ELSE 0 END) AS paid_count,
             COUNT(*) AS invoice_count
         ', [$today])->first();
         $drafts = $this->scopedRegister($user, $clientId)->where('status', 'Draft')->count();
@@ -163,7 +231,7 @@ class FinanceFigures
     }
 
     /** Register filters the Financial Suite list and its KPI cards share. */
-    public const REGISTER_FILTERS = ['search', 'type', 'status', 'source', 'client_id', 'project_id', 'from', 'to'];
+    public const REGISTER_FILTERS = ['search', 'type', 'status', 'source', 'client_id', 'project_id', 'from', 'to', 'currency_group'];
 
     /**
      * Apply the register list's filters (search covers invoice no., docket, client name and code,
@@ -176,6 +244,12 @@ class FinanceFigures
             if (($f[$key] ?? '') !== '' && ($f[$key] ?? null) !== null && $f[$key] !== 'all') {
                 $q->where('patent_invoices_in.'.$key, $f[$key]);
             }
+        }
+        // INR Accounts and USD Accounts are separate gates: USD (export of services) never appears in the INR register.
+        if (($f['currency_group'] ?? '') === 'usd') {
+            $q->whereNotNull('patent_invoices_in.currency')->where('patent_invoices_in.currency', '!=', 'INR');   // the whole USD gate: USD plus EUR, GBP, CAD, SGD ...
+        } elseif (($f['currency_group'] ?? '') === 'inr') {
+            $q->where(fn ($w) => $w->where('patent_invoices_in.currency', 'INR')->orWhereNull('patent_invoices_in.currency'));
         }
         if (! empty($f['client_id'])) {
             $q->where('patent_invoices_in.client_id', (int) $f['client_id']);
@@ -236,11 +310,11 @@ class FinanceFigures
         } else {
             $today = now()->toDateString();
             $inv = $type === 'quote' ? null : self::applyRegisterFilters($this->registerInvoices($user), array_diff_key($f, ['type' => 1]))->selectRaw('
-                COALESCE(SUM('.self::TOTAL_INR.'), 0) AS billed,
-                COALESCE(SUM('.self::BALANCE_INR.'), 0) AS outstanding,
-                COALESCE(SUM(COALESCE(waived_amount, 0) * COALESCE(NULLIF(exchange_rate, 0), 1)), 0) AS waived,
-                SUM(CASE WHEN due_date < ? AND '.self::BALANCE_INR.' > 0 THEN 1 ELSE 0 END) AS overdue_count,
-                SUM(CASE WHEN '.self::BALANCE_INR.' <= 0 THEN 1 ELSE 0 END) AS paid_count', [$today])->first();
+                COALESCE(SUM('.$this->totalSql().'), 0) AS billed,
+                COALESCE(SUM('.$this->balanceSql().'), 0) AS outstanding,
+                COALESCE(SUM(COALESCE(waived_amount, 0) * '.$this->rateSql().'), 0) AS waived,
+                SUM(CASE WHEN due_date < ? AND '.$this->balanceSql().' > 0 THEN 1 ELSE 0 END) AS overdue_count,
+                SUM(CASE WHEN '.$this->balanceSql().' <= 0 THEN 1 ELSE 0 END) AS paid_count', [$today])->first();
             $billed = (float) ($inv->billed ?? 0);
             $outstanding = (float) ($inv->outstanding ?? 0);
             $waived = (float) ($inv->waived ?? 0);
@@ -249,11 +323,30 @@ class FinanceFigures
                 'overdue_count' => (int) ($inv->overdue_count ?? 0), 'draft_count' => 0, 'paid_count' => (int) ($inv->paid_count ?? 0), 'filtered' => true];
         }
 
-        return $base + [
+        return $base + ['other_currencies' => $this->usd() ? $this->otherCurrencies($user) : []] + [
             'quotes_unpaid_count' => $quotes->count(),
             'quotes_unpaid_value' => $quoteDue,
             'monthly' => $this->monthlyFiltered($user, $f),
         ];
+    }
+
+    /**
+     * Invoices of the USD gate in a currency other than USD, billed and outstanding per currency (never added to the USD or INR figures).
+     *
+     * @return array<string, array{billed: float, outstanding: float, count: int}>
+     */
+    public function otherCurrencies(User $user): array
+    {
+        $other = clone $this;
+        $other->group = 'usd';
+        $other->otherCurrencies = true;
+        $out = [];
+        foreach ($other->registerInvoices($user)->selectRaw("patent_invoices_in.currency AS cur, COUNT(*) AS n, COALESCE(SUM(invoice_amount), 0) AS billed, COALESCE(SUM(COALESCE(balance_due, CASE WHEN payment_status = 'Confirmed' THEN 0 ELSE invoice_amount END)), 0) AS outstanding")
+            ->groupBy('patent_invoices_in.currency')->get() as $r) {
+            $out[(string) $r->cur] = ['billed' => round((float) $r->billed, 2), 'outstanding' => round((float) $r->outstanding, 2), 'count' => (int) $r->n];
+        }
+
+        return $out;
     }
 
     /** Open quotes (sent / accepted, not yet invoiced) the user may see, with the register filters. */
@@ -262,7 +355,7 @@ class FinanceFigures
         if (($f['type'] ?? null) === 'invoice') {
             return collect();
         }
-        $q = PatentInvoiceIn::query()->openQuotes();
+        $q = $this->inGroup(PatentInvoiceIn::query()->openQuotes());
         if ($user->isClientRole()) {
             $q->whereIn('client_id', Client::query()->visibleToUser($user)->select('id'));
         } else {
@@ -284,9 +377,10 @@ class FinanceFigures
         if ($ids->isEmpty()) {
             return [];
         }
-        $earmarked = \App\Models\AdvanceQuoteLink::whereIn('patent_invoice_in_id', $ids)->whereNull('applied_at')->selectRaw('patent_invoice_in_id, SUM(amount) s')
+        // Advances are held in INR, so they only net against INR accounts.
+        $earmarked = $this->usd() ? collect() : \App\Models\AdvanceQuoteLink::whereIn('patent_invoice_in_id', $ids)->whereNull('applied_at')->selectRaw('patent_invoice_in_id, SUM(amount) s')
             ->groupBy('patent_invoice_in_id')->pluck('s', 'patent_invoice_in_id');
-        $cash = \App\Models\RegisterPayment::cash()->whereIn('patent_invoice_in_id', $ids)->selectRaw('patent_invoice_in_id, SUM(amount_bcy) s')
+        $cash = \App\Models\RegisterPayment::cash()->whereIn('patent_invoice_in_id', $ids)->selectRaw('patent_invoice_in_id, SUM('.$this->paidCol().') s')
             ->groupBy('patent_invoice_in_id')->pluck('s', 'patent_invoice_in_id');
 
         return $ids->mapWithKeys(fn ($id) => [(int) $id => (float) ($earmarked[$id] ?? 0) + (float) ($cash[$id] ?? 0)])->all();
@@ -297,7 +391,7 @@ class FinanceFigures
     {
         $paid = $this->quotePaid($quotes->pluck('id'));
 
-        return round((float) $quotes->sum(fn ($q) => max(0, (float) ($q->total_bcy ?? (float) $q->invoice_amount * ((float) ($q->exchange_rate ?? 1) ?: 1)) - ($paid[$q->id] ?? 0))), 2);
+        return round((float) $quotes->sum(fn ($q) => max(0, $this->totalOf($q) - ($paid[$q->id] ?? 0))), 2);
     }
 
     /**
@@ -318,7 +412,7 @@ class FinanceFigures
         if (($f['type'] ?? null) !== 'quote') {
             $register = self::applyRegisterFilters($this->registerInvoices($user), $filters);
             $rows = (clone $register)->where('invoice_date', '>=', $from->toDateString())
-                ->selectRaw("to_char(invoice_date, 'YYYY-MM') AS ym, COALESCE(SUM(".self::TOTAL_INR."), 0) AS billed, COALESCE(SUM(".self::BALANCE_INR."), 0) AS outstanding")
+                ->selectRaw("to_char(invoice_date, 'YYYY-MM') AS ym, COALESCE(SUM(".$this->totalSql()."), 0) AS billed, COALESCE(SUM(".$this->balanceSql()."), 0) AS outstanding")
                 ->groupByRaw("to_char(invoice_date, 'YYYY-MM')")->get();
             foreach ($rows as $r) {
                 if (isset($months[$r->ym])) {
@@ -328,7 +422,7 @@ class FinanceFigures
             }
             $paid = \App\Models\RegisterPayment::query()->cash()->whereIn('patent_invoice_in_id', (clone $register)->select('patent_invoices_in.id'))
                 ->where('payment_date', '>=', $from->toDateString())
-                ->selectRaw("to_char(payment_date, 'YYYY-MM') AS ym, COALESCE(SUM(amount_bcy), 0) AS amount")->groupByRaw("to_char(payment_date, 'YYYY-MM')")->get();
+                ->selectRaw("to_char(payment_date, 'YYYY-MM') AS ym, COALESCE(SUM(".$this->paidCol()."), 0) AS amount")->groupByRaw("to_char(payment_date, 'YYYY-MM')")->get();
             foreach ($paid as $r) {
                 if (isset($months[$r->ym])) {
                     $months[$r->ym]['received'] = round((float) $r->amount, 2);
@@ -336,14 +430,14 @@ class FinanceFigures
             }
         }
         if (($f['type'] ?? null) !== 'invoice') {
-            $q = PatentInvoiceIn::query()->openQuotes()->where('invoice_date', '>=', $from->toDateString());
+            $q = $this->inGroup(PatentInvoiceIn::query()->openQuotes())->where('invoice_date', '>=', $from->toDateString());
             if ($user->isClientRole()) {
                 $q->whereIn('client_id', Client::query()->visibleToUser($user)->select('id'));
             } else {
                 \App\Support\DataAccess::scopeFinance($q, $user);
             }
             $quoted = self::applyRegisterFilters($q, array_diff_key($filters, ['status' => 1]))
-                ->selectRaw("to_char(invoice_date, 'YYYY-MM') AS ym, COALESCE(SUM(".self::TOTAL_INR."), 0) AS amount")->groupByRaw("to_char(invoice_date, 'YYYY-MM')")->get();
+                ->selectRaw("to_char(invoice_date, 'YYYY-MM') AS ym, COALESCE(SUM(".$this->totalSql()."), 0) AS amount")->groupByRaw("to_char(invoice_date, 'YYYY-MM')")->get();
             foreach ($quoted as $r) {
                 if (isset($months[$r->ym])) {
                     $months[$r->ym]['quoted'] = round((float) $r->amount, 2);
@@ -359,7 +453,7 @@ class FinanceFigures
     {
         return round((float) $this->payments($user, $clientId)
             ->whereYear('payment_date', $month->year)->whereMonth('payment_date', $month->month)
-            ->sum('amount_bcy') + $this->legacyPaymentsIn($user, $clientId, $month), 2);
+            ->sum($this->paidCol()) + $this->legacyPaymentsIn($user, $clientId, $month), 2);
     }
 
     /** Money received (cash only: not TDS withheld or credit notes) against the register invoices the user may see. */
@@ -378,9 +472,9 @@ class FinanceFigures
     {
         $from = now()->subMonths(11)->startOfMonth();
         $out = [];
-        foreach ($this->payments($user, $clientId)->where('payment_date', '>=', $from->toDateString())->get(['payment_date', 'amount_bcy']) as $payment) {
+        foreach ($this->payments($user, $clientId)->where('payment_date', '>=', $from->toDateString())->get(['payment_date', 'amount', 'amount_bcy']) as $payment) {
             $key = $payment->payment_date->format('Y-m');
-            $out[$key] = ($out[$key] ?? 0) + (float) $payment->amount_bcy;
+            $out[$key] = ($out[$key] ?? 0) + (float) ($this->usd() ? $payment->amount : $payment->amount_bcy);
         }
         $legacy = \App\Models\Payment::query()->where('status', 'Completed')->where('payment_date', '>=', $from->toDateString())
             ->whereIn('invoice_id', $this->legacyInvoices($user, $clientId)->select('id'))->get(['payment_date', 'amount']);
@@ -407,8 +501,8 @@ class FinanceFigures
     public function rows(User $user, ?int $clientId = null): Collection
     {
         $register = $this->registerInvoices($user, $clientId)->get()->map(function (PatentInvoiceIn $row) {
-            $billed = (float) ($row->total_bcy ?? $row->invoice_amount);
-            $rate = (float) ($row->exchange_rate ?? 1) ?: 1;
+            $billed = $this->usd() ? (float) $row->invoice_amount : (float) ($row->total_bcy ?? $row->invoice_amount);
+            $rate = $this->rateOf($row);
             $outstanding = $this->registerInvoiceBalance($row);
 
             return [
@@ -551,7 +645,7 @@ class FinanceFigures
      */
     public function quotedNotInvoiced(User $user, ?int $clientId = null): Builder
     {
-        $query = PatentInvoiceIn::query()->openQuotes();
+        $query = $this->inGroup(PatentInvoiceIn::query()->openQuotes());
         if ($clientId !== null) {
             $query->where('client_id', $clientId);
         }
@@ -594,7 +688,7 @@ class FinanceFigures
         $paidOn = $this->quotePaid($quotes->pluck('id'));
 
         return $quotes->map(function (PatentInvoiceIn $q) use ($paidOn) {
-            $total = round((float) ($q->total_bcy ?? (float) $q->invoice_amount * ((float) ($q->exchange_rate ?? 1) ?: 1)), 2);
+            $total = round($this->totalOf($q), 2);
             $paid = round(min($total, $paidOn[$q->id] ?? 0), 2);
 
             return ['quote' => $q, 'date' => $q->invoice_date, 'total' => $total, 'paid' => $paid, 'due' => round(max(0, $total - $paid), 2)];
@@ -659,7 +753,7 @@ class FinanceFigures
     {
         $rows = $this->registerInvoices($user)->get(['service_code', 'patent_office_code', 'total_bcy', 'invoice_amount']);
         $sum = fn (string $field) => $rows->groupBy(fn ($r) => strtoupper((string) ($r->{$field} ?: '—')))
-            ->map(fn ($g, $code) => ['code' => (string) $code, 'billed' => round((float) $g->sum(fn ($r) => (float) ($r->total_bcy ?? $r->invoice_amount)), 2)])
+            ->map(fn ($g, $code) => ['code' => (string) $code, 'billed' => round((float) $g->sum(fn ($r) => $this->usd() ? (float) $r->invoice_amount : (float) ($r->total_bcy ?? $r->invoice_amount)), 2)])
             ->sortByDesc('billed')->values();
 
         return ['services' => $sum('service_code')->take(10)->all(), 'offices' => $sum('patent_office_code')->take(8)->all()];
@@ -676,7 +770,7 @@ class FinanceFigures
             ->when($user->isClientRole(), fn ($q) => $q->whereIn('client_id', Client::query()->visibleToUser($user)->select('id')))
             ->when(! $user->isClientRole(), fn ($q) => \App\Support\DataAccess::scopeFinance($q, $user))
             ->get(['status', 'zoho_status', 'total_bcy', 'invoice_amount']);
-        $amount = fn ($set) => round((float) $set->sum(fn ($q) => (float) ($q->total_bcy ?? $q->invoice_amount)), 2);
+        $amount = fn ($set) => round((float) $set->sum(fn ($q) => $this->usd() ? (float) $q->invoice_amount : (float) ($q->total_bcy ?? $q->invoice_amount)), 2);
         $accepted = $quotes->filter(fn ($q) => $q->status === 'Accepted');
         $invoiced = $quotes->filter(fn ($q) => strtolower((string) $q->zoho_status) === 'invoiced');
         $paid = $this->rows($user)->filter(fn ($r) => $r['outstanding'] <= 0);

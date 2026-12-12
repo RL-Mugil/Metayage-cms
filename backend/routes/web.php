@@ -25,6 +25,8 @@ Route::middleware('guest')->group(function () {
 });
 
 Route::post('/logout', [AuthController::class, 'logout'])->middleware('auth')->name('logout');
+Route::post('/impersonate/stop', [\App\Http\Controllers\ImpersonationController::class, 'stop'])->middleware('auth')->name('impersonate.stop');
+Route::post('/impersonate/{user}', [\App\Http\Controllers\ImpersonationController::class, 'start'])->whereNumber('user')->middleware('auth')->name('impersonate.start');
 
 // Public verification page for any signed report or payslip (the link printed beside the signature seal). No login;
 // it shows only genuine / not valid, the kind of document, the company and the signed time.
@@ -44,6 +46,7 @@ Route::middleware(['auth', 'firm.context'])->group(function () {
     Route::get('/clients/{id}', [ClientController::class, 'inertiaShow'])->name('clients.show');
     Route::get('/projects', [ProjectController::class, 'inertiaIndex'])->name('projects.index');
     Route::get('/projects/{id}', [ProjectController::class, 'inertiaShow'])->name('projects.show');
+    Route::get('/renewals', [ProjectController::class, 'inertiaRenewals'])->name('renewals.index');
     Route::get('/tasks', [TaskController::class, 'inertiaIndex'])->name('tasks.index');
     Route::get('/kanban', fn () => Inertia::render('Kanban'))->name('kanban');
     Route::get('/project-tracker', [ProjectTrackerController::class, 'inertiaIndex'])->name('project-tracker');
@@ -82,8 +85,15 @@ Route::middleware(['auth', 'firm.context'])->group(function () {
     Route::get('/my-integrations', fn () => Inertia::render('MyIntegrations'))->name('my-integrations');
     Route::get('/staff-users', fn () => Inertia::render('StaffUsers'))->name('staff-users');
     Route::get('/audit-logs', fn () => Inertia::render('AuditLogs'))->name('audit-logs');
+    Route::get('/analytics/turnaround', fn () => Inertia::render('Turnaround'))->middleware('can:view-client-intelligence')->name('analytics-turnaround');
+    Route::get('/analytics/client-health', fn () => Inertia::render('ClientHealth'))->middleware('can:view-client-intelligence')->name('analytics-client-health');
+    Route::get('/analytics/collections-forecast', fn () => Inertia::render('CollectionsForecast'))->name('analytics-collections-forecast');
+    Route::get('/analytics/capacity', fn () => Inertia::render('Capacity'))->middleware('can:view-client-intelligence')->name('analytics-capacity');
+    Route::get('/rules-workflows', fn () => Inertia::render('RulesWorkflows'))->middleware('can:view-rules')->name('rules-workflows');
+    Route::get('/skills', fn () => Inertia::render('Skills'))->middleware('can:use-skills')->name('skills');
+    Route::get('/client-tips', fn () => Inertia::render('ClientTips'))->middleware('can:view-client-tips')->name('client-tips');
+    Route::get('/error-log', fn () => Inertia::render('ErrorLog'))->middleware('can:manage-site')->name('error-log');
     Route::get('/beta-readiness', fn () => Inertia::render('BetaReadiness'))->middleware('can:manage-site')->name('beta-readiness');
-    Route::get('/server-workspace', fn () => Inertia::render('ServerWorkspace'))->middleware('can:manage-site')->name('server-workspace');
     Route::get('/recycle-bin', fn () => Inertia::render('RecycleBin'))->name('recycle-bin');
 
     // Google Calendar OAuth

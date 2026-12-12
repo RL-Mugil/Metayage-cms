@@ -32,6 +32,8 @@ use App\Http\Controllers\PatentInvoiceController;
 Route::post('/webhooks/zoho/deletions', [\App\Http\Controllers\ZohoDeletionWebhookController::class, 'receive'])->middleware('throttle:120,1');
 // Liveness/readiness probe for the uptime monitor (reports ok/fail only).
 Route::get('/health', \App\Http\Controllers\HealthController::class)->middleware('throttle:120,1');
+// Browser errors from pages with no logged-in user (e.g. the login page). Tight limits; see ClientErrorController::storePublic.
+Route::post('/client-errors/public', [\App\Http\Controllers\ClientErrorController::class, 'storePublic'])->middleware('throttle:5,1,post-client-errors-public');
 // Public marketing-site enquiry form (CORS-limited to myipstrategy.com, see config/cors.php).
 Route::post('/public/contact', [\App\Http\Controllers\PublicContactController::class, 'store'])->middleware(['throttle:public-contact', 'throttle:5,1,post-public-contact']);
 Route::prefix('public/cpi')->group(function () {
@@ -104,6 +106,8 @@ Route::post('/logout', [AuthController::class, 'logout'])
 
 Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(function () {
     Route::get('/me', [AuthController::class, 'me']);
+    Route::post('/session/ping', fn () => response()->noContent());
+    Route::post('/client-errors', [\App\Http\Controllers\ClientErrorController::class, 'store'])->middleware('throttle:20,1,post-client-errors');
     Route::get('/users', [AuthController::class, 'users']);
     Route::put('/users/{id}/reset-password', [\App\Http\Controllers\SettingsController::class, 'resetUserPassword']);
 
@@ -117,13 +121,13 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::get('/search', [SearchController::class, 'search'])->middleware('throttle:30,1,get-search');
 
     // Dashboard
-    Route::get('/dashboard/metrics', [DashboardController::class, 'metrics']);
+    Route::get('/dashboard/metrics', [DashboardController::class, 'metrics'])->middleware('read.cache:60');
     // Dashboard drill-downs and Financial tab (portal register).
-    Route::get('/dashboard/deadlines', [\App\Http\Controllers\DashboardInsightsController::class, 'deadlines']);
-    Route::get('/dashboard/drill/quoted', [\App\Http\Controllers\DashboardInsightsController::class, 'quoted']);
-    Route::get('/dashboard/drill/collected', [\App\Http\Controllers\DashboardInsightsController::class, 'collected']);
-    Route::get('/dashboard/finance', [\App\Http\Controllers\DashboardInsightsController::class, 'finance']);
-    Route::get('/dashboard/trends', [\App\Http\Controllers\DashboardInsightsController::class, 'trends']);
+    Route::get('/dashboard/deadlines', [\App\Http\Controllers\DashboardInsightsController::class, 'deadlines'])->middleware('read.cache:60');
+    Route::get('/dashboard/drill/quoted', [\App\Http\Controllers\DashboardInsightsController::class, 'quoted'])->middleware('read.cache:60');
+    Route::get('/dashboard/drill/collected', [\App\Http\Controllers\DashboardInsightsController::class, 'collected'])->middleware('read.cache:60');
+    Route::get('/dashboard/finance', [\App\Http\Controllers\DashboardInsightsController::class, 'finance'])->middleware('read.cache:60');
+    Route::get('/dashboard/trends', [\App\Http\Controllers\DashboardInsightsController::class, 'trends'])->middleware('read.cache:60');
     Route::get('/settings/switches', [\App\Http\Controllers\FeatureSwitchController::class, 'index']);
     // Client hub: approvals, quotes, renewal decisions, invoices to pay, questions, scorecard PDF.
     Route::get('/client-hub', [\App\Http\Controllers\ClientHubController::class, 'index']);
@@ -134,20 +138,11 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::get('/settings/notification-channels', [\App\Http\Controllers\NotificationChannelController::class, 'index']);
     Route::put('/settings/notification-channels', [\App\Http\Controllers\NotificationChannelController::class, 'update']);
     // Dashboard → Team, saved views.
-    Route::get('/dashboard/team', [\App\Http\Controllers\TeamInsightsController::class, 'index']);
-    Route::get('/dashboard/team/{userId}/cases', [\App\Http\Controllers\TeamInsightsController::class, 'cases']);
+    Route::get('/dashboard/team', [\App\Http\Controllers\TeamInsightsController::class, 'index'])->middleware('read.cache:60');
+    Route::get('/dashboard/team/{userId}/cases', [\App\Http\Controllers\TeamInsightsController::class, 'cases'])->middleware('read.cache:60');
     Route::get('/beta-readiness', [\App\Http\Controllers\BetaReadinessController::class, 'index']);
     Route::get('/beta-readiness/storage-preview', [\App\Http\Controllers\BetaReadinessController::class, 'storagePreview']);
     Route::put('/beta-readiness/checklist', [\App\Http\Controllers\BetaReadinessController::class, 'updateChecklist']);
-    Route::get('/server-workspace', [\App\Http\Controllers\ServerWorkspaceController::class, 'index']);
-    Route::get('/server-workspace/activity', [\App\Http\Controllers\ServerWorkspaceController::class, 'activity']);
-    Route::get('/server-workspace/file', [\App\Http\Controllers\ServerWorkspaceController::class, 'file']);
-    Route::post('/server-workspace/upload', [\App\Http\Controllers\ServerWorkspaceController::class, 'upload']);
-    Route::post('/server-workspace/folder', [\App\Http\Controllers\ServerWorkspaceController::class, 'folder']);
-    Route::post('/server-workspace/rename', [\App\Http\Controllers\ServerWorkspaceController::class, 'rename']);
-    Route::post('/server-workspace/move', [\App\Http\Controllers\ServerWorkspaceController::class, 'move']);
-    Route::post('/server-workspace/trash', [\App\Http\Controllers\ServerWorkspaceController::class, 'trash']);
-    Route::post('/server-workspace/restore', [\App\Http\Controllers\ServerWorkspaceController::class, 'restore']);
     Route::get('/saved-views', [\App\Http\Controllers\SavedViewController::class, 'index']);
     Route::post('/saved-views', [\App\Http\Controllers\SavedViewController::class, 'store']);
     Route::delete('/saved-views/{id}', [\App\Http\Controllers\SavedViewController::class, 'destroy']);
@@ -212,6 +207,8 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::get('/projects/docket-import/sample', [\App\Http\Controllers\ProjectDocketImportController::class, 'sample']);
     Route::post('/projects/docket-import/preview', [\App\Http\Controllers\ProjectDocketImportController::class, 'preview'])->middleware('throttle:60,1,post-projects-docket-import-preview');
     Route::post('/projects/docket-import/import', [\App\Http\Controllers\ProjectDocketImportController::class, 'import'])->middleware('throttle:30,1,post-projects-docket-import-import');
+    Route::post('/projects/docket-import/reconcile/preview', [\App\Http\Controllers\DocketTrakReconcileController::class, 'preview'])->middleware('throttle:20,1,post-projects-docket-reconcile-preview');
+    Route::post('/projects/docket-import/reconcile/apply', [\App\Http\Controllers\DocketTrakReconcileController::class, 'apply'])->middleware('throttle:20,1,post-projects-docket-reconcile-apply');
 
 
     // Docketing engine — events, statutory deadlines, renewals
@@ -229,9 +226,59 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::patch('/docket/rules/{id}', [\App\Http\Controllers\DocketController::class, 'approveRule']);
     Route::post('/docket/rules/{id}/copy', [\App\Http\Controllers\DocketController::class, 'copyRule']);
     Route::post('/docket/rules/{id}/simulate', [\App\Http\Controllers\DocketController::class, 'simulateRule']);
+    // Rules & Workflows editor (super_admin, partner)
+    Route::get('/impersonation/users', [\App\Http\Controllers\ImpersonationController::class, 'search']);
+    Route::get('/rules-editor/rules/meta', [\App\Http\Controllers\DeadlineRuleController::class, 'meta']);
+    Route::get('/rules-editor/rules/builtin', [\App\Http\Controllers\DeadlineRuleController::class, 'builtin']);
+    Route::get('/rules-editor/rules', [\App\Http\Controllers\DeadlineRuleController::class, 'index']);
+    Route::post('/rules-editor/rules', [\App\Http\Controllers\DeadlineRuleController::class, 'store']);
+    Route::put('/rules-editor/rules/{id}', [\App\Http\Controllers\DeadlineRuleController::class, 'update']);
+    Route::delete('/rules-editor/rules/{id}', [\App\Http\Controllers\DeadlineRuleController::class, 'destroy']);
+    Route::get('/rules-editor/holidays', [\App\Http\Controllers\DeadlineRuleController::class, 'holidays']);
+    Route::post('/rules-editor/holidays', [\App\Http\Controllers\DeadlineRuleController::class, 'storeHoliday']);
+    Route::delete('/rules-editor/holidays/{id}', [\App\Http\Controllers\DeadlineRuleController::class, 'destroyHoliday']);
+    Route::get('/rules-editor/templates/meta', [\App\Http\Controllers\LifecycleTemplateController::class, 'meta']);
+    Route::get('/rules-editor/templates', [\App\Http\Controllers\LifecycleTemplateController::class, 'index']);
+    Route::post('/rules-editor/templates', [\App\Http\Controllers\LifecycleTemplateController::class, 'store']);
+    Route::put('/rules-editor/templates/{id}', [\App\Http\Controllers\LifecycleTemplateController::class, 'update']);
+    Route::delete('/rules-editor/templates/{id}', [\App\Http\Controllers\LifecycleTemplateController::class, 'destroy']);
+    Route::post('/rules-editor/templates/{id}/approve', [\App\Http\Controllers\LifecycleTemplateController::class, 'approve']);
+    Route::get('/rules-editor/templates/{id}/restage', [\App\Http\Controllers\LifecycleTemplateController::class, 'restagePreview']);
+    Route::post('/rules-editor/templates/{id}/restage', [\App\Http\Controllers\LifecycleTemplateController::class, 'restageApply']);
+    Route::post('/rules-editor/restage/revert', [\App\Http\Controllers\LifecycleTemplateController::class, 'restageRevert']);
+    Route::get('/rules-editor/calendars', [\App\Http\Controllers\RenewalCalendarController::class, 'index']);
+    Route::post('/rules-editor/calendars', [\App\Http\Controllers\RenewalCalendarController::class, 'store']);
+    Route::put('/rules-editor/calendars/{id}', [\App\Http\Controllers\RenewalCalendarController::class, 'update']);
+    Route::post('/rules-editor/calendars/{id}/approve', [\App\Http\Controllers\RenewalCalendarController::class, 'approve']);
+    Route::delete('/rules-editor/calendars/{id}', [\App\Http\Controllers\RenewalCalendarController::class, 'discard']);
+    Route::post('/rules-editor/calendars/{id}/simulate', [\App\Http\Controllers\RenewalCalendarController::class, 'simulate']);
+    Route::get('/rules-editor/calendars/{id}/preview', [\App\Http\Controllers\RenewalCalendarController::class, 'preview']);
+    Route::post('/rules-editor/calendars/{id}/regenerate', [\App\Http\Controllers\RenewalCalendarController::class, 'regenerate']);
+    // Stage list editor on a case (super_admin, partner)
+    Route::get('/projects/{project}/stage-list', [\App\Http\Controllers\StageListController::class, 'show']);
+    Route::put('/projects/{project}/stage-list', [\App\Http\Controllers\StageListController::class, 'update']);
+    Route::post('/projects/{project}/stage-list/undo', [\App\Http\Controllers\StageListController::class, 'undo']);
+    Route::get('/vocabulary', [\App\Http\Controllers\VocabularyController::class, 'index']);
+    Route::get('/rules-editor/statuses', [\App\Http\Controllers\CaseStatusController::class, 'index']);
+    Route::put('/rules-editor/statuses', [\App\Http\Controllers\CaseStatusController::class, 'update']);
+    Route::get('/lifecycle-node-codes', [\App\Http\Controllers\LifecycleNodeCodesController::class, 'show']);
+    Route::put('/lifecycle-node-codes', [\App\Http\Controllers\LifecycleNodeCodesController::class, 'update']);
+    Route::get('/rules-editor/transitions', [\App\Http\Controllers\ServiceTransitionController::class, 'index']);
+    Route::post('/rules-editor/transitions', [\App\Http\Controllers\ServiceTransitionController::class, 'store']);
+    Route::put('/rules-editor/transitions/{id}', [\App\Http\Controllers\ServiceTransitionController::class, 'update']);
+    Route::delete('/rules-editor/transitions/{id}', [\App\Http\Controllers\ServiceTransitionController::class, 'destroy']);
+    Route::get('/rules-editor/event-types', [\App\Http\Controllers\EventTypeController::class, 'index']);
+    Route::put('/rules-editor/event-types', [\App\Http\Controllers\EventTypeController::class, 'update']);
     Route::patch('/projects/{id}/docket/application', [\App\Http\Controllers\DocketController::class, 'updateApplication']);
     Route::post('/projects/{id}/docket/renewals', [\App\Http\Controllers\DocketController::class, 'storeRenewal']);
     Route::patch('/docket/renewals/{id}', [\App\Http\Controllers\DocketController::class, 'updateRenewal']);
+    Route::patch('/docket/renewals/{id}/due-date', [\App\Http\Controllers\DocketController::class, 'setRenewalDueDate']);
+    Route::post('/docket/renewals/{id}/unlock', [\App\Http\Controllers\DocketController::class, 'unlockRenewalDueDate']);
+    Route::post('/docket/renewals/{id}/paid', [\App\Http\Controllers\DocketController::class, 'markRenewalPaid']);
+    Route::post('/docket/renewals/{id}/unpaid', [\App\Http\Controllers\DocketController::class, 'markRenewalUnpaid']);
+    Route::post('/docket/renewals/{id}/decision', [\App\Http\Controllers\DocketController::class, 'recordRenewalDecision']);
+    Route::post('/renewals/bulk-paid', [\App\Http\Controllers\RenewalTrackingController::class, 'bulkPaid']);
+    Route::get('/renewals/export', [\App\Http\Controllers\RenewalTrackingController::class, 'export']);
     Route::get('/reminder-profile', [\App\Http\Controllers\ReminderProfileController::class, 'show']);
     Route::put('/reminder-profile', [\App\Http\Controllers\ReminderProfileController::class, 'update']);
     Route::post('/reminder-profile/preview', [\App\Http\Controllers\ReminderProfileController::class, 'preview']);
@@ -244,6 +291,8 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::post('/pending-payments/{id}/confirm', [\App\Http\Controllers\RenewalActionController::class, 'confirmReceipt']);
     Route::post('/pending-payments/{id}/status-note', [\App\Http\Controllers\RenewalActionController::class, 'postStatusNote']);
     // Settling an invoice from the portal (written back to Zoho Books).
+    Route::post('/pending-payments/payments/{paymentId}/reverse', [\App\Http\Controllers\SettlementController::class, 'reversePayment'])->whereNumber('paymentId');
+    Route::post('/pending-payments/mark-paid-bulk', [\App\Http\Controllers\SettlementController::class, 'markPaidBulk']);
     Route::post('/pending-payments/{id}/mark-paid', [\App\Http\Controllers\SettlementController::class, 'markPaid']);
     Route::post('/pending-payments/{id}/waiver', [\App\Http\Controllers\SettlementController::class, 'requestWaiver']);
     Route::post('/pending-payments/{id}/waiver/decision', [\App\Http\Controllers\SettlementController::class, 'decideWaiver']);
@@ -264,7 +313,8 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::post('/finance/costs/assign', [\App\Http\Controllers\MatterCostController::class, 'assign']);
     Route::get('/finance/time-cost-rates', [\App\Http\Controllers\MatterCostController::class, 'rates']);
     Route::put('/finance/time-cost-rates', [\App\Http\Controllers\MatterCostController::class, 'saveRates']);
-    Route::get('/finance/profitability', [\App\Http\Controllers\ProfitabilityController::class, 'index'])->middleware('throttle:60,1,get-finance-profitability');
+    Route::get('/finance/profitability/trends', [\App\Http\Controllers\ProfitabilityController::class, 'trends'])->middleware('throttle:60,1,get-finance-profitability-trends')->middleware('read.cache:60');
+    Route::get('/finance/profitability', [\App\Http\Controllers\ProfitabilityController::class, 'index'])->middleware('throttle:60,1,get-finance-profitability')->middleware('read.cache:60');
     // Collections: payment reminders (drafted daily, sent after approval), client pause, settings, follow-up history.
     Route::get('/collections/reminders', [\App\Http\Controllers\CollectionReminderController::class, 'index']);
     Route::put('/collections/reminders/{id}', [\App\Http\Controllers\CollectionReminderController::class, 'update'])->whereNumber('id');
@@ -305,7 +355,7 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::post('/projects/{id}/ipo-forms/form1/generate', [\App\Http\Controllers\Ipo\Form1Controller::class, 'generate'])->middleware('throttle:30,1,post-projects-id-ipo-forms-form1-generate');
     Route::post('/projects/{id}/ipo-forms/form2/generate', [\App\Http\Controllers\Ipo\Form2Controller::class, 'generate'])->middleware('throttle:30,1,post-projects-id-ipo-forms-form2-generate');
     Route::get('/projects/{id}/ipo-forms/filing', [\App\Http\Controllers\Ipo\FilingFormsController::class, 'show']);
-    Route::post('/projects/{id}/ipo-forms/{name}/generate', [\App\Http\Controllers\Ipo\FilingFormsController::class, 'generate'])->whereIn('name', ['form3', 'form5', 'form9', 'form18', 'form18a', 'form26', 'form28'])->middleware('throttle:30,1,post-projects-id-ipo-forms-filing-generate');
+    Route::post('/projects/{id}/ipo-forms/{name}/generate', [\App\Http\Controllers\Ipo\FilingFormsController::class, 'generate'])->whereIn('name', ['form3', 'form5', 'form9', 'form18', 'form18a', 'form26', 'form28', 'form4', 'form15'])->middleware('throttle:30,1,post-projects-id-ipo-forms-filing-generate');
     Route::put('/projects/{id}/ipo-forms/applicant', [\App\Http\Controllers\Ipo\FormPartyController::class, 'updateApplicant']);
 
     // Tasks & Time tracking
@@ -318,7 +368,7 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::post('/tasks/time-entries', [TaskController::class, 'addTimeEntry']);
 
     // Enterprise HRMS
-    Route::get('/hrms/stats', [HRMSController::class, 'stats']);
+    Route::get('/hrms/stats', [HRMSController::class, 'stats'])->middleware('read.cache:60');
     Route::get('/hrms/employees', [HRMSController::class, 'employees']);
     Route::get('/hrms/employees/workload', [HRMSController::class, 'employeeWorkload']);
     Route::post('/hrms/employees', [HRMSController::class, 'createEmployee']);
@@ -353,7 +403,7 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::get('/finance/zoho-export/status', [\App\Http\Controllers\ZohoExportController::class, 'status']);
     Route::post('/finance/zoho-export/preview', [\App\Http\Controllers\ZohoExportController::class, 'preview'])->middleware('throttle:zoho-export');
     Route::post('/finance/zoho-export/import', [\App\Http\Controllers\ZohoExportController::class, 'import'])->middleware('throttle:zoho-export');
-    Route::get('/financial/analytics', [FinancialController::class, 'analytics']);
+    Route::get('/financial/analytics', [FinancialController::class, 'analytics'])->middleware('read.cache:60');
     Route::get('/financial/invoices', [FinancialController::class, 'invoices']);
     Route::post('/financial/invoices', [FinancialController::class, 'createInvoice']);
     Route::post('/financial/invoices/batch', [FinancialController::class, 'batchUpdate']);
@@ -368,7 +418,7 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::post('/financial/payments', [FinancialController::class, 'recordPayment']);
 
     // Reports
-    Route::get('/reports/data', [ReportsController::class, 'getData']);
+    Route::get('/reports/data', [ReportsController::class, 'getData'])->middleware('read.cache:60');
     Route::post('/reports/generate', [ReportsController::class, 'generate']);
     Route::get('/reports/history', [ReportsController::class, 'history']);
     // Signed letterhead exports (PIN tries limited) and their verification.
@@ -379,8 +429,17 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::get('/reports/history/{id}', [ReportsController::class, 'showHistory']);
 
     // Patent Portfolio
-    Route::get('/patent-portfolio/stats', [PatentPortfolioController::class, 'stats']);
-    Route::get('/patent-portfolio/insights', [PatentPortfolioController::class, 'insights']);
+    Route::get('/patent-portfolio/stats', [PatentPortfolioController::class, 'stats'])->middleware('read.cache:60');
+    Route::get('/patent-portfolio/insights', [PatentPortfolioController::class, 'insights'])->middleware('read.cache:60');
+
+    // My IP Assets: granted-patent showcase and pending-patent progress (clients read, staff write the showcase)
+    Route::get('/ip-assets', [\App\Http\Controllers\IpAssetController::class, 'index']);
+    Route::get('/ip-assets/{project}', [\App\Http\Controllers\IpAssetController::class, 'show'])->whereNumber('project');
+    Route::put('/ip-assets/{project}', [\App\Http\Controllers\IpAssetController::class, 'update'])->whereNumber('project');
+    Route::delete('/ip-assets/{project}/figure', [\App\Http\Controllers\IpAssetController::class, 'removeFigure'])->whereNumber('project');
+    Route::post('/ip-assets/{project}/gallery', [\App\Http\Controllers\IpAssetController::class, 'addGallery'])->whereNumber('project')->middleware('throttle:20,1,post-ip-asset-gallery');
+    Route::delete('/ip-assets/{project}/gallery/{figure}', [\App\Http\Controllers\IpAssetController::class, 'deleteGallery'])->whereNumber('project')->whereNumber('figure');
+    Route::post('/ip-assets/{project}/figure', [\App\Http\Controllers\IpAssetController::class, 'uploadFigure'])->whereNumber('project')->middleware('throttle:20,1,post-ip-asset-figure');
 
     // My Portal (client_admin self-service user management)
     Route::get('/my-portal/users', [\App\Http\Controllers\MyPortalController::class, 'users']);
@@ -420,7 +479,7 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::get('/calendar/events', [ProjectTrackerController::class, 'calendarEvents']);
 
     // Analytics
-    Route::get('/analytics/tracker', [ProjectTrackerController::class, 'trackerAnalytics']);
+    Route::get('/analytics/tracker', [ProjectTrackerController::class, 'trackerAnalytics'])->middleware('read.cache:60');
 
     // Notifications
     Route::get('/notifications', [NotificationController::class, 'index']);
@@ -507,6 +566,19 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::post('/settings/codes/merge-preview',  [\App\Http\Controllers\SettingsController::class, 'previewCodeMerge']);
     Route::put('/settings/codes/merge',           [\App\Http\Controllers\SettingsController::class, 'executeCodeMerge']);
     Route::put('/settings/project-tabs',  [\App\Http\Controllers\SettingsController::class, 'updateProjectTabs']);
+    Route::post('/usd-billing/import/preview', [\App\Http\Controllers\UsdInvoiceImportController::class, 'preview'])->middleware('throttle:zoho-export');
+    Route::post('/usd-billing/import', [\App\Http\Controllers\UsdInvoiceImportController::class, 'import'])->middleware('throttle:zoho-export');
+    Route::get('/usd-billing/import/template', [\App\Http\Controllers\UsdInvoiceImportController::class, 'template']);
+    Route::get('/usd-billing/export', [\App\Http\Controllers\UsdInvoiceImportController::class, 'export'])->middleware('throttle:zoho-export');
+    Route::get('/finance/document-prefill', [\App\Http\Controllers\DocumentPrefillController::class, 'show']);
+    Route::get('/usd-billing/documents/{id}/pdf', [\App\Http\Controllers\UsdBillingController::class, 'pdf'])->whereNumber('id');
+    Route::post('/usd-billing/documents/{id}/send', [\App\Http\Controllers\UsdBillingController::class, 'send'])->whereNumber('id')->middleware('throttle:zoho-export');
+    Route::get('/usd-billing/documents/{id}/payments', [\App\Http\Controllers\UsdBillingController::class, 'payments'])->whereNumber('id');
+    Route::get('/usd-billing/context', [\App\Http\Controllers\UsdBillingController::class, 'context']);
+    Route::put('/usd-billing/payments/{paymentId}/firc', [\App\Http\Controllers\UsdBillingController::class, 'updateFirc'])->whereNumber('paymentId');
+    Route::post('/usd-billing/rate', [\App\Http\Controllers\UsdBillingController::class, 'storeRate']);
+    Route::put('/usd-billing/settings', [\App\Http\Controllers\UsdBillingController::class, 'updateSettings']);
+    Route::put('/settings/renewal-late-fees', [\App\Http\Controllers\SettingsController::class, 'updateRenewalLateFees']);
     Route::put('/settings/renewal-fee-rates', [\App\Http\Controllers\SettingsController::class, 'updateRenewalFeeRates']);
     Route::put('/settings/payroll', [\App\Http\Controllers\SettingsController::class, 'updatePayrollSettings']);
     Route::put('/settings/finance-access', [\App\Http\Controllers\SettingsController::class, 'updateFinanceAccess']);
@@ -524,11 +596,12 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::post('/integrations/google-calendar/disconnect',[GoogleCalendarController::class, 'disconnect']);
 
     // Compliance
-    Route::get('/compliance/stats', [\App\Http\Controllers\ComplianceController::class, 'stats']);
+    Route::get('/compliance/stats', [\App\Http\Controllers\ComplianceController::class, 'stats'])->middleware('read.cache:60');
     Route::get('/compliance', [\App\Http\Controllers\ComplianceController::class, 'index']);
     Route::post('/compliance', [\App\Http\Controllers\ComplianceController::class, 'store']);
     Route::put('/compliance/{id}', [\App\Http\Controllers\ComplianceController::class, 'update']);
     Route::post('/compliance/{id}/remind', [\App\Http\Controllers\ComplianceController::class, 'remind']);
+    Route::post('/compliance/{id}/verify', [\App\Http\Controllers\ComplianceController::class, 'verify']);
 
     // Reminders
     Route::get('/reminders', [\App\Http\Controllers\ReminderController::class, 'index']);
@@ -575,6 +648,11 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::post('/integrations/{slug}/toggle', [\App\Http\Controllers\IntegrationController::class, 'toggle']);
     Route::post('/integrations/{slug}/config', [\App\Http\Controllers\IntegrationController::class, 'saveConfig']);
     Route::post('/integrations/{slug}/test', [\App\Http\Controllers\IntegrationController::class, 'test'])->middleware('throttle:integration-test');
+    Route::get('/integrations/epo/proposals', [\App\Http\Controllers\EpoSyncController::class, 'index']);
+    Route::post('/integrations/epo/sync', [\App\Http\Controllers\EpoSyncController::class, 'sync'])->middleware('throttle:integration-test');
+    Route::get('/integrations/epo/sync-status', [\App\Http\Controllers\EpoSyncController::class, 'syncStatus']);
+    Route::post('/integrations/epo/proposals/{id}/approve', [\App\Http\Controllers\EpoSyncController::class, 'approve']);
+    Route::post('/integrations/epo/proposals/{id}/reject', [\App\Http\Controllers\EpoSyncController::class, 'reject']);
     Route::get('/integrations/{slug}/logs', [\App\Http\Controllers\WebhookController::class, 'logs']);
     Route::get('/integrations/zoho/all', [\App\Http\Controllers\ZohoBooksController::class, 'index']);
     Route::get('/integrations/zoho/opening-balances', [\App\Http\Controllers\ZohoBooksController::class, 'openingBalances']);
@@ -623,6 +701,41 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::get('/audit-logs', [AuditLogController::class, 'index']);
     Route::get('/audit-logs/zoho-monitoring', [AuditLogController::class, 'zohoMonitoring']);
     Route::get('/audit-logs/zoho-control-panel', [AuditLogController::class, 'zohoControlPanel']);
+
+    // Error Log (super admin only)
+    Route::middleware('can:manage-site')->group(function () {
+        Route::get('/ops-incidents', [\App\Http\Controllers\OpsIncidentController::class, 'index']);
+        Route::post('/ops-incidents/{id}/resolve', [\App\Http\Controllers\OpsIncidentController::class, 'resolve'])->whereNumber('id');
+    });
+
+    // Client messages drafted from the docket (staff only; clients never see drafts)
+    Route::middleware('can:view-client-tips')->group(function () {
+        Route::get('/client-tips', [\App\Http\Controllers\ClientTipController::class, 'index']);
+        Route::put('/client-tips/{id}', [\App\Http\Controllers\ClientTipController::class, 'update'])->whereNumber('id');
+        Route::post('/client-tips/{id}/approve', [\App\Http\Controllers\ClientTipController::class, 'approve'])->whereNumber('id');
+        Route::post('/client-tips/{id}/dismiss', [\App\Http\Controllers\ClientTipController::class, 'dismiss'])->whereNumber('id');
+    });
+
+    // Skills (own entry for all firm staff; team view, verification and import for managers and HR)
+    Route::middleware('can:use-skills')->group(function () {
+        Route::get('/skills', [\App\Http\Controllers\SkillController::class, 'catalog']);
+        Route::get('/skills/mine', [\App\Http\Controllers\SkillController::class, 'mine']);
+        Route::put('/skills/mine', [\App\Http\Controllers\SkillController::class, 'saveMine']);
+    });
+    Route::middleware('can:manage-skills')->group(function () {
+        Route::get('/skills/people', [\App\Http\Controllers\SkillController::class, 'people']);
+        Route::put('/skills/people/{type}/{id}', [\App\Http\Controllers\SkillController::class, 'setPerson'])->whereNumber('id');
+        Route::post('/skills/import', [\App\Http\Controllers\SkillController::class, 'import'])->middleware('throttle:10,1');
+    });
+
+    // Analytics read models (staff only)
+    Route::get('/analytics/collections-forecast', [\App\Http\Controllers\AnalyticsController::class, 'collectionsForecast']);
+    Route::middleware('can:view-client-intelligence')->group(function () {
+        Route::get('/analytics/capacity', [\App\Http\Controllers\AnalyticsController::class, 'capacity']);
+        Route::put('/analytics/capacity/people/{userId}', [\App\Http\Controllers\AnalyticsController::class, 'setCapacityHours'])->whereNumber('userId');
+        Route::get('/analytics/client-health', [\App\Http\Controllers\AnalyticsController::class, 'clientHealth']);
+        Route::get('/analytics/turnaround', [\App\Http\Controllers\AnalyticsController::class, 'turnaround']);
+    });
 
     // Recycle Bin
     Route::get('/recycle-bin', [\App\Http\Controllers\RecycleBinController::class, 'index']);

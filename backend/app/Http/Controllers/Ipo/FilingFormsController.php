@@ -38,6 +38,8 @@ class FilingFormsController extends Controller
             'application_number' => $number,
             'filing_date'        => $this->isoDate($project, $date),
             'title'              => $form['title'],
+            'grant_number'       => $project->patentApplication?->grant_number,
+            'grant_date'         => $project->patentApplication?->grant_date?->format('d/m/Y'),
             'is_pct'             => $input['application_type'] === 'pct_np',
             'pct'                => $input['pct'],
             'foreign_default'    => $this->foreignDefault($input),
@@ -45,7 +47,7 @@ class FilingFormsController extends Controller
             'foreign_applicant'  => $this->foreignApplicant($form),
             'agents'             => array_map(fn (array $a) => Form1DataBuilder::signatory($a), $form['agents']),
             'summary'            => $this->summary($form),
-            'missing'            => collect(FilingFormsRenderer::FORMS)->mapWithKeys(fn (string $name) => [$name => $this->missing($name, $form, $number, $date)])->all(),
+            'missing'            => collect(FilingFormsRenderer::FORMS)->filter(fn (string $name) => $project->isRenewal() === in_array($name, FilingFormsRenderer::RENEWAL_FORMS, true))->mapWithKeys(fn (string $name) => [$name => $this->missing($name, $form, $number, $date)])->all(),
         ]);
     }
 
@@ -54,6 +56,8 @@ class FilingFormsController extends Controller
         abort_unless(in_array($name, FilingFormsRenderer::FORMS, true), 404);
         $project = Project::with(['client', 'patentApplication'])->findOrFail($id);
         $this->authorize('prepareIpoForms', $project);
+        // A renewal matter is offered Forms 4 and 15 only; every other matter is not offered them.
+        abort_unless($project->isRenewal() === in_array($name, FilingFormsRenderer::RENEWAL_FORMS, true), 404);
         $options = $request->validate([
             'application_number'     => 'nullable|string|max:100',
             'filing_date'            => 'nullable|date',
@@ -81,6 +85,12 @@ class FilingFormsController extends Controller
             'patent_number'          => 'nullable|string|max:100',
             'foreign_entity'         => 'nullable|boolean',
             'proof'                  => 'nullable|string|max:500',
+            'months'                 => 'nullable|integer|min:1|max:6',                       // Form 4
+            'provision'              => 'nullable|string|max:100',                           // Form 4
+            'reasons'                => 'nullable|string|max:3000',                          // Forms 4 and 15
+            'grant_date'             => 'nullable|string|max:20',                            // Form 15
+            'renewal_year'           => 'nullable|string|max:20',                            // Form 15
+            'due_on'                 => 'nullable|string|max:30',                            // Form 15
         ]);
 
         $input = $this->builder->input($project);
@@ -105,6 +115,12 @@ class FilingFormsController extends Controller
             if (! array_key_exists('foreign_entity', $options)) {
                 $ctx['foreign_entity'] = $this->foreignApplicant($form);
             }
+        }
+        if (in_array($name, ['form4', 'form15'], true) && blank($options['patent_number'] ?? null)) {
+            $ctx['patent_number'] = $project->patentApplication?->grant_number ?: $number;
+        }
+        if ($name === 'form15') {
+            $ctx['grant_date'] ??= $project->patentApplication?->grant_date?->format('d/m/Y');
         }
         if ($name === 'form18a' && blank($options['variant'] ?? null)) {
             $ctx['variant'] = $input['application_type'] === 'pct_np' ? 'pct' : 'examine';

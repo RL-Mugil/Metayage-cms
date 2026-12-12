@@ -4,7 +4,7 @@ import {
   Activity, ArrowLeft, BriefcaseBusiness, CalendarClock, CheckCircle2,
   CircleDollarSign, Clock3, Eye, FileText, GitBranch, History, ListChecks,
   MessageSquare, Plus, Trash2, Download, Upload, Loader2, Pencil, FileSignature,
-  Scale, ShieldCheck, Users, RefreshCw,
+  Scale, ShieldCheck, Users, RefreshCw, Sparkles,
 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -18,7 +18,10 @@ import { FormsWorkspace } from "@/components/ipo/forms-workspace"
 import { TrademarkMarkPanel } from "@/components/trademark-details-fields"
 import { isTrademarkCode } from "@/types/trademark"
 import { api } from "@/lib/api-client"
-import { CaseInsightsPanel } from "@/components/case/case-insights-panel"
+import { RenewalTrackingPanel } from "@/components/case/renewal-tracking-panel"
+import { RenewalDeadlinesPanel } from "@/components/case/renewal-deadlines-panel"
+import { ShowcaseEditor } from "@/components/case/showcase-editor"
+import { useVocabulary } from "@/lib/vocabulary"
 import type {
   MatterWorkspace as WorkspaceData,
   WorkspaceDeadline,
@@ -26,7 +29,7 @@ import type {
   WorkspaceTimelineItem,
 } from "@/types/matter-workspace"
 
-type WorkspaceTab = "overview" | "lifecycle" | "deadlines" | "family" | "documents" | "forms" | "discussion" | "tasks" | "costs" | "audit"
+type WorkspaceTab = "overview" | "lifecycle" | "deadlines" | "family" | "documents" | "forms" | "discussion" | "tasks" | "showcase" | "costs" | "audit"
 
 interface MatterWorkspaceProps {
   data: WorkspaceData
@@ -46,6 +49,7 @@ const TAB_DEFS: Array<{ id: WorkspaceTab; label: string; icon: typeof Activity }
   { id: "forms", label: "Indian Patent Forms", icon: FileSignature },
   { id: "discussion", label: "Discussion", icon: MessageSquare },
   { id: "tasks", label: "Tasks", icon: ListChecks },
+  { id: "showcase", label: "Client showcase", icon: Sparkles },
   { id: "costs", label: "Costs", icon: CircleDollarSign },
   { id: "audit", label: "Audit", icon: ShieldCheck },
 ]
@@ -84,6 +88,7 @@ export function MatterWorkspace({ data, projectId, tab, onTabChange, onReload }:
     if (id === "costs") return data.capabilities.can_view_financials
     if (id === "audit") return data.capabilities.can_view_audit
     if (id === "forms") return canPrepareForms
+    if (id === "showcase") return !!data.capabilities.can_update && !isTrademarkOrCopyright
     return true
   })
   const completedStages = data.stages.filter((stage) => stage.status === "Completed").length
@@ -108,7 +113,7 @@ export function MatterWorkspace({ data, projectId, tab, onTabChange, onReload }:
         <div className="px-4 pt-3 pb-2 sm:px-6 lg:px-8">
           <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
             <div className="flex min-w-0 gap-3">
-              <Link href="/projects" title="Back to projects" className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border text-muted-foreground hover:bg-muted hover:text-foreground">
+              <Link href={isRenewalProject ? "/renewals" : "/projects"} title={isRenewalProject ? "Back to renewals" : "Back to projects"} className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border text-muted-foreground hover:bg-muted hover:text-foreground">
                 <ArrowLeft className="h-4 w-4" />
               </Link>
               <div className="min-w-0">
@@ -134,11 +139,11 @@ export function MatterWorkspace({ data, projectId, tab, onTabChange, onReload }:
         </div>
 
         <div className="no-scrollbar overflow-x-auto px-4 pb-2 sm:px-6 lg:px-8">
-          <nav className="flex min-w-max gap-1 rounded-full border border-border/70 bg-muted/40 p-0.5 w-fit" aria-label="Matter workspace sections">
+          <nav className="flex w-fit max-w-full flex-wrap gap-1 rounded-2xl border border-border/70 bg-muted/40 p-0.5" aria-label="Matter workspace sections">
             {visibleTabs.map(({ id, label, icon: Icon }) => (
               <button key={id} onClick={() => { if (id === "discussion") setChatSeen(true); onTabChange(id) }} className={`flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-all ${tab === id ? "bg-background text-foreground shadow-3d ring-1 ring-gold/40" : "text-muted-foreground hover:text-foreground"}`}>
                 <Icon className="h-3.5 w-3.5" />{label}
-                {id === "deadlines" && summary.overdue > 0 && <span className="rounded bg-destructive px-1.5 py-0.5 text-[10px] text-destructive-foreground">{summary.overdue}</span>}
+                {id === "deadlines" && (isRenewalProject && data.renewal ? data.renewal.overdue : summary.overdue) > 0 && <span className="rounded bg-destructive px-1.5 py-0.5 text-[10px] text-destructive-foreground">{isRenewalProject && data.renewal ? data.renewal.overdue : summary.overdue}</span>}
                 {id === "discussion" && chatUnread > 0 && <span className="rounded-full bg-gold px-1.5 py-0.5 text-[10px] font-semibold text-black">{chatUnread}</span>}
               </button>
             ))}
@@ -149,17 +154,21 @@ export function MatterWorkspace({ data, projectId, tab, onTabChange, onReload }:
       <main className="px-4 py-5 sm:px-6 lg:px-8">
         {tab === "overview" && (
           <div className="space-y-6">
-            <CaseInsightsPanel projectId={Number(projectId)} onOpenDocuments={() => onTabChange("documents")} />
+            {isRenewalProject && data.renewal && <RenewalTrackingPanel renewal={data.renewal} />}
             <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-              {[
-                isRenewalProject
-                  ? { label: "Renewal progress", value: `${renewalsPaid} of ${renewalsTotal} years paid`, icon: RefreshCw }
-                  : { label: "Current stage", value: data.stages.find((stage) => stage.status === "In Progress")?.stage_name || "Not started", icon: GitBranch },
+              {(isRenewalProject && data.renewal ? [
+                { label: "Renewal progress", value: `${data.renewal.paid} of ${data.renewal.total || renewalsTotal} years paid`, icon: RefreshCw },
+                { label: "Next renewal due", value: data.renewal.next ? `${formatDate(data.renewal.next.due_date)}` : "None scheduled", icon: CalendarClock, alert: !!data.renewal.next && (data.renewal.next.days ?? 0) < 0 },
+                { label: "Overdue renewals", value: String(data.renewal.overdue), icon: Clock3, alert: data.renewal.overdue > 0 },
+                { label: "Est. next fee", value: data.renewal.next?.estimate ? formatMoney(data.renewal.next.estimate.amount, data.renewal.next.estimate.currency) : "Not on rate card", icon: ShieldCheck },
+                { label: "Patent term ends", value: formatDate(data.renewal.patent_expires_on), icon: CheckCircle2 },
+              ] : [
+                { label: "Current stage", value: data.stages.find((stage) => stage.status === "In Progress")?.stage_name || "Not started", icon: GitBranch },
                 { label: "Nearest deadline", value: formatDate(summary.nearest_due_date), icon: CalendarClock },
                 { label: "Overdue", value: String(summary.overdue), icon: Clock3, alert: summary.overdue > 0 },
                 { label: "Unreviewed", value: String(summary.unreviewed), icon: ShieldCheck, alert: summary.unreviewed > 0 },
                 { label: "Lifecycle progress", value: `${progress}%`, icon: CheckCircle2 },
-              ].map(({ label, value, icon: Icon, alert }) => (
+              ]).map(({ label, value, icon: Icon, alert }) => (
                 <div key={label} className={`glass rounded-2xl p-4 transition-transform hover:-translate-y-0.5 ${alert ? "ring-1 ring-destructive/40" : ""}`}>
                   <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground"><span>{label}</span><Icon className="h-4 w-4" /></div>
                   <p className={`mt-3 text-lg font-semibold ${alert ? "text-destructive" : "text-foreground"}`}>{value}</p>
@@ -169,7 +178,7 @@ export function MatterWorkspace({ data, projectId, tab, onTabChange, onReload }:
 
             <TrademarkMarkPanel projectId={projectId} serviceCode={project.service_code} />
 
-            {application && (
+            {application && !isRenewalProject && (
               <section>
                 <IpoStatusPanel
                   projectId={projectId}
@@ -222,7 +231,7 @@ export function MatterWorkspace({ data, projectId, tab, onTabChange, onReload }:
               </div>
             </section>
 
-            <section><InventorsPanel projectId={projectId} canManage={data.capabilities.can_update} /></section>
+            {!isRenewalProject && <section><InventorsPanel projectId={projectId} canManage={data.capabilities.can_update} /></section>}
 
             {project.notes && <section><h2 className="mb-2 text-sm font-semibold">Matter notes</h2><p className="whitespace-pre-wrap rounded-md border border-border bg-muted/20 p-4 text-sm leading-6 text-muted-foreground">{project.notes}</p></section>}
           </div>
@@ -233,7 +242,11 @@ export function MatterWorkspace({ data, projectId, tab, onTabChange, onReload }:
             title={data.lifecycle_template ? `${data.lifecycle_template.name} · version ${data.lifecycle_template.version} · reviewer ${data.docket_reviewer?.name || "Unassigned"}` : undefined} />
         )}
 
-        {tab === "deadlines" && (
+        {tab === "deadlines" && isRenewalProject && data.renewal && (
+          <RenewalDeadlinesPanel projectId={projectId} renewal={data.renewal} canManage={!!data.capabilities.can_manage_docket} onChanged={() => onReload ? onReload() : window.location.reload()} />
+        )}
+
+        {tab === "deadlines" && !(isRenewalProject && data.renewal) && (
           <section className="space-y-5">
             <div className="grid gap-px overflow-hidden rounded-md border border-border bg-border sm:grid-cols-5">
               {[["Overdue", summary.overdue], ["Next 7 days", summary.next_7_days], ["Next 30 days", summary.next_30_days], ["Next 90 days", summary.next_90_days], ["Unreviewed", summary.unreviewed]].map(([label, value]) => <div key={label} className="bg-background p-3"><p className="text-[11px] text-muted-foreground">{label}</p><p className={`mt-1 text-xl font-semibold ${label === "Overdue" && Number(value) > 0 ? "text-destructive" : ""}`}>{value}</p></div>)}
@@ -251,7 +264,11 @@ export function MatterWorkspace({ data, projectId, tab, onTabChange, onReload }:
           <DocumentsWorkspace initial={data.documents} projectId={projectId} canDelete={data.capabilities.can_update} />
         )}
 
-        {tab === "forms" && canPrepareForms && <FormsWorkspace projectId={projectId} serviceCode={project.service_code} />}
+        {tab === "forms" && canPrepareForms && <FormsWorkspace projectId={projectId} serviceCode={project.service_code}
+          renewal={isRenewalProject ? {
+            due_date: data.renewal?.next?.due_date ?? null, days: data.renewal?.next?.days ?? null, label: data.renewal?.next?.label ?? null,
+            extension_ends_on: data.renewal?.next?.late?.extension_ends_on ?? null, ceased: !!data.renewal?.next?.late?.ceased,
+          } : undefined} />}
 
         {tab === "discussion" && (
           <ProjectChat projectId={projectId} />
@@ -260,6 +277,8 @@ export function MatterWorkspace({ data, projectId, tab, onTabChange, onReload }:
         {tab === "tasks" && (
           <section><div className="mb-4"><h2 className="text-base font-semibold">Matter tasks</h2><p className="mt-1 text-sm text-muted-foreground">Operational work assigned within this matter.</p></div>{data.tasks.length === 0 ? <EmptyState icon={ListChecks} title="No matter tasks" body="Tasks created for this matter will appear here." /> : <div className="overflow-x-auto rounded-md border border-border"><table className="w-full min-w-[700px] text-sm"><thead className="bg-muted/40 text-left text-xs text-muted-foreground"><tr><th className="p-3">Task</th><th className="p-3">Assignee</th><th className="p-3">Priority</th><th className="p-3">Due</th><th className="p-3">Hours</th><th className="p-3">Status</th></tr></thead><tbody>{data.tasks.map((task) => <tr key={task.id} className="border-t border-border"><td className="p-3 font-medium">{task.title}</td><td className="p-3">{task.assignee?.name || "Unassigned"}</td><td className="p-3">{task.priority}</td><td className="p-3">{formatDate(task.due_date)}</td><td className="p-3 font-mono">{task.actual_hours || 0} / {task.estimated_hours || 0}</td><td className="p-3"><Badge variant="outline">{task.status}</Badge></td></tr>)}</tbody></table></div>}</section>
         )}
+
+        {tab === "showcase" && <ShowcaseEditor projectId={projectId} />}
 
         {tab === "costs" && data.financials && (
           <section className="space-y-6">
@@ -281,6 +300,9 @@ function FamilyWorkspace({ data, projectId }: { data: WorkspaceData; projectId: 
   const [open, setOpen] = useState(false)
   const currentOffice = data.project.patent_office_code?.toUpperCase() ?? "IN"
   const [office, setOffice] = useState(currentOffice)
+  const vocab = useVocabulary()
+  // Offices a branch can be opened at: the ones kept in Settings → Codes, plus the standard four while that list loads.
+  const officeOptions = vocab.offices.length > 0 ? vocab.offices : [{ code: "IN", label: "India" }, { code: "WO", label: "PCT" }, { code: "US", label: "USPTO" }, { code: "EP", label: "EPO" }]
   const [service, setService] = useState("")
   const [applicationNumber, setApplicationNumber] = useState("")
   const [saving, setSaving] = useState(false)
@@ -333,7 +355,7 @@ function FamilyWorkspace({ data, projectId }: { data: WorkspaceData; projectId: 
       {data.family && data.capabilities.can_update && <Button size="sm" onClick={() => setOpen((value) => !value)}><GitBranch className="mr-2 h-4 w-4" />New branch</Button>}
     </div>
     {open && <div className="grid gap-3 rounded-md border border-border bg-muted/20 p-4 sm:grid-cols-[140px_180px_minmax(180px,1fr)_auto] sm:items-end">
-      <label className="text-xs text-muted-foreground">Office<select value={office} onChange={(event) => { setOffice(event.target.value); setService(""); setError(null) }} className="mt-1 h-9 w-full rounded-md border border-border bg-background px-2 text-sm text-foreground"><option value="IN">IN - India</option><option value="WO">WO - PCT</option><option value="US">US - USPTO</option><option value="EP">EP - EPO</option></select></label>
+      <label className="text-xs text-muted-foreground">Office<select value={office} onChange={(event) => { setOffice(event.target.value); setService(""); setError(null) }} className="mt-1 h-9 w-full rounded-md border border-border bg-background px-2 text-sm text-foreground">{officeOptions.map((o) => <option key={o.code} value={o.code}>{o.code} - {o.label.replace(/^[A-Z0-9]{2,4}s*[–-]s*/, "")}</option>)}</select></label>
       {sameOffice ? <label className="text-xs text-muted-foreground">Next service<select value={service} onChange={(event) => setService(event.target.value)} className="mt-1 h-9 w-full rounded-md border border-border bg-background px-2 font-mono text-sm text-foreground"><option value="">Select permitted service</option>{data.allowed_transitions.map((transition) => <option key={transition.id} value={transition.to_service_code} disabled={!transition.eligible}>{transition.to_service_code} - {transition.eligible ? "Available" : "Blocked"}</option>)}</select></label> : <label className="text-xs text-muted-foreground">Service code<input value={service} maxLength={5} onChange={(event) => setService(event.target.value.toUpperCase())} className="mt-1 h-9 w-full rounded-md border border-border bg-background px-2 font-mono text-sm text-foreground" /></label>}
       <label className="text-xs text-muted-foreground">Application number<input value={applicationNumber} onChange={(event) => setApplicationNumber(event.target.value)} className="mt-1 h-9 w-full rounded-md border border-border bg-background px-2 text-sm text-foreground" placeholder="Optional" /></label>
       <Button size="sm" disabled={saving || !branchAllowed} onClick={createBranch}>{saving ? "Creating..." : "Create"}</Button>
@@ -347,7 +369,7 @@ function FamilyWorkspace({ data, projectId }: { data: WorkspaceData; projectId: 
           <div key={office} className="overflow-hidden rounded-md border border-border">
             <div className="flex items-center justify-between bg-muted/40 px-3 py-2">
               <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                {office} — {jurisdictionNames[office] ?? "Other jurisdiction"}
+                {office} — {jurisdictionNames[office] ?? officeOptions.find((o) => o.code === office)?.label ?? "Other jurisdiction"}
               </h3>
               <span className="text-[11px] text-muted-foreground">{groupedByOffice[office].length} engagement{groupedByOffice[office].length === 1 ? "" : "s"}</span>
             </div>

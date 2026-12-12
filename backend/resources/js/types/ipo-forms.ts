@@ -137,7 +137,7 @@ export interface IpoSettings {
 }
 
 /** The shorter filing forms generated from the case's saved Form 1 details. */
-export type FilingFormName = "form3" | "form5" | "form9" | "form18" | "form18a" | "form26" | "form28"
+export type FilingFormName = "form3" | "form5" | "form9" | "form18" | "form18a" | "form26" | "form28" | "form4" | "form15"
 
 export type FilingEntity = "small_entity" | "startup" | "educational_institution"
 
@@ -165,6 +165,9 @@ export interface FilingPrefill {
   /** ISO date (yyyy-mm-dd) for the date input. */
   filing_date: string | null
   title: string | null
+  /** Form 15: the patent number and grant date (dd/mm/yyyy) from the case's application. */
+  grant_number?: string | null
+  grant_date?: string | null
   is_pct: boolean
   pct: { application_number: string | null; filing_date: string | null }
   /** Form 3: the convention (priority) applications saved in Form 1. */
@@ -206,4 +209,12 @@ export interface FilingOptions {
   patent_number?: string | null
   foreign_entity?: boolean
   proof?: string | null
+  /** Form 4 (renewal extension, rule 80(1A)) */
+  months?: number | null
+  provision?: string | null
+  reasons?: string | null
+  /** Form 15 (restoration, section 60) */
+  grant_date?: string | null
+  renewal_year?: string | null
+  due_on?: string | null
 }

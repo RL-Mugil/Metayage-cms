@@ -174,9 +174,18 @@ class RenewalActionController extends Controller
             $profFee = $totals['professional_fee'];
             $currency = $totals['currency'];
 
+            // A foreign (Y) client is always billed in USD as an export of services: no GST, the forex line, the frozen rate.
+            $export = null;
+            if ($client->isForeign()) {
+                $export = \App\Support\UsdBilling::renewalDocument($govtFee, $profFee, $currency);
+                if (! $export) {
+                    throw \Illuminate\Validation\ValidationException::withMessages(['years' => "This renewal is priced in {$currency}; staff will raise the USD document for you."]);
+                }
+            }
+
             // Quote-first billing: the client's approval raises a proforma; the tax invoice follows payment.
             $docType = \App\Services\QuoteFirst::applies($client->id) ? 'quote' : 'invoice';
-            $invoice = PatentInvoiceIn::create([
+            $invoice = PatentInvoiceIn::create(($export ?? []) + [
                 'type'                 => $docType,
                 'status'               => 'Sent',
                 'payment_status'       => 'Pending',
@@ -279,8 +288,22 @@ class RenewalActionController extends Controller
         $totals = $this->renewalTotals((string) ($project?->patent_office_code ?: $application->jurisdiction), $client->fee_entity_tier, collect([$renewal->renewal_year]));
         $docketForUin = $project?->docket_number ?? $application->application_number ?? "APP{$application->id}";
 
-        return DB::transaction(function () use ($application, $project, $client, $renewal, $totals, $docketForUin, $status) {
-            $quote = PatentInvoiceIn::create([
+        // A foreign (Y) client's estimate is in USD, zero-rated, with the forex line and today's frozen rate. If that cannot be
+        // priced (no rate on file, or a fee card in another currency) no estimate is raised and staff handle it.
+        $export = null;
+        if ($client->isForeign()) {
+            try {
+                $export = \App\Support\UsdBilling::renewalDocument((float) $totals['government_fee'], (float) $totals['professional_fee'], (string) $totals['currency']);
+            } catch (\Symfony\Component\HttpKernel\Exception\HttpException) {
+                $export = null;
+            }
+            if (! $export) {
+                return null;
+            }
+        }
+
+        return DB::transaction(function () use ($application, $project, $client, $renewal, $totals, $docketForUin, $status, $export) {
+            $quote = PatentInvoiceIn::create(($export ?? []) + [
                 'type'                 => 'quote',
                 'status'               => $status,
                 'payment_status'       => 'Pending',
@@ -410,7 +433,6 @@ class RenewalActionController extends Controller
         DB::transaction(function () use ($invoice, $user) {
             $confirmedAt = now();
             $invoice->update(['payment_status' => 'Confirmed', 'payment_confirmed_at' => $confirmedAt]);
-            $invoice->renewalSchedules()->update(['status' => 'Paid', 'paid_at' => $confirmedAt]);
 
             // The receipt is a register payment, so the ledger, collections and quote-first rule see it.
             $rate = (float) ($invoice->exchange_rate ?? 1) ?: 1.0;
@@ -423,6 +445,14 @@ class RenewalActionController extends Controller
                 $invoice->update(['balance_due' => 0]);
             }
             \App\Services\ClientLedgerSync::queue((int) $invoice->client_id);
+
+            // Each covered year is recorded paid through the shared service: payment fields, docket event,
+            // renewal stages, audit entry and the dashboard cache, the same as a staff-recorded payment.
+            $schedules = app(\App\Services\RenewalScheduleService::class);
+            foreach ($invoice->renewalSchedules()->where('status', 'Unpaid')->get() as $schedule) {
+                $schedules->markPaid($schedule, ['paid_date' => $confirmedAt->toDateString(), 'reference' => 'Invoice '.$invoice->invoice_uin],
+                    $user, request()->ip(), request()->userAgent());
+            }
 
             AuditLog::create([
                 'user_id' => $user->id, 'action' => 'renewal_payment_confirmed',
@@ -528,6 +558,17 @@ class RenewalActionController extends Controller
                 ->orWhere('docket_number', 'ilike', $like)->orWhere('invention_title', 'ilike', $like)
                 ->orWhereHas('client', fn ($c) => $c->where('client_code', 'ilike', $like)->orWhere('company_name', 'ilike', $like)->orWhere('legal_name', 'ilike', $like)));
         }
+        // INR and USD accounts are gated apart: totals, counts, ageing and the list all follow the chosen group. A client login only
+        // ever sees its own currency (a foreign client is billed in USD).
+        $group = $request->get('currency_group');
+        if ($user->isClientRole()) {
+            $group = ($client->billing_currency ?? 'INR') === 'USD' ? 'usd' : 'inr';
+        }
+        if (in_array($group, ['usd', 'inr'], true)) {
+            $group === 'usd'
+                ? $query->whereNotNull('patent_invoices_in.currency')->where('patent_invoices_in.currency', '!=', 'INR')
+                : $query->where(fn ($w) => $w->where('patent_invoices_in.currency', 'INR')->orWhereNull('patent_invoices_in.currency'));
+        }
         if ($request->boolean('overdue')) {
             $query->whereRaw("{$dueExpr} < ?", [now()->toDateString()]);
         }
@@ -590,9 +631,11 @@ class RenewalActionController extends Controller
         $docCounts = ['invoices' => (clone $query)->where('patent_invoices_in.type', '!=', 'quote')->count(),
             'quotes' => (clone $query)->where('patent_invoices_in.type', 'quote')->count()];
         // Ageing for the 3D chart: buckets × (invoices, quotes), INR.
-        $ageing = $this->pendingAgeing(clone $query, $dueExpr, $balanceSql);
+        $ageing = $this->pendingAgeing(clone $query, $dueExpr, $balanceSql, $group === 'usd');
         $staff = ! $user->isClientRole();
-        $scoped = fn () => PatentInvoiceIn::query()->when($staff, fn ($q) => \App\Support\DataAccess::scopeFinance($q, $user));
+        $scoped = fn () => PatentInvoiceIn::query()->when($staff, fn ($q) => \App\Support\DataAccess::scopeFinance($q, $user))
+            ->when($group === 'usd', fn ($q) => $q->whereNotNull('patent_invoices_in.currency')->where('patent_invoices_in.currency', '!=', 'INR'))
+            ->when($group === 'inr', fn ($q) => $q->where(fn ($w) => $w->where('patent_invoices_in.currency', 'INR')->orWhereNull('patent_invoices_in.currency')));
 
         // Most overdue first, then the newest.
         $page = $query->orderByRaw("{$dueExpr} ASC NULLS LAST")->orderByDesc('invoice_date')->orderByDesc('id')
@@ -642,6 +685,7 @@ class RenewalActionController extends Controller
             'pending_totals' => $totals,
             'pending_count' => $page->total(),
             'doc' => $doc,
+            'currency_group' => in_array($group, ['usd', 'inr'], true) ? $group : null,
             'totals_by_doc' => ['invoices' => $invoiceTotals, 'quotes' => $quoteTotals],
             'doc_counts' => $docCounts,
             'ageing' => $ageing,
@@ -651,7 +695,7 @@ class RenewalActionController extends Controller
             'waivers_pending' => $staff ? $scoped()->where('settlement', 'waiver_requested')->count() : 0,
             'writeback_pending' => $staff ? $scoped()->whereIn('zoho_writeback', ['pending', 'failed'])->count() : 0,
             'waived_this_year' => $staff ? round((float) $scoped()->where('waived_amount', '>', 0)->whereYear('settled_at', now()->year)
-                ->sum(\Illuminate\Support\Facades\DB::raw('waived_amount * COALESCE(NULLIF(exchange_rate, 0), 1)')), 2) : 0,
+                ->sum(\Illuminate\Support\Facades\DB::raw($group === 'usd' ? 'waived_amount' : 'waived_amount * COALESCE(NULLIF(exchange_rate, 0), 1)')), 2) : 0,
             'clients' => $staff ? Client::whereIn('id', $scoped()->whereNotNull('client_id')->where('type', 'invoice')->whereNotIn('status', ['Draft', 'Cancelled'])
                 ->where('payment_status', '!=', 'Confirmed')->where(fn ($q) => $q->whereNull('balance_due')->orWhere('balance_due', '>', 0))->select('client_id'))
                 ->orderBy('legal_name')->get(['id', 'legal_name', 'company_name', 'client_code'])
@@ -669,13 +713,18 @@ class RenewalActionController extends Controller
      *
      * @return array<int, array{band: string, invoices: float, quotes: float}>
      */
-    private function pendingAgeing($query, string $dueExpr, string $balanceSql): array
+    private function pendingAgeing($query, string $dueExpr, string $balanceSql, bool $native = false): array
     {
+        $rate = $native ? '1' : 'COALESCE(NULLIF(exchange_rate, 0), 1)';
+        // Native ageing is shown in dollars only: other currencies are not added into it.
+        if ($native) {
+            $query->where('patent_invoices_in.currency', 'USD');
+        }
         $today = now()->toDateString();
         $rows = $query->setEagerLoads([])->reorder()->selectRaw("CASE WHEN {$dueExpr} IS NULL OR {$dueExpr} >= ? THEN 'not_due'
                 WHEN {$dueExpr} >= ? THEN '1_30' WHEN {$dueExpr} >= ? THEN '31_60' WHEN {$dueExpr} >= ? THEN '61_90' ELSE '90_plus' END AS band,
                 CASE WHEN patent_invoices_in.type = 'quote' THEN 'quotes' ELSE 'invoices' END AS doc,
-                COALESCE(SUM({$balanceSql} * COALESCE(NULLIF(exchange_rate, 0), 1)), 0) AS amount",
+                COALESCE(SUM({$balanceSql} * {$rate}), 0) AS amount",
             [$today, now()->subDays(30)->toDateString(), now()->subDays(60)->toDateString(), now()->subDays(90)->toDateString()])
             ->groupBy('band', 'doc')->get();
         $out = [];
