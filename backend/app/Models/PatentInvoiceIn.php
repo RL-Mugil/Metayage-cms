@@ -33,6 +33,8 @@ class PatentInvoiceIn extends Model
         'supply_type', 'rate_date', 'rate_source', 'rate_overridden', 'rate_override_reason', 'forex_charge_pct', 'forex_charge_amount',
         'lut_number', 'lut_date', 'place_of_supply', 'sac_code',
         'import_hash',
+        // InvoiceTrakUSD form fields
+        'entered_by_id', 'client_manager_id', 'circle', 'payment_terms', 'payment_days', 'service_code_2', 'service_code_3',
         'settlement', 'waived_amount', 'waiver_requested_amount', 'waiver_requested_by_id', 'waiver_requested_at', 'waiver_reason', 'settled_by_id', 'settled_at', 'zoho_writeback', 'zoho_writeback_error',
     ];
 
@@ -125,6 +127,30 @@ class PatentInvoiceIn extends Model
     public function client(): BelongsTo
     {
         return $this->belongsTo(Client::class);
+    }
+
+    public function enteredBy()
+    {
+        return $this->belongsTo(User::class, 'entered_by_id');
+    }
+
+    public function clientManager()
+    {
+        return $this->belongsTo(User::class, 'client_manager_id');
+    }
+
+    /** The due date a payment-terms choice gives: on sight and advance are due on the document date; a number of days adds to it. */
+    public static function dueDateFor(?string $date, ?string $terms, $days): ?string
+    {
+        if (! $date) {
+            return null;
+        }
+        $d = \Carbon\Carbon::parse($date);
+        if ($days === null || $days === '' ) {
+            $days = preg_match('/(\d+)\s*days?/i', (string) $terms, $m) ? (int) $m[1] : 0;
+        }
+
+        return $d->addDays((int) $days)->toDateString();
     }
 
     public function createdBy(): BelongsTo

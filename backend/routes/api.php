@@ -570,7 +570,7 @@ Route::middleware(['auth:sanctum', 'firm.context', 'throttle:120,1'])->group(fun
     Route::post('/usd-billing/import', [\App\Http\Controllers\UsdInvoiceImportController::class, 'import'])->middleware('throttle:zoho-export');
     Route::get('/usd-billing/import/template', [\App\Http\Controllers\UsdInvoiceImportController::class, 'template']);
     Route::get('/usd-billing/export', [\App\Http\Controllers\UsdInvoiceImportController::class, 'export'])->middleware('throttle:zoho-export');
-    Route::post('/usd-billing/projects/{project}/draft', [\App\Http\Controllers\UsdBillingController::class, 'draft'])->whereNumber('project');
+    Route::get('/finance/document-prefill', [\App\Http\Controllers\DocumentPrefillController::class, 'show']);
     Route::get('/usd-billing/documents/{id}/pdf', [\App\Http\Controllers\UsdBillingController::class, 'pdf'])->whereNumber('id');
     Route::post('/usd-billing/documents/{id}/send', [\App\Http\Controllers\UsdBillingController::class, 'send'])->whereNumber('id')->middleware('throttle:zoho-export');
     Route::get('/usd-billing/documents/{id}/payments', [\App\Http\Controllers\UsdBillingController::class, 'payments'])->whereNumber('id');

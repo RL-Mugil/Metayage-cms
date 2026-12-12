@@ -23,6 +23,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api, downloadCSV } from "@/lib/api-client";
+import { UsdDocumentForm } from "@/components/finance/usd-document-form";
 import type { ProjectTab } from "@/types";
 import { statusColor } from "@/lib/utils";
 import { AnalystRoleFilter, useAnalystRoleFilter } from "@/components/analyst-role-filter";
@@ -801,6 +802,7 @@ export default function Projects({ section = 'projects' }: { section?: 'projects
   const [importSelectedSheet, setImportSelectedSheet] = useState<string | null>(null);
   const [inspecting, setInspecting] = useState(false);
   const [users, setUsers]        = useState<any[]>([]);
+  const [usdForm, setUsdForm]    = useState<{ clientId: number; projectId: number; type: "invoice" | "quote" } | null>(null);
   const [loading, setLoading]    = useState(true);
   const [search, setSearch]      = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -1371,11 +1373,8 @@ export default function Projects({ section = 'projects' }: { section?: 'projects
   const userName     = (id: any) => users.find((u) => u.id === id)?.name ?? "—";
   // A USD (foreign) account has Y as the 4th character of its client code.
   const isUsdCase = (p: any) => String(p.client?.client_code ?? p.docket_number ?? "").charAt(3).toUpperCase() === "Y"
-  const raiseUsd = (p: any, type: "invoice" | "quote") => {
-    api.createUsdDraft(p.id, type)
-      .then((d) => router.visit(`/financial?tab=usd&usd=${d.id}&uin=${encodeURIComponent(d.invoice_uin)}`))
-      .catch((e: Error) => window.alert(e.message))
-  }
+  // One tap opens the same USD form as the Financial Suite, already filled from the case, client, last quote and rate. Nothing is saved until you do.
+  const raiseUsd = (p: any, type: "invoice" | "quote") => setUsdForm({ clientId: Number(p.client_id ?? p.client?.id), projectId: p.id, type })
   const managerName       = (p: any) => p.manager?.name        ?? userName(p.assigned_manager_id);
   const partnerName       = (p: any) => p.partner?.name        ?? userName(p.assigned_partner_id);
   const patentEngineerName = (p: any) => p.patent_engineer?.name ?? userName(p.patent_engineer_id);
@@ -1408,6 +1407,10 @@ export default function Projects({ section = 'projects' }: { section?: 'projects
 
   return (
     <AppLayout>
+      {usdForm && (
+        <UsdDocumentForm presetClientId={usdForm.clientId} presetProjectId={usdForm.projectId} presetType={usdForm.type} onClose={() => setUsdForm(null)}
+          onSaved={(d) => { setUsdForm(null); router.visit(`/financial?tab=usd&usd=${d.id}&uin=${encodeURIComponent(d.invoice_uin ?? "")}`) }} />
+      )}
       <Head title={isRenewals ? "Renewals" : "Cases"} />
       <FitPage eyebrow="Practice" title={isRenewals ? "Renewals" : "Cases"}
         summary={`${serverTotal} ${isRenewals ? "renewal" : "case"}${serverTotal === 1 ? "" : "s"}${activeTab || filterStatus !== "All" || debouncedSearch ? " matching current view" : " in portfolio"}`}

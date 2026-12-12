@@ -496,6 +496,21 @@ export interface ManualPayslipPreview {
   existing: { payslip_id: number; run_id: number; run_type: string; run_status: string } | null
 }
 
+/** What the invoice / quotation form can fill once a client (and then a case) is chosen. */
+export interface DocumentPrefill {
+  client: { id: number; code: string; name: string; circle: string | null; payment_terms: string | null; account_manager_id: number | null; account_manager_name: string | null; state_of_supply: string | null; country: string | null; is_usd: boolean }
+  projects: { id: number; docket_number: string; project_name: string | null; invention_number: string | null; patent_office_code: string | null; service_code: string | null }[]
+  case: {
+    project_id: number; docket_number: string; invention_number: string | null; patent_office_code: string | null; service_code: string | null; title: string | null; first_inventor: string | null
+    application_number: string | null; circle: string | null; client_manager_id: number | null; client_reference: string | null
+    fees: { patent_office_fees: number; service_fees: number; other_expenses: number; discount_percentage: number; from: string } | null
+  } | null
+  inventors: { id: number; full_name: string }[]
+  entered_by: { id: number; name: string }
+  rate: { rate: number; raw_rate: number; rate_date: string; source: string; stale: boolean; manual: boolean } | null
+  defaults: { forex_charge_pct: number; lut_number: string | null; sac_code: string | null; place_of_supply: string | null }
+}
+
 export interface UsdPayment {
   id: number; payment_date: string; amount: number | string; currency: string; exchange_rate: number | string; amount_bcy: number | string
   payment_mode: string | null; reference: string | null; firc_number: string | null; firc_date: string | null; remittance_reference: string | null
@@ -1022,8 +1037,11 @@ export const api = {
   async updateUsdFirc(paymentId: number, data: { firc_number: string; firc_date: string; remittance_reference?: string; bank_charges?: number }): Promise<UsdPayment> {
     return this.request(`/usd-billing/payments/${paymentId}/firc`, { method: 'PUT', body: JSON.stringify(data) })
   },
-  async createUsdDraft(projectId: number, type: 'invoice' | 'quote'): Promise<{ id: number; invoice_uin: string; from_quote: string | null }> {
-    return this.request(`/usd-billing/projects/${projectId}/draft`, { method: 'POST', body: JSON.stringify({ type }) })
+  async getDocumentPrefill(clientId: number, projectId?: number | null, type?: 'invoice' | 'quote'): Promise<DocumentPrefill> {
+    const q = new URLSearchParams({ client_id: String(clientId) })
+    if (projectId) q.set('project_id', String(projectId))
+    if (type) q.set('type', type)
+    return this.request(`/finance/document-prefill?${q}`)
   },
   async emailUsdDocument(id: number): Promise<{ sent_to: string[] }> {
     return this.request(`/usd-billing/documents/${id}/send`, { method: 'POST', body: JSON.stringify({}) })

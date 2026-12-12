@@ -541,6 +541,15 @@ export interface PatentInvoiceIn {
   project_id: number | null
   client_id: number | null
   created_by_id?: number | null
+  // InvoiceTrakUSD form fields
+  entered_by_id?: number | null
+  client_manager_id?: number | null
+  circle?: 'A' | 'B' | 'O' | null
+  payment_terms?: string | null
+  payment_days?: number | null
+  service_code_2?: string | null
+  service_code_3?: string | null
+  rate_stale?: boolean
   // UIN
   docket_number: string
   invoice_uin?: string | null

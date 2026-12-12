@@ -58,7 +58,7 @@ class InvoiceSettlement
 
             // A USD receipt is valued at the rate the bank credited (when given): the gap to the invoice's own rate is the
             // exchange gain or loss, posted to the client ledger. Otherwise the invoice's frozen rate is used.
-            $rate = (float) ($extra['receipt_rate'] ?? 0) ?: ((float) ($row->exchange_rate ?? 1) ?: 1.0);
+            $rate = (float) ($extra['receipt_rate'] ?? 0) ?: $this->documentRate($row);
             $payment = RegisterPayment::create([
                 'patent_invoice_in_id' => $row->id, 'client_id' => $row->client_id, 'source' => 'portal', 'recorded_by_id' => $user->id,
                 'zoho_payment_id' => 'portal:'.Str::uuid(), 'payment_date' => Carbon::parse($date)->toDateString(),
@@ -193,6 +193,17 @@ class InvoiceSettlement
      * Reverse a payment that was recorded by mistake or bounced: it stays on record (voided, with who and why) but no longer
      * counts. The invoice balance and status are recomputed and the client ledger rebuilt. Same people as Mark paid.
      */
+    /** The invoice's own rate; a USD row with none (an old import) takes the latest published rate, never 1. */
+    private function documentRate($row): float
+    {
+        $own = (float) ($row->exchange_rate ?? 0);
+        if ($own > 0 || strtoupper((string) $row->currency) === 'INR' || ! $row->currency) {
+            return $own > 0 ? $own : 1.0;
+        }
+
+        return (float) (app(\App\Services\Fx\FxRateService::class)->at()['rate'] ?? 1.0) ?: 1.0;
+    }
+
     public function reversePayment(RegisterPayment $payment, string $reason, User $user, ?string $ip = null, ?string $agent = null): void
     {
         abort_unless(self::canPay($user), 403, 'Only Accounts, a Director, a System Admin or someone on the Financial access list can reverse a payment.');

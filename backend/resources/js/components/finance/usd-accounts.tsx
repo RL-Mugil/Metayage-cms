@@ -6,7 +6,8 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { UsdInvoiceImport } from "@/components/finance/usd-invoice-import"
-import { UsdEditDialog, UsdPayDialog, UsdPaymentsDialog } from "@/components/finance/usd-document-dialogs"
+import { UsdPayDialog, UsdPaymentsDialog } from "@/components/finance/usd-document-dialogs"
+import { UsdDocumentForm } from "@/components/finance/usd-document-form"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { ProjectCombobox } from "@/components/project-combobox"
 import { TextField } from "@/components/ipo/party-fields"
@@ -25,60 +26,6 @@ const usd = (n: number | string | null | undefined) => new Intl.NumberFormat("en
 const inr = (n: number | string | null | undefined) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(Number(n ?? 0))
 const r2 = (n: number) => Math.round(n * 100) / 100
 const money = (n: number | string | null | undefined, cur?: string | null) => { try { return new Intl.NumberFormat("en-US", { style: "currency", currency: cur || "USD" }).format(Number(n ?? 0)) } catch { return `${cur} ${Number(n ?? 0).toFixed(2)}` } }
-
-/** Opens the Draft raised by the one-tap button on Projects (?usd=ID&uin=...): check the amounts, save, or issue. */
-function DraftDialog({ ctx, onSaved }: { ctx: Context | null; onSaved: () => void }) {
-  const params = typeof window === "undefined" ? null : new URLSearchParams(window.location.search)
-  const wantedId = Number(params?.get("usd") ?? 0)
-  const uin = params?.get("uin") ?? ""
-  const [doc, setDoc] = useState<PatentInvoiceIn | null>(null)
-  const [pof, setPof] = useState("0")
-  const [svc, setSvc] = useState("0")
-  const [other, setOther] = useState("0")
-  const [discount, setDiscount] = useState("0")
-  const [saving, setSaving] = useState(false)
-  useEffect(() => {
-    if (!wantedId) return
-    api.getPatentInvoicesIn(new URLSearchParams({ search: uin, per_page: "20" })).then((r) => {
-      const d = (r.data ?? []).find((x) => x.id === wantedId) ?? null
-      setDoc(d)
-      if (d) { setPof(String(d.patent_office_fees ?? 0)); setSvc(String(d.service_fees ?? 0)); setOther(String(d.other_expenses ?? 0)); setDiscount(String(d.discount_percentage ?? 0)) }
-    }).catch(() => setDoc(null))
-  }, [wantedId, uin])
-  if (!doc) return null
-  const pofN = parseFloat(pof) || 0, svcN = parseFloat(svc) || 0, otherN = parseFloat(other) || 0
-  const net = svcN - r2(svcN * ((parseFloat(discount) || 0) / 100))
-  const forex = r2((pofN + net + otherN) * (Number(doc.forex_charge_pct ?? ctx?.settings.forex_charge_pct ?? 0) / 100))
-  const total = r2(pofN + net + otherN + forex)
-  const done = () => { window.history.replaceState(null, "", "/financial?tab=usd"); setDoc(null); onSaved() }
-  const save = async (issue: boolean) => {
-    setSaving(true)
-    try {
-      await api.updatePatentInvoiceIn(doc.id, { patent_office_fees: pofN, service_fees: svcN, other_expenses: otherN, discount_percentage: parseFloat(discount) || 0, ...(issue ? { status: "Sent" } : {}) } as Partial<PatentInvoiceIn>)
-      toast.success(issue ? "Issued." : "Draft saved.")
-      done()
-    } catch (e) { toast.error((e as Error).message) } finally { setSaving(false) }
-  }
-  return (
-    <Dialog open onOpenChange={(o) => !o && done()}>
-      <DialogContent className="max-w-md">
-        <DialogHeader><DialogTitle>{doc.type === "quote" ? "Quotation" : "Invoice"} {doc.invoice_uin} (Draft)</DialogTitle>
-          <DialogDescription>{doc.client_name} · {doc.docket_number}. Rate 1 USD = ₹{Number(doc.exchange_rate ?? 0).toFixed(2)}. Check the amounts, then save or issue.</DialogDescription></DialogHeader>
-        <div className="grid grid-cols-2 gap-3">
-          <TextField label="Official fee (USD)" type="number" value={pof} onChange={setPof} />
-          <TextField label="Professional fee (USD)" type="number" value={svc} onChange={setSvc} />
-          <TextField label="Other expenses (USD)" type="number" value={other} onChange={setOther} />
-          <TextField label="Discount on professional fee (%)" type="number" value={discount} onChange={setDiscount} />
-        </div>
-        <p className="text-sm">Forex charge {usd(forex)} · <b>Total {usd(total)}</b></p>
-        <div className="flex justify-end gap-2">
-          <Button variant="outline" disabled={saving} onClick={() => save(false)}>Save draft</Button>
-          <Button disabled={saving || total <= 0} onClick={() => save(true)}>{saving && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}Issue</Button>
-        </div>
-      </DialogContent>
-    </Dialog>
-  )
-}
 
 /** Marks the ticked invoices paid in full, one receipt each, on one date. */
 function BulkPayDialog({ open, ids, onClose, onDone }: { open: boolean; ids: number[]; onClose: () => void; onDone: () => void }) {
@@ -148,6 +95,15 @@ export function UsdAccounts({ canEdit, canPay, canConfigure }: { canEdit: boolea
   const [editing, setEditing] = useState<PatentInvoiceIn | null>(null)
   const [paying, setPaying] = useState<PatentInvoiceIn | null>(null)
   const [paymentsFor, setPaymentsFor] = useState<PatentInvoiceIn | null>(null)
+
+  // A link such as /financial?tab=usd&usd=ID opens that document for editing.
+  useEffect(() => {
+    const q = typeof window === "undefined" ? null : new URLSearchParams(window.location.search)
+    const id = Number(q?.get("usd") ?? 0)
+    if (!id || !canEdit) return
+    api.getPatentInvoicesIn(new URLSearchParams({ search: q?.get("uin") ?? "", per_page: "20" })).then((r) => { const d = (r.data ?? []).find((x) => x.id === id); if (d) setEditing(d) }).catch(() => undefined)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const load = useCallback(() => {
     setLoading(true)
@@ -296,106 +252,15 @@ export function UsdAccounts({ canEdit, canPay, canConfigure }: { canEdit: boolea
         </div>
       )}
 
-      <DraftDialog ctx={ctx} onSaved={load} />
       <UsdInvoiceImport open={importOpen} onClose={() => setImportOpen(false)} onImported={() => { setSelected(new Set()); load() }} />
-      {editing && <UsdEditDialog doc={editing} forexPct={ctx?.settings.forex_charge_pct ?? 0} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load() }} />}
+      {editing && <UsdDocumentForm doc={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load() }} />}
       {paying && <UsdPayDialog doc={paying} onClose={() => setPaying(null)} onDone={() => { setPaying(null); load() }} />}
       {paymentsFor && <UsdPaymentsDialog doc={paymentsFor} canPay={canPay} onClose={() => setPaymentsFor(null)} onChanged={load} />}
       <BulkPayDialog open={payOpen} ids={payIds} onClose={() => setPayOpen(false)} onDone={() => { setPayOpen(false); setSelected(new Set()); load() }} />
-      <RaiseDialog open={raise} ctx={ctx} onClose={() => setRaise(false)} onSaved={() => { setRaise(false); load() }} />
+      {raise && <UsdDocumentForm onClose={() => setRaise(false)} onSaved={() => { setRaise(false); load() }} />}
       <RateDialog open={rateDialog} onClose={() => setRateDialog(false)} onSaved={() => { setRateDialog(false); load() }} />
       {canConfigure && <ConfigDialog open={config} ctx={ctx} onClose={() => setConfig(false)} onSaved={() => { setConfig(false); load() }} />}
     </div>
-  )
-}
-
-function RaiseDialog({ open, ctx, onClose, onSaved }: { open: boolean; ctx: Context | null; onClose: () => void; onSaved: () => void }) {
-  const [projects, setProjects] = useState<any[]>([])
-  const [projectId, setProjectId] = useState("")
-  const [type, setType] = useState<"quote" | "invoice">("quote")
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10))
-  const [pof, setPof] = useState("")
-  const [svc, setSvc] = useState("")
-  const [other, setOther] = useState("0")
-  const [discount, setDiscount] = useState("0")
-  const [manualRate, setManualRate] = useState("")
-  const [reason, setReason] = useState("")
-  const [saving, setSaving] = useState(false)
-
-  useEffect(() => {
-    if (!open) return
-    api.getProjects().then((list) => setProjects(list.filter((p: any) => String(p.docket_number ?? p.project_code ?? "").charAt(3).toUpperCase() === "Y"))).catch(() => setProjects([]))
-  }, [open])
-  const project = useMemo(() => projects.find((p) => String(p.id) === projectId), [projects, projectId])
-
-  const pofN = parseFloat(pof) || 0, svcN = parseFloat(svc) || 0, otherN = parseFloat(other) || 0, discN = r2(svcN * ((parseFloat(discount) || 0) / 100))
-  const pct = Number(ctx?.settings.forex_charge_pct ?? 0)
-  const netSvc = svcN - discN
-  const forex = r2((pofN + netSvc + otherN) * (pct / 100))
-  const total = r2(pofN + netSvc + otherN + forex)
-  const rate = manualRate ? parseFloat(manualRate) : ctx?.rate?.rate ?? 0
-  const ready = !!project && date && pof !== "" && svc !== "" && rate > 0 && (!manualRate || reason.trim().length >= 3)
-
-  const save = async () => {
-    if (!project) return
-    setSaving(true)
-    try {
-      await api.createPatentInvoiceIn({
-        type, project_id: project.id, docket_number: project.docket_number, invoice_date: date,
-        patent_office_fees: pofN, service_fees: svcN, other_expenses: otherN, discount_percentage: parseFloat(discount) || 0,
-        client_name: project.client?.legal_name ?? project.client?.company_name ?? "", invention_title: project.project_name ?? "",
-        ...(manualRate ? { exchange_rate: parseFloat(manualRate), rate_override_reason: reason } : {}),
-      } as any)
-      toast.success(type === "quote" ? "USD quote raised" : "USD invoice raised")
-      onSaved()
-    } catch (e) { toast.error((e as Error).message) } finally { setSaving(false) }
-  }
-
-  return (
-    <Dialog open={open} onOpenChange={(v) => { if (!v) onClose() }}>
-      <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>New USD quote or invoice</DialogTitle>
-          <DialogDescription>Export of services to a foreign client: billed in USD, no GST (supply under Letter of Undertaking).</DialogDescription>
-        </DialogHeader>
-        <div className="space-y-3">
-          <div>
-            <label className="mb-1 block text-xs font-medium">Case (foreign clients only)</label>
-            <ProjectCombobox value={projectId} projects={projects} onSelect={setProjectId} />
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div><label className="mb-1 block text-xs font-medium">Document</label>
-              <select className="h-9 w-full rounded-md border border-border bg-background px-2 text-sm" value={type} onChange={(e) => setType(e.target.value as "quote" | "invoice")}>
-                <option value="quote">Quote (proforma)</option><option value="invoice">Invoice</option></select></div>
-            <TextField label="Date" type="date" value={date} onChange={setDate} />
-            <TextField label="Government / patent office fees (USD)" type="number" value={pof} onChange={setPof} />
-            <TextField label="Professional fees (USD)" type="number" value={svc} onChange={setSvc} />
-            <TextField label="Other expenses (USD)" type="number" value={other} onChange={setOther} />
-            <TextField label="Discount on professional fees (%)" type="number" value={discount} onChange={setDiscount} />
-          </div>
-
-          <div className="rounded-md border border-border p-3 text-sm">
-            <Row label="Government fees" value={usd(pofN)} /><Row label="Professional fees" value={usd(svcN)} />
-            {discN > 0 && <Row label="Discount" value={`- ${usd(discN)}`} />}<Row label="Other expenses" value={usd(otherN)} />
-            <Row label={`Forex / bank conversion charges (${pct}%)`} value={usd(forex)} />
-            <Row label="GST" value="Nil (zero-rated export under LUT)" />
-            <div className="mt-1 flex justify-between border-t border-border pt-1 font-semibold"><span>Total</span><span>{usd(total)}</span></div>
-            <p className="mt-1 text-xs text-muted-foreground">{rate > 0 ? `INR value ${inr(total * rate)} at ${rate.toFixed(4)}${ctx?.rate && !manualRate ? ` (${ctx.rate.rate_date}, ${ctx.rate.source})` : " (entered by hand)"}. The rate is frozen when the document is raised.` : "No exchange rate yet."}</p>
-            <p className="mt-1 text-[11px] italic text-muted-foreground">Supply meant for export under Letter of Undertaking without payment of IGST{ctx?.settings.lut_number ? ` · LUT ${ctx.settings.lut_number}` : " · LUT number not set in Settings"} · Place of supply: {ctx?.settings.place_of_supply ?? "Outside India"}</p>
-          </div>
-
-          <details className="text-xs"><summary className="cursor-pointer text-muted-foreground">Use a different exchange rate</summary>
-            <div className="mt-2 grid gap-2 sm:grid-cols-2">
-              <TextField label="Rate (INR per USD)" type="number" value={manualRate} onChange={setManualRate} />
-              <TextField label="Reason (required)" value={reason} onChange={setReason} />
-            </div></details>
-        </div>
-        <div className="flex justify-end gap-2 pt-2">
-          <Button variant="outline" disabled={saving} onClick={onClose}>Cancel</Button>
-          <Button disabled={!ready || saving} onClick={save}>{saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Raise {type}</Button>
-        </div>
-      </DialogContent>
-    </Dialog>
   )
 }
 

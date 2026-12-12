@@ -8,6 +8,8 @@ use App\Models\PatentInvoiceIn;
 use App\Models\RegisterPayment;
 use App\Models\User;
 use App\Services\Fx\FxRateService;
+use App\Support\UsdBilling;
+use App\Support\UsdFormBackfill;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -31,6 +33,9 @@ class UsdInvoiceImporter
         'patent_office_fees', 'service_fees', 'other_expenses', 'discount_amount', 'invoice_amount'];
 
     private const LIST_CAP = 200;
+
+    /** @var \Illuminate\Support\Collection|null firm staff, loaded once per import to match the sheet's names */
+    private $staff = null;
 
     public function __construct(private readonly ZohoCaseMatcher $matcher, private readonly FxRateService $fx) {}
 
@@ -301,8 +306,8 @@ class UsdInvoiceImporter
             'info' => $this->g($r, 'additionalinfotoclient'), 'pos' => $this->g($r, 'posplaceofsupply'), 'owner' => $this->g($r, 'client'),
             'terms' => $terms, 'received' => 0.0, 'legacy' => null,
             'inventor' => $this->g($r, 'firstinventor'), 'title' => $this->g($r, 'title'), 'application' => $this->g($r, 'application'), 'ref' => $this->g($r, 'clientsreference'), 'entity' => '',
-            'notes' => array_filter([$this->g($r, 'remarks'), $this->label('Entered by', $this->g($r, 'enteredby')), $this->label('Circle', $this->g($r, 'circle')),
-                $this->label('Client manager', $this->gp($r, 'clientman')), $this->label('Payment terms', $terms)]),
+            'entered' => $this->g($r, 'enteredby'), 'circle' => $this->g($r, 'circle'), 'manager' => $this->gp($r, 'clientman'),
+            'notes' => array_filter([$this->g($r, 'remarks')]),
         ]);
     }
 
@@ -332,7 +337,8 @@ class UsdInvoiceImporter
             'info' => $this->gp($r, 'additionalinfo'), 'pos' => $this->g($r, 'supplyat'), 'owner' => $this->g($r, 'clientownerofip'),
             'terms' => '', 'received' => $received, 'legacy' => $legacy ?: null, 'docket_from_sheet' => $docket !== '',
             'inventor' => $this->g($r, 'firstinventor'), 'title' => $this->g($r, 'title'), 'application' => $this->g($r, 'application'), 'ref' => $this->g($r, 'clientsreference'), 'entity' => $this->g($r, 'entitystatus'),
-            'notes' => array_filter([$this->g($r, 'remarks'), $this->label('Entered by', $this->g($r, 'enteredby')), $this->label('Legacy UIN', $legacy),
+            'entered' => $this->g($r, 'enteredby'),
+            'notes' => array_filter([$this->g($r, 'remarks'), $this->label('Legacy UIN', $legacy),
                 $received > 0 ? 'Received per old register: '.number_format($received, 2) : null]),
             'extra_fees' => ['attorney_fees' => $this->money($this->g($r, 'attorneyfee')), 'consultant_fees' => $this->money($this->g($r, 'consultantfee')), 'referral_fees' => $this->money($this->g($r, 'referralfee'))],
         ]);
@@ -367,14 +373,31 @@ class UsdInvoiceImporter
     {
         $client = $p['client_model'];
         $svc = array_values(array_filter($p['svc']));
-        $info = trim(implode(' | ', array_filter([count($svc) > 1 ? 'Service codes: '.implode(', ', $svc) : null, $p['info']])));
+        $info = trim((string) $p['info']);
+        $staff = $this->staff ??= User::whereIn('role', User::FIRM_STAFF_ROLES)->get(['id', 'name']);
+        $enteredId = UsdFormBackfill::person($staff, $p['entered'] ?? '');
+        $managerId = UsdFormBackfill::person($staff, $p['manager'] ?? '');
+        $notes = $p['notes'];
+        if (! $enteredId) {
+            $notes[] = $this->label('Entered by', (string) ($p['entered'] ?? ''));
+        }
+        if (! $managerId) {
+            $notes[] = $this->label('Client manager', (string) ($p['manager'] ?? ''));
+        }
+        $notes = array_filter($notes);
+        $terms = trim((string) ($p['terms'] ?? ''));
+        $usd = UsdBilling::settings();
 
         return ['client_code_prefix' => substr($p['client'], 0, 10), 'invention_number' => $p['invention'] ?: null, 'patent_office_code' => $p['office'] ?: null,
             'first_inventor_name' => $p['inventor'] ?: null, 'invention_title' => $p['title'] ?: null, 'service_code' => $svc[0] ?? null,
             'client_name' => $p['owner'] ?: ($client->legal_name ?: $client->company_name), 'client_reference' => substr($p['ref'], 0, 50) ?: null, 'entity_status' => $p['entity'] ?: null,
             'patent_office_application_number' => $p['application'] ?: null, 'state_of_supply' => $p['pos'] ?: null,
             'place_of_supply' => 'Outside India'.($p['pos'] ? ' ('.$p['pos'].')' : ''), 'additional_information' => $info ?: null,
-            'remarks' => implode(' | ', $p['notes']) ?: null, 'uin_old' => $p['legacy']] + ($p['extra_fees'] ?? []);
+            'remarks' => implode(' | ', $notes) ?: null, 'uin_old' => $p['legacy'],
+            'entered_by_id' => $enteredId, 'client_manager_id' => $managerId, 'circle' => UsdFormBackfill::circle($p['circle'] ?? null),
+            'payment_terms' => $terms !== '' ? mb_substr($terms, 0, 120) : null, 'payment_days' => preg_match('/(\d+)\s*days?/i', $terms, $m) ? (int) $m[1] : null,
+            'service_code_2' => $svc[1] ?? null, 'service_code_3' => $svc[2] ?? null,
+            'lut_number' => $usd['lut_number'], 'lut_date' => $usd['lut_date'], 'sac_code' => $usd['sac_code']] + ($p['extra_fees'] ?? []);
     }
 
     /** @return array<string, mixed> the fields the import owns and keeps in step with the sheet */

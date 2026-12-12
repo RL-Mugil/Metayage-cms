@@ -76,7 +76,7 @@ class UsdInvoiceImportController extends Controller
     {
         $this->allow($request);
         $f = $request->validate(['format' => 'nullable|in:csv,xlsx', 'search' => 'nullable|string', 'status' => 'nullable|string', 'client_id' => 'nullable|integer', 'from' => 'nullable|date', 'to' => 'nullable|date']);
-        $q = PatentInvoiceIn::query()->where('type', 'invoice')->whereNotNull('currency')->where('currency', '!=', 'INR')->with('client:id,client_code')
+        $q = PatentInvoiceIn::query()->where('type', 'invoice')->whereNotNull('currency')->where('currency', '!=', 'INR')->with(['client:id,client_code', 'enteredBy:id,name', 'clientManager:id,name'])
             ->orderBy('invoice_date')->orderBy('id');
         FinanceFigures::applyRegisterFilters($q, $f);
         $header = array_merge(UsdInvoiceImporter::FORM_COLUMNS, ['Status', 'Payment status', 'Balance due', 'Exchange rate', 'Rate date', 'INR equivalent']);
@@ -85,10 +85,10 @@ class UsdInvoiceImportController extends Controller
         foreach ($q->lazyById(500) as $r) {
             $n++;
             $status = $r->status === 'Cancelled' ? 'cancel' : ($r->status === 'Sent' ? 'Sent' : 'hold');
-            $rows[] = [$n, $status, '', $r->invoice_uin, $r->created_at?->format('n/j/Y H:i:s'), $r->client?->client_code ?? $r->client_code_prefix, '', $r->invention_number, $r->invoice_date?->format('j-M-Y'),
-                $r->client_reference, $r->patent_office_code, $r->first_inventor_name, $r->invention_title, $r->patent_office_application_number, $r->service_code, '', '',
-                $r->additional_information, $r->state_of_supply, $r->client_name, $r->patent_office_fees, $r->service_fees, $r->other_expenses, $r->remarks, '', '',
-                $r->due_date && $r->invoice_date && $r->due_date->gt($r->invoice_date) ? $r->invoice_date->diffInDays($r->due_date).' days' : 'Due on sight', $r->discount_amount,
+            $rows[] = [$n, $status, '', $r->invoice_uin, $r->created_at?->format('n/j/Y H:i:s'), $r->client?->client_code ?? $r->client_code_prefix, $r->enteredBy?->name, $r->invention_number, $r->invoice_date?->format('j-M-Y'),
+                $r->client_reference, $r->patent_office_code, $r->first_inventor_name, $r->invention_title, $r->patent_office_application_number, $r->service_code, $r->service_code_2, $r->service_code_3,
+                $r->additional_information, $r->state_of_supply, $r->client_name, $r->patent_office_fees, $r->service_fees, $r->other_expenses, $r->remarks, $r->circle, $r->clientManager?->name,
+                $r->payment_terms ?: ($r->due_date && $r->invoice_date && $r->due_date->gt($r->invoice_date) ? $r->invoice_date->diffInDays($r->due_date).' days' : 'Due on sight'), $r->discount_amount,
                 $r->currency === 'USD' ? '' : $r->currency, $r->status, $r->payment_status, $r->balance_due, $r->exchange_rate, $r->rate_date?->toDateString(), $r->total_bcy];
         }
         $name = 'usd-invoices-'.now()->format('Ymd');

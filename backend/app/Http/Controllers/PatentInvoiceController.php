@@ -38,7 +38,7 @@ class PatentInvoiceController extends Controller
 
     // ── Compute derived totals ────────────────────────────────────────────────────
 
-    private function computeTotals(array $data, bool $export = false, float $forexPct = 0.0): array
+    private function computeTotals(array $data, bool $export = false, float $forexPct = 0.0, ?float $exactDiscount = null): array
     {
         $pof          = (float) ($data['patent_office_fees'] ?? 0);
         $svc          = (float) ($data['service_fees']       ?? 0);
@@ -49,7 +49,10 @@ class PatentInvoiceController extends Controller
         // fees are statutory and never discounted — and is taken off before GST,
         // so GST is charged on the net service fee, not the pre-discount one.
         $discountPct  = (float) ($data['discount_percentage'] ?? 0);
-        $discountAmt  = round($svc * ($discountPct / 100), 2);
+        $discountAmt  = $exactDiscount !== null ? round(min(max($exactDiscount, 0), $svc), 2) : round($svc * ($discountPct / 100), 2);
+        if ($exactDiscount !== null) {
+            $data['discount_percentage'] = $svc > 0 ? round($discountAmt / $svc * 100, 2) : 0;
+        }
         $netSvc       = $svc - $discountAmt;
 
         // Export of services under LUT: no GST. The forex / bank conversion charge is its own billed line.
@@ -172,6 +175,14 @@ class PatentInvoiceController extends Controller
             'currency'                         => 'nullable|string|max:5',
             'exchange_rate'                    => 'nullable|numeric|min:1|max:1000',
             'rate_override_reason'             => 'nullable|string|max:200',
+            'discount_amount'                  => 'nullable|numeric|min:0',
+            'entered_by_id'                    => 'nullable|exists:users,id',
+            'client_manager_id'                => 'nullable|exists:users,id',
+            'circle'                           => 'nullable|in:A,B,O',
+            'payment_terms'                    => 'nullable|string|max:120',
+            'payment_days'                     => 'nullable|integer|min:0|max:365',
+            'service_code_2'                   => 'nullable|string|max:20',
+            'service_code_3'                   => 'nullable|string|max:20',
         ]);
 
         // Derive client_id from project
@@ -189,7 +200,11 @@ class PatentInvoiceController extends Controller
         $exportFields = $export ? $this->exportFields($v) : [];
 
         $record = DB::transaction(function () use ($v, $user, $clientId, $export, $exportFields) {
-            $data = $this->computeTotals($v, $export, (float) ($exportFields['forex_charge_pct'] ?? 0));
+            $data = $this->computeTotals($v, $export, (float) ($exportFields['forex_charge_pct'] ?? 0), isset($v['discount_amount']) ? (float) $v['discount_amount'] : null);
+            $data['entered_by_id'] = $v['entered_by_id'] ?? $user->id;
+            if (! empty($v['payment_terms']) || isset($v['payment_days'])) {
+                $data['due_date'] = PatentInvoiceIn::dueDateFor($v['invoice_date'], $v['payment_terms'] ?? null, $v['payment_days'] ?? null);
+            }
             $data['invoice_uin']    = $this->computeUin($v['docket_number'], $v['type']);
             $data['client_id']      = $clientId;
             $data['created_by_id']  = $user->id;
@@ -217,7 +232,12 @@ class PatentInvoiceController extends Controller
             return $rec;
         });
 
-        return response()->json($record->load(['project:id,project_code,docket_number', 'client:id,company_name,legal_name,client_code']), 201);
+        $record->load(['project:id,project_code,docket_number', 'client:id,company_name,legal_name,client_code']);
+        if ($export) {
+            $record->setAttribute('rate_stale', app(\App\Services\Fx\FxRateService::class)->isStale(\Carbon\Carbon::parse($record->rate_date), now()));
+        }
+
+        return response()->json($record, 201);
     }
 
     // ── UPDATE ────────────────────────────────────────────────────────────────────
@@ -262,6 +282,14 @@ class PatentInvoiceController extends Controller
             'referral_fees'                    => 'nullable|numeric|min:0',
             'exchange_rate'                    => 'nullable|numeric|min:1|max:1000',
             'rate_override_reason'             => 'nullable|string|max:200',
+            'discount_amount'                  => 'nullable|numeric|min:0',
+            'entered_by_id'                    => 'nullable|exists:users,id',
+            'client_manager_id'                => 'nullable|exists:users,id',
+            'circle'                           => 'nullable|in:A,B,O',
+            'payment_terms'                    => 'nullable|string|max:120',
+            'payment_days'                     => 'nullable|integer|min:0|max:365',
+            'service_code_2'                   => 'nullable|string|max:20',
+            'service_code_3'                   => 'nullable|string|max:20',
         ]);
         // Month close: neither the current nor the new invoice date may be in a locked month.
         \App\Support\FinancePeriod::assertOpen($record->invoice_date, $v['invoice_date'] ?? null);
@@ -285,7 +313,14 @@ class PatentInvoiceController extends Controller
                 // Merge with current values for recomputation
                 $merged = array_merge($record->toArray(), $v);
                 $isExport = $record->supply_type === 'export_lut';
-                $data   = $this->computeTotals($merged, $isExport, (float) ($record->forex_charge_pct ?? 0));
+                // A dollar discount typed in is kept exactly; otherwise the saved amount stays as long as neither the fee nor the percentage moved.
+                $exact = isset($v['discount_amount']) ? (float) $v['discount_amount']
+                    : (! array_key_exists('discount_percentage', $v) && ! array_key_exists('service_fees', $v) ? (float) $record->discount_amount : null);
+                $data   = $this->computeTotals($merged, $isExport, (float) ($record->forex_charge_pct ?? 0), $exact);
+                if (array_key_exists('payment_terms', $v) || array_key_exists('payment_days', $v) || array_key_exists('invoice_date', $v)) {
+                    $data['due_date'] = ($merged['payment_terms'] ?? null) || ($merged['payment_days'] ?? null) !== null
+                        ? PatentInvoiceIn::dueDateFor($merged['invoice_date'], $merged['payment_terms'] ?? null, $merged['payment_days'] ?? null) : $record->due_date;
+                }
                 if ($isExport) {
                     $data = array_merge($data, $this->exportFields($v, $record));
                     $data['total_bcy'] = round((float) $data['invoice_amount'] * (float) $data['exchange_rate'], 2);
@@ -436,6 +471,9 @@ class PatentInvoiceController extends Controller
             $data['status']         = 'Draft';
             $data['invoice_date']   = now()->toDateString();
             $data['created_by_id']  = $user->id;
+            if ($record->payment_terms || $record->payment_days !== null) {
+                $data['due_date'] = PatentInvoiceIn::dueDateFor($data['invoice_date'], $record->payment_terms, $record->payment_days);
+            }
             $data['invoice_uin']    = $this->computeUin($record->docket_number, 'invoice');
             // A USD quote's rate was frozen when it was raised; the invoice is a new issue, so it takes the rate in force today
             // (IST). The money-received check below still compares USD amounts, so a payment on the quote carries over unchanged.

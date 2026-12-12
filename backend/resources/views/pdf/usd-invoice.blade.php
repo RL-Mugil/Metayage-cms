@@ -50,6 +50,7 @@
     <table class="meta">
       <tr><td class="l">Date</td><td>{{ $doc->invoice_date?->format('d M Y') }}</td></tr>
       @if($doc->due_date && !$isQuote)<tr><td class="l">Due date</td><td>{{ $doc->due_date->format('d M Y') }}</td></tr>@endif
+      @if($doc->payment_terms && !$isQuote)<tr><td class="l">Payment terms</td><td>{{ $doc->payment_terms }}</td></tr>@endif
       <tr><td class="l">Case</td><td>{{ $doc->docket_number }}</td></tr>
       @if($doc->patent_office_application_number)<tr><td class="l">Application no.</td><td>{{ $doc->patent_office_application_number }}</td></tr>@endif
       @if($doc->client_reference)<tr><td class="l">Your reference</td><td>{{ $doc->client_reference }}</td></tr>@endif
@@ -63,7 +64,7 @@
 <table class="lines">
   <thead><tr><th>Description</th><th class="r">Amount ({{ $currency }})</th></tr></thead>
   <tbody>
-    @if($svc > 0)<tr><td>Professional fee @if($doc->service_code)<span class="muted">({{ $doc->service_code }})</span>@endif</td><td class="r">{{ $m($svc) }}</td></tr>@endif
+    @if($svc > 0)<tr><td>Professional fee @if($doc->service_code)<span class="muted">({{ collect([$doc->service_code, $doc->service_code_2, $doc->service_code_3])->filter()->implode(', ') }})</span>@endif</td><td class="r">{{ $m($svc) }}</td></tr>@endif
     @if($disc > 0)<tr><td>Discount</td><td class="r">- {{ $m($disc) }}</td></tr>@endif
     @if($po > 0)<tr><td>Official (patent office) fee</td><td class="r">{{ $m($po) }}</td></tr>@endif
     @if($ex > 0)<tr><td>Other expenses</td><td class="r">{{ $m($ex) }}</td></tr>@endif

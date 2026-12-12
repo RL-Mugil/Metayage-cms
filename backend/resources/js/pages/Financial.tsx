@@ -20,6 +20,7 @@ import { api, downloadCSV } from "@/lib/api-client";
 import type { Quotation, PatentInvoiceIn, FinancialStats } from "@/lib/api-client";
 import { ZohoQuoteExport } from "@/components/zoho-quote-export";
 import { ProjectCombobox } from "@/components/project-combobox";
+import { ClientCombobox, ComboInput, type ClientPick } from "@/components/finance/document-pickers";
 import { statusColor } from "@/lib/utils";
 import { fmtDate } from "@/lib/date-utils";
 
@@ -288,6 +289,9 @@ export default function Financial() {
   const [invoices, setInvoices] = useState<any[]>([]);
   const [clients, setClients] = useState<any[]>([]);
   const [projects, setProjects] = useState<any[]>([]);
+  // Client picker and inventor suggestions for the INR form (same pre-fill as the USD form).
+  const [inrClient, setInrClient] = useState<ClientPick | null>(null);
+  const [inrInventors, setInrInventors] = useState<{ value: string }[]>([]);
   const [loading, setLoading] = useState(true);
   const [filterStatus, setFilterStatus] = useState("All");
   const [stats, setStats] = useState<FinancialStats>({ total_billed: 0, total_received: 0, total_outstanding: 0, total_waived: 0, overdue_count: 0, draft_count: 0, paid_count: 0 });
@@ -500,6 +504,21 @@ export default function Financial() {
     }));
 
     applyFeeLookup(officeCode, svcCode, initialTier, "");
+
+    if (proj.client_id) {
+      api.getDocumentPrefill(Number(proj.client_id), Number(projectId), "invoice").then((p) => {
+        setInrClient({ id: p.client.id, code: p.client.code, name: p.client.name });
+        setInrInventors(p.inventors.map((i) => ({ value: i.full_name })));
+        if (p.case?.first_inventor) setIndiaForm(prev => ({ ...prev, first_inventor_name: p.case!.first_inventor as string }));
+      }).catch(() => undefined);
+    }
+  }
+
+  // Choosing a client narrows the case list and loads that client's inventors for the First Inventor drop-down.
+  function pickInrClient(c: ClientPick) {
+    setInrClient(c);
+    setIndiaForm(prev => (prev.client_id && prev.client_id !== String(c.id) ? { ...prev, project_id: "", client_id: String(c.id) } : { ...prev, client_id: String(c.id) }));
+    api.getDocumentPrefill(c.id).then((p) => setInrInventors(p.inventors.map((i) => ({ value: i.full_name })))).catch(() => setInrInventors([]));
   }
 
   // Live GST and totals from form. Discount applies to the professional
@@ -893,6 +912,8 @@ export default function Financial() {
   function openCreateIndia(prefill?: Partial<typeof indiaForm>) {
     setEditIndiaRec(null);
     setIndiaForm({ ...blankIndia(), ...prefill });
+    setInrClient(null);
+    setInrInventors([]);
     setFeeTierChoice("");
     setRenewalYear("");
     setFeeRateNote("");
@@ -1788,10 +1809,15 @@ export default function Financial() {
                   </h3>
                   <div className="grid grid-cols-4 gap-2">
                     <div className="col-span-2">
+                      {lbl("Client")}
+                      <ClientCombobox value={inrClient} onPick={pickInrClient} />
+                      <p className="mt-1 text-[10px] text-muted-foreground">Pick a client to see only their cases and inventors.</p>
+                    </div>
+                    <div className="col-span-2">
                       {lbl("Project / Case *", true)}
                       <ProjectCaseCombobox
                         value={indiaForm.project_id}
-                        projects={projects}
+                        projects={inrClient ? projects.filter((p: any) => p.client_id === inrClient.id) : projects}
                         onSelect={fillFromProject}
                         placeholder="Search assigned case…"
                         className={inp}
@@ -1826,7 +1852,7 @@ export default function Financial() {
                     </div>
                     <div className="col-span-2">
                       {lbl("First Inventor Name")}
-                      <input value={indiaForm.first_inventor_name} onChange={e => sif("first_inventor_name", e.target.value)} className={inp} />
+                      <ComboInput value={indiaForm.first_inventor_name} onChange={(v) => sif("first_inventor_name", v)} options={inrInventors} placeholder="Pick from this client's inventors or type" />
                     </div>
                     <div className="col-span-2">
                       {lbl("Invention Title")}
